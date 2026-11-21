@@ -3,6 +3,7 @@ set(LA9310_SOURCES
     IQStreamer.cpp
     LA9310_FW_Impl.cpp
     LA9310_GPS.cpp
+    memory_log.cpp
     PPSDO_LA9310.cpp
 )
 

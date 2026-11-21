@@ -61,11 +61,9 @@ struct la9310_ccsr_dcr {
      *   0      LA9310 ROM/bootloader error code
      *   1      LA9310_BOOT_HSHAKE_SCRATCH_REG: boot handshake state (enum la9310_boot_fsm)
      *   2      LA9310_SCRATCH_MSI_EVENTS_ADDR: M4 address of struct la9310_msi_events for events reporting
-     *   3      LA9310_BOOT_HSHAKE_HIF_REG: offset of struct la9310_hif in the M4 TCML
-     *   4      LA9310_BOOT_HSHAKE_HIF_SIZ_REG: sizeof(struct la9310_hif)
-     *   5-8    unused
-     *   9      LA9310_SCRATCH_MLOG_ADDR: M4 address of the firmware's memory log (la9310_sysfs.c)
-     *   10-30  unused
+     *   3      LA9310_SCRATCH_HIF_TABLE_ADDR: M4 address of the host interface table (struct la9310_hif_entry[])
+     *   4      LA9310_SCRATCH_LEGACY_HIF_SIZE: sizeof(struct la9310_legacy_hif), for software that predates the table
+     *   5-30   unused
      *   31     M4 address of the VSPA debug proxy
      * The M4 bootloader clears 0-8 and 31 when the M4 firmware is reloaded.
      */
@@ -86,19 +84,6 @@ struct la9310_dma_info {
     struct la9310_mem_region_info host_buf;
 };
 
-struct MemoryLog_hif {
-    uint32_t buffer_addr;
-    uint32_t buffer_size;
-    uint32_t produced;
-    uint32_t host_consumed;
-    uint32_t log_level;
-};
-
-struct la9310_ep_log {
-    struct MemoryLog_hif* hif;
-    char* buf;
-};
-
 /**
  * struct la9310_dev - The LA9310 device private structure.
  *
@@ -112,8 +97,6 @@ struct la9310_dev {
     struct la9310_mem_region_info mem_regions[LA9310_MEM_REGION_BAR_END];
     struct la9310_dma_info dma_info; /* persistent memory */
     struct la9310_dma_pool* dma_pools[LA9310_DMA_POOL_COUNT];
-    struct la9310_hif* hif;
-
     struct platform_device* uart;
     struct la9310_events events;
     bool rcw_done; // sticky: RCW_COMPLETION_DONE stays set until the device is power cycled
@@ -124,15 +107,10 @@ int la9310_map_mem_regions(struct la9310_dev* la9310_dev);
 void la9310_unmap_mem_regions(struct la9310_dev* la9310_dev);
 int la9310_base_probe(struct la9310_dev* la9310_dev);
 int la9310_base_remove(struct la9310_dev* la9310_dev);
-int la9310_init_global_sysfs(void);
-void la9310_remove_global_sysfs(void);
 
 void la9310_set_host_ready(struct la9310_dev* la9310_dev, u32 set_bit);
 
 void* endpoint_pa_to_va(struct la9310_dev* la9310_dev, uint32_t ep_pa);
-
-int la9310_init_sysfs(struct la9310_dev* la9310_dev);
-void la9310_remove_sysfs(struct la9310_dev* la9310_dev);
 
 // RCW completion register in CCSR (BAR0). Until RCW_COMPLETION_DONE is set, accessing VSPA registers or VSPA memory reboots the host.
 #define RCW_COMPLETIONR_ADDR (0x1E60000 + 0x104)

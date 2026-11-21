@@ -7,8 +7,6 @@
 
 #include "limesuiteng/OpStatus.h"
 
-struct la9310_hif;
-
 namespace lime {
 
 class LA9310_PCIe;
@@ -57,9 +55,7 @@ class M4_loader
     std::shared_ptr<LA9310_PCIe> port;
     // Device registers and memory, accessed through the mapped BARs. Null if the BAR isn't mapped.
     volatile uint32_t* bootStage; // boot handshake scratch register
-    volatile uint32_t* hifSize; // host interface size, reported by the firmware
     volatile uint32_t* ambaErrorResponse;
-    volatile la9310_hif* hif;
     volatile M4_BootHeader* bootHeader;
 };
 

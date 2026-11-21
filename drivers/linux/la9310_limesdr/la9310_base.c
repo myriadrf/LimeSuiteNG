@@ -360,10 +360,6 @@ int la9310_base_probe(struct la9310_dev* la9310_dev)
 {
     int rc = 0;
 
-    /*LA9310 Host interface (HIF) @ TCML + LA9310_EP_HIF_OFFSET */
-    struct la9310_mem_region_info* tcm_region = &la9310_dev->mem_regions[LA9310_MEM_REGION_TCML];
-    la9310_dev->hif = (struct la9310_hif*)((u8*)tcm_region->vaddr + LA9310_EP_HIF_OFFSET);
-
     la9310_dev->buggy_ats = la9310_ats_check(la9310_dev);
 
     rc = la9310_scratch_dma_buf(la9310_dev);
@@ -377,10 +373,6 @@ int la9310_base_probe(struct la9310_dev* la9310_dev)
     if (rc)
         goto free_dma;
 
-    rc = la9310_init_sysfs(la9310_dev);
-    if (rc)
-        goto free_dma;
-
     /* Errata A-008822 */
     uint32_t pci_abserr = PCIE_RHOM_DBI_BASE + PCIE_ABSERR;
     struct la9310_mem_region_info* ccsr_region = &la9310_dev->mem_regions[LA9310_MEM_REGION_CCSR];
@@ -388,7 +380,7 @@ int la9310_base_probe(struct la9310_dev* la9310_dev)
 
     rc = la9310_init_irq(la9310_dev);
     if (rc)
-        goto free_handshake;
+        goto free_dma;
 
     rc = la9310_register_uart(la9310_dev);
     if (rc)
@@ -398,8 +390,6 @@ int la9310_base_probe(struct la9310_dev* la9310_dev)
 
 free_irq:
     la9310_events_destroy(la9310_dev);
-free_handshake:
-    la9310_remove_sysfs(la9310_dev);
 free_dma:
     la9310_dma_free_all(la9310_dev);
     return rc;
@@ -417,8 +407,6 @@ int la9310_base_remove(struct la9310_dev* la9310_dev)
     la9310_dma_free_all(la9310_dev);
 
     la9310_unmap_mem_regions(la9310_dev);
-
-    la9310_remove_sysfs(la9310_dev);
 
     return 0;
 }

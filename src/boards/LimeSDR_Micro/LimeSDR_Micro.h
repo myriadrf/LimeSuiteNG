@@ -147,6 +147,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     OpStatus ReadOEMData(OEMData& data) override;
     /// @brief Writes the OEM data to the EEPROM identification page and verifies it.
     OpStatus WriteOEMData(const OEMData& data, bool lock) override;
+    OpStatus ReadDeviceLog(std::string& log) override;
 
   public:
     struct TestData {

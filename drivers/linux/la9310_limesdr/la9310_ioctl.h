@@ -28,7 +28,7 @@ struct la9310_vm_layout {
 
 struct LA9310_IOCTL_memory_layout {
     size_t window_size[LA9310_WINDOW_COUNT];
-    struct la9310_vm_layout host_interface;
+    struct la9310_vm_layout host_interface; // struct la9310_legacy_hif, for older user space
 };
 
 struct LA9310_IOCTL_CSR_op {

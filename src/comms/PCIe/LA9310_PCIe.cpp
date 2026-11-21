@@ -3,6 +3,7 @@
 #include "limesuiteng/Logger.h"
 
 #include <assert.h>
+#include <cstddef>
 #include <errno.h>
 #include <atomic>
 #include <iostream>
@@ -39,7 +40,8 @@ using namespace std::literals::string_literals;
 
 LA9310_PCIe::LA9310_PCIe()
     : LimePCIe()
-    , hostInterface(nullptr)
+    , commandDescriptor(nullptr)
+    , reloadCommandDescriptor(nullptr)
 {
 }
 
@@ -51,8 +53,12 @@ LA9310_PCIe::~LA9310_PCIe()
 OpStatus LA9310_PCIe::RunControlCommand(uint8_t* request, uint8_t* response, size_t length, int timeout_ms)
 {
     uint8_t temp[64];
-    volatile struct la9310_hif* hif = hostInterface;
-    assert(hif);
+    volatile la9310_sw_cmd_desc* desc = commandDescriptor;
+    if (!desc)
+    {
+        lime::error("LA9310_PCIe: M4 firmware is not running or has no host command interface");
+        return OpStatus::NotConnected;
+    }
 
     OpStatus status;
     // status = ClearEvents((1 << M4_EVENT::HOST_COMMAND_DONE));
@@ -61,17 +67,17 @@ OpStatus LA9310_PCIe::RunControlCommand(uint8_t* request, uint8_t* response, siz
     //     lime::error("LA9310_PCIe: RunControlCommand failed clear IRQ\n");
     // }
 
-    hif->sw_cmd_desc.cmd = LIME_M4_LMS64C_PACKET;
+    desc->cmd = LIME_M4_LMS64C_PACKET;
 
     volatile uint32_t* arr32 = reinterpret_cast<uint32_t*>(request);
     const int words = length / sizeof(uint32_t);
     for (int i = 0; i < words; ++i)
     {
-        hif->sw_cmd_desc.data[i] = arr32[i];
+        desc->data[i] = arr32[i];
     }
 
     auto t1 = std::chrono::high_resolution_clock::now();
-    hif->sw_cmd_desc.status = LA9310_SW_CMD_STATUS_POSTED;
+    desc->status = LA9310_SW_CMD_STATUS_POSTED;
 
     status = SendSignal(LA9310_SIGNALS::HOST_COMMAND_POSTED);
     if (status != OpStatus::Success)
@@ -97,7 +103,7 @@ OpStatus LA9310_PCIe::RunControlCommand(uint8_t* request, uint8_t* response, siz
     //     }
     // }
 
-    while (hif->sw_cmd_desc.status == LA9310_SW_CMD_STATUS_POSTED || hif->sw_cmd_desc.status == LA9310_SW_CMD_STATUS_IN_PROGRESS)
+    while (desc->status == LA9310_SW_CMD_STATUS_POSTED || desc->status == LA9310_SW_CMD_STATUS_IN_PROGRESS)
     {
         auto t2 = chrono::high_resolution_clock::now();
         if (chrono::duration_cast<chrono::milliseconds>(t2 - t1) > chrono::milliseconds(timeout_ms))
@@ -110,11 +116,11 @@ OpStatus LA9310_PCIe::RunControlCommand(uint8_t* request, uint8_t* response, siz
     volatile uint32_t* rarr32 = reinterpret_cast<uint32_t*>(temp);
     for (int i = 0; i < words; ++i)
     {
-        rarr32[i] = hif->sw_cmd_desc.data[i];
+        rarr32[i] = desc->data[i];
     }
     memcpy(response, temp, length);
 
-    if (hif->sw_cmd_desc.status == LA9310_SW_CMD_STATUS_DONE)
+    if (desc->status == LA9310_SW_CMD_STATUS_DONE)
         return OpStatus::Success;
     else
         return OpStatus::Error;
@@ -214,8 +220,8 @@ OpStatus LA9310_PCIe::Open(const std::filesystem::path& deviceFilename, uint32_t
         // printf("Mapped: %llx, sz:%li\n", mapped_ranges[w].vaddr, mapped_ranges[w].size);
     }
 
-    hostInterface = reinterpret_cast<volatile struct la9310_hif*>(
-        size_t(mapped_ranges[memoryLayout.host_interface.window_id].vaddr) + memoryLayout.host_interface.start_offset);
+    // not an error, the M4 firmware might not be loaded yet
+    ReinitHostInterface();
 
     // ClearEvents(0xFFFFFFFF);
 
@@ -233,6 +239,8 @@ void LA9310_PCIe::Close()
         }
         region = mmaped_region();
     }
+    commandDescriptor = nullptr;
+    reloadCommandDescriptor = nullptr;
 
     if (mFileDescriptor >= 0)
         close(mFileDescriptor);
@@ -339,6 +347,92 @@ OpStatus LA9310_PCIe::ReinitEvents()
         return OpStatus::Error;
     }
     return OpStatus::Success;
+}
+
+volatile void* LA9310_PCIe::M4AddressToHost(uint32_t address, size_t size) const
+{
+    struct M4Memory {
+        uint32_t address;
+        la9310_window_t window;
+    };
+    static constexpr std::array<M4Memory, 2> memories{ {
+        { 0x1F800000, LA9310_WINDOW_BAR1 }, // TCML
+        { 0x20000000, LA9310_WINDOW_BAR2 }, // TCMU
+    } };
+
+    for (const M4Memory& memory : memories)
+    {
+        const mmaped_region& region = mapped_ranges[memory.window];
+        if (!region.vaddr || address < memory.address)
+            continue;
+        const size_t offset = address - memory.address;
+        if (offset >= region.size || size > region.size - offset)
+            continue;
+        return static_cast<volatile uint8_t*>(region.vaddr) + offset;
+    }
+    return nullptr;
+}
+
+static_assert(offsetof(la9310_legacy_hif, hif_ver) == 0x4, "legacy host interface layout");
+static_assert(offsetof(la9310_legacy_hif, sw_cmd_desc) == 0x240, "legacy host interface layout");
+static_assert(sizeof(la9310_legacy_hif) == 808, "legacy host interface layout");
+
+static constexpr size_t DCR_SCRATCHRW_offset = 0x1E00000 + 0x200;
+
+volatile void* LA9310_PCIe::FindM4HostInterface(uint32_t type, size_t size)
+{
+    const mmaped_region& ccsr = mapped_ranges[LA9310_WINDOW_BAR0];
+    if (!ccsr.vaddr || ccsr.size < DCR_SCRATCHRW_offset + 32 * sizeof(uint32_t))
+        return nullptr;
+    const volatile uint32_t* scratch =
+        reinterpret_cast<const volatile uint32_t*>(static_cast<const uint8_t*>(ccsr.vaddr) + DCR_SCRATCHRW_offset);
+
+    // Firmware that predates the table has LA9310_LEGACY_HIF_OFFSET in this register, it's not an M4 address
+    const uint32_t tableAddress = scratch[LA9310_SCRATCH_HIF_TABLE_ADDR];
+    if (tableAddress == 0)
+        return nullptr;
+
+    // the table ends with a LA9310_HIF_NONE entry
+    for (size_t i = 0; i < LA9310_HIF_TABLE_MAX_ENTRIES; ++i)
+    {
+        const volatile la9310_hif_entry* entry = static_cast<const volatile la9310_hif_entry*>(
+            M4AddressToHost(tableAddress + i * sizeof(la9310_hif_entry), sizeof(la9310_hif_entry)));
+        if (!entry)
+            return nullptr;
+        const uint32_t entryType = entry->type;
+        if (entryType == LA9310_HIF_NONE)
+            break;
+        if (entryType == type)
+            return M4AddressToHost(entry->address, size);
+    }
+    return nullptr;
+}
+
+volatile la9310_sw_cmd_desc* LA9310_PCIe::FindLegacyCommandDescriptor()
+{
+    const mmaped_region& ccsr = mapped_ranges[LA9310_WINDOW_BAR0];
+    const mmaped_region& tcml = mapped_ranges[LA9310_WINDOW_BAR1];
+    if (!ccsr.vaddr || ccsr.size < DCR_SCRATCHRW_offset + 32 * sizeof(uint32_t) || !tcml.vaddr ||
+        tcml.size < LA9310_LEGACY_HIF_OFFSET + sizeof(la9310_legacy_hif))
+        return nullptr;
+    const volatile uint32_t* scratch =
+        reinterpret_cast<const volatile uint32_t*>(static_cast<const uint8_t*>(ccsr.vaddr) + DCR_SCRATCHRW_offset);
+    volatile la9310_legacy_hif* hif =
+        reinterpret_cast<volatile la9310_legacy_hif*>(static_cast<uint8_t*>(tcml.vaddr) + LA9310_LEGACY_HIF_OFFSET);
+
+    // The same checks as the host software that predates the host interface table
+    if (scratch[LA9310_SCRATCH_LEGACY_HIF_SIZE] < sizeof(la9310_legacy_hif) || hif->hif_ver != LA9310_LEGACY_HIF_VERSION)
+        return nullptr;
+    return &hif->sw_cmd_desc;
+}
+
+OpStatus LA9310_PCIe::ReinitHostInterface()
+{
+    commandDescriptor =
+        static_cast<volatile la9310_sw_cmd_desc*>(FindM4HostInterface(LA9310_HIF_COMMAND, sizeof(la9310_sw_cmd_desc)));
+    // Firmware that predates the table can still be checked and reloaded
+    reloadCommandDescriptor = commandDescriptor ? commandDescriptor : FindLegacyCommandDescriptor();
+    return commandDescriptor ? OpStatus::Success : OpStatus::NotSupported;
 }
 
 OpStatus LA9310_PCIe::WaitEvent(uint32_t event, std::chrono::milliseconds timeout)

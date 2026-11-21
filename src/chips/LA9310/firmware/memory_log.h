@@ -1,48 +1,41 @@
 #ifndef LIME_M4_MEMORY_LOG_H
 #define LIME_M4_MEMORY_LOG_H
 
-#include <stdint.h>
-#include <string.>
+#include "limesuiteng/OpStatus.h"
 
+#include <cstdint>
+#include <memory>
+#include <string>
+
+namespace lime {
+
+class LA9310_PCIe;
+
+/// The M4 firmware's in-memory log ring buffer, found through the host interface table (LA9310_HIF_MEMORY_LOG).
+/// The layout must match struct MemoryLog in the M4 firmware's src/log.h.
 struct MemoryLog_hif {
-    uint32_t buffer_addr;
+    uint32_t buffer_addr; ///< M4 address of the ring buffer
     uint32_t buffer_size;
-    uint32_t produced;
-    uint32_t host_consumed;
-    uint32_t log_level;
+    uint32_t produced; ///< firmware's write position in the buffer
+    uint32_t host_consumed; ///< host's read position in the buffer
+    uint32_t log_level; ///< firmware's runtime log level, LA9310_LOG_LEVEL_*
 };
 
-class Memory_Log
+/// Reads the M4 firmware's memory log.
+class LA9310_MemoryLog
 {
   public:
-    MemoryLog(volatile MemoryLog_hif* hif, char* buffer_va)
-        : hif(hif)
-        , consumed_bytes(0)
-        , log_view(buffer_va, hif->buffer_size)
-    {
-    }
+    explicit LA9310_MemoryLog(std::shared_ptr<LA9310_PCIe> port);
 
-    std::string Read()
-    {
-        if (!hif)
-            return std::string();
-
-        std::string buf;
-        printf("p:%i c:%i\n", hif->produced, consumed_bytes);
-        int len = (hif->produced - consumed_bytes) % hif->buffer_size;
-        buf.resize(len);
-        char* src = for (int i = 0; i < len; ++i)
-        {
-            buf[i] = log_view[consumed_bytes % log_view.size()];
-            ++consumed_bytes;
-        }
-        return buf;
-    }
+    /// @brief Reads the messages logged since the previous read, by any host process, and marks them as read.
+    /// @param log The messages, appended to the string.
+    /// @return NotSupported if the running firmware doesn't have a memory log.
+    OpStatus Read(std::string& log);
 
   private:
-    volatile MemoryLog_hif* hif;
-    uint32_t consumed_bytes;
-    std::span<volatile const char, std::dynamic_extent> log_view;
-}
+    std::shared_ptr<LA9310_PCIe> port;
+};
+
+} // namespace lime
 
 #endif

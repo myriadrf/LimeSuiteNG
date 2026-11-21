@@ -21,9 +21,11 @@ static int la9310_get_memory_layout(const struct la9310_dev* la9310_dev, struct 
     if (la9310_dev->dma_pools[LA9310_DMA_POOL_CACHED])
         layout->window_size[LA9310_WINDOW_CACHED_POOL] = la9310_dev->dma_pools[LA9310_DMA_POOL_CACHED]->region.size;
 
+    // The legacy host interface, for user space that predates the host interface table (la9310_host_if.h). Current
+    // user space finds the M4 host interface through the table.
     layout->host_interface.window_id = LA9310_WINDOW_BAR1;
-    layout->host_interface.start_offset = ((uint8_t*)la9310_dev->hif - la9310_dev->mem_regions[LA9310_MEM_REGION_TCML].vaddr);
-    layout->host_interface.size = sizeof(struct la9310_hif);
+    layout->host_interface.start_offset = LA9310_LEGACY_HIF_OFFSET;
+    layout->host_interface.size = sizeof(struct la9310_legacy_hif);
 
     return 0;
 }

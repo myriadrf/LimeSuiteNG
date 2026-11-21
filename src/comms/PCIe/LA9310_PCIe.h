@@ -15,7 +15,7 @@
 
 #include "drivers/linux/la9310_limesdr/la9310_ioctl.h"
 
-struct la9310_hif;
+struct la9310_sw_cmd_desc;
 
 namespace lime {
 
@@ -106,6 +106,23 @@ class LIME_API LA9310_PCIe : public LimePCIe
     /// @brief Makes the driver look up the events of the running M4 firmware, needed after the firmware is (re)loaded.
     OpStatus ReinitEvents();
     OpStatus ClearEvents(uint32_t bits);
+
+    /// @brief Looks up an entry of the running M4 firmware's host interface table.
+    /// @param type The entry's type (enum la9310_hif_type).
+    /// @param size The size of the entry's data, it has to be in mapped device memory.
+    /// @return The host address of the entry, null if the firmware isn't running or doesn't provide it.
+    volatile void* FindM4HostInterface(uint32_t type, size_t size);
+    /// @brief Converts an M4 address in TCML or TCMU to its host address, null if [address, address + size) isn't mapped.
+    volatile void* M4AddressToHost(uint32_t address, size_t size) const;
+    /// @brief Looks up the M4 firmware's host interface pieces that this port uses, needed after the firmware is (re)loaded.
+    /// @return NotSupported if the firmware doesn't provide a host command interface.
+    OpStatus ReinitHostInterface();
+    /// @brief The M4 firmware's host command descriptor, null if the firmware didn't provide one at the last ReinitHostInterface().
+    volatile la9310_sw_cmd_desc* GetCommandDescriptor() const { return commandDescriptor; }
+    /// @brief The host command descriptor for checking and reloading the firmware (LIME_M4_HEARTHBEAT, LIME_M4_BOOTLOADER).
+    /// Unlike GetCommandDescriptor(), it's also found for firmware that predates the host interface table.
+    volatile la9310_sw_cmd_desc* GetReloadCommandDescriptor() const { return reloadCommandDescriptor; }
+
     /// @brief Makes the device's writes to the buffer visible to the CPU. Nothing to do for coherent buffers.
     OpStatus DMA_SyncForCPU(const DMA_Buffer& buffer);
     /// @brief Makes the CPU's writes to the buffer visible to the device. Nothing to do for coherent buffers.
@@ -114,7 +131,12 @@ class LIME_API LA9310_PCIe : public LimePCIe
   private:
     int mFileDescriptor;
     std::filesystem::path mFilePath;
-    volatile struct la9310_hif* hostInterface;
+
+    /// @brief The command descriptor of firmware that predates the host interface table (struct la9310_legacy_hif).
+    volatile la9310_sw_cmd_desc* FindLegacyCommandDescriptor();
+
+    volatile la9310_sw_cmd_desc* commandDescriptor;
+    volatile la9310_sw_cmd_desc* reloadCommandDescriptor;
     LA9310_IOCTL_memory_layout memoryLayout;
 
     std::array<mmaped_region, LA9310_WINDOW_COUNT> mapped_ranges;

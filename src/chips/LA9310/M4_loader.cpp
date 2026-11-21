@@ -29,7 +29,6 @@ constexpr uint32_t BOOT_FLAG_BYPASS_EDMA = 1u << 0; // Boot code copies the imag
 constexpr uint32_t DCR_offset = 0x1E00000;
 constexpr uint32_t SCRATCHRW_offset = DCR_offset + 0x200;
 constexpr uint32_t BOOT_STAGE_offset = SCRATCHRW_offset + LA9310_BOOT_HSHAKE_SCRATCH_REG * sizeof(uint32_t);
-constexpr uint32_t HIF_SIZE_offset = SCRATCHRW_offset + LA9310_BOOT_HSHAKE_HIF_SIZ_REG * sizeof(uint32_t);
 constexpr uint32_t AMBA_ERROR_RESPONSE_offset = PCIE_RHOM_DBI_BASE + AMBA_ERROR_RESPONSE_DEFAULT_OFF;
 // TCMU (BAR2) offset of the boot header that the boot code polls for
 constexpr uint32_t BOOT_HEADER_offset = 0x0;
@@ -123,13 +122,10 @@ M4_loader::M4_loader(std::shared_ptr<LA9310_PCIe> port)
     : port(port)
 {
     const mmaped_region ccsr = port->GetBar(LA9310_WINDOW_BAR0);
-    const mmaped_region tcml = port->GetBar(LA9310_WINDOW_BAR1);
     const mmaped_region tcmu = port->GetBar(LA9310_WINDOW_BAR2);
 
     bootStage = Register<uint32_t>(ccsr, BOOT_STAGE_offset);
-    hifSize = Register<uint32_t>(ccsr, HIF_SIZE_offset);
     ambaErrorResponse = Register<uint32_t>(ccsr, AMBA_ERROR_RESPONSE_offset);
-    hif = Register<la9310_hif>(tcml, LA9310_EP_HIF_OFFSET);
     bootHeader = Register<M4_BootHeader>(tcmu, BOOT_HEADER_offset);
 }
 
@@ -152,18 +148,10 @@ OpStatus M4_loader::WaitForBootStage(uint32_t stage)
 
 OpStatus M4_loader::VerifyHostInterface()
 {
-    const uint32_t size = *hifSize;
-    if (size < sizeof(la9310_hif))
+    // The firmware has published its host interface table by now
+    if (port->ReinitHostInterface() != OpStatus::Success)
     {
-        lime::error("Arm M4 firmware is not compatible, host interface size %u, expected at least %zu", size, sizeof(la9310_hif));
-        return OpStatus::Error;
-    }
-
-    const uint32_t expected = LA9310_VER_MAKE(LA9310_HIF_MAJOR_VERSION, LA9310_HIF_MINOR_VERSION);
-    const uint32_t version = hif->hif_ver;
-    if (version != expected)
-    {
-        lime::error("Arm M4 firmware is not compatible, host interface version 0x%08X, expected 0x%08X", version, expected);
+        lime::error("Arm M4 firmware is not compatible, it doesn't provide a host command interface");
         return OpStatus::Error;
     }
     return OpStatus::Success;
@@ -171,7 +159,7 @@ OpStatus M4_loader::VerifyHostInterface()
 
 OpStatus M4_loader::Load(std::span<const char> image)
 {
-    if (!bootStage || !hifSize || !ambaErrorResponse || !hif || !bootHeader)
+    if (!bootStage || !ambaErrorResponse || !bootHeader)
     {
         lime::error("Arm M4 firmware: device memory is not mapped");
         return OpStatus::NotConnected;

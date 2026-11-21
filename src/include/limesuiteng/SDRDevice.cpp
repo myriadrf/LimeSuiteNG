@@ -141,6 +141,11 @@ OpStatus SDRDevice::WriteOEMData(const OEMData& data, bool lock)
     return OpStatus::NotImplemented;
 }
 
+OpStatus SDRDevice::ReadDeviceLog(std::string& log)
+{
+    return OpStatus::NotImplemented;
+}
+
 GPIO_Interface* SDRDevice::GetGPIOControls()
 {
     return nullptr;

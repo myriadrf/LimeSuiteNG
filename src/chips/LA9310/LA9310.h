@@ -12,8 +12,6 @@
 
 #include "comms/DMA_Buffer.h"
 
-struct la9310_hif;
-
 namespace lime {
 
 class LA9310_PCIe;
@@ -92,7 +90,6 @@ class LIME_API LA9310
 
   private:
     bool IsClockEnabled() const;
-    volatile struct la9310_hif* hif; // host interface
 };
 
 } // namespace lime

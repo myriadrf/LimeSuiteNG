@@ -22,8 +22,6 @@ LA9310::LA9310(std::shared_ptr<LA9310_PCIe> port)
     , phytimer(port)
     , mailbox(std::make_shared<VSPA_mailbox>(port))
 {
-    volatile uint8_t* BAR1_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_WINDOW_BAR1).vaddr);
-    hif = reinterpret_cast<volatile struct la9310_hif*>(BAR1_addr + LA9310_EP_HIF_OFFSET);
 }
 
 LA9310::~LA9310()

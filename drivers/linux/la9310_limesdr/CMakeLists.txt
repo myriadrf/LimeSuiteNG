@@ -38,7 +38,6 @@ add_kernel_module(
     SOURCES
     la9310_events.c
     la9310_events.h
-    la9310_sysfs.c
     la9310_limesdr_module.c
     la9310_base.h
     la9310_base.c

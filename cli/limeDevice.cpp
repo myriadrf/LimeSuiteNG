@@ -2,9 +2,11 @@
 #include "args.hxx"
 
 #include "limesuiteng/SDRDescriptor.h"
+#include "limesuiteng/ToString.h"
 
 using namespace std;
 using namespace lime;
+using namespace lime::cli;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
@@ -47,11 +49,34 @@ void PrintDeviceDetails(SDRDevice* device)
     }
 }
 
+static int ReadDeviceLog(const std::string& deviceName)
+{
+    SDRDevice* device = ConnectToFilteredOrDefaultDevice(deviceName);
+    if (!device)
+        return EXIT_FAILURE;
+
+    std::string log;
+    OpStatus status = device->ReadDeviceLog(log);
+    DeviceRegistry::freeDevice(device);
+    if (status != OpStatus::Success)
+    {
+        cerr << "Failed to read the device log: "sv << ToString(status) << endl;
+        return EXIT_FAILURE;
+    }
+    cout << log;
+    if (!log.empty() && log.back() != '\n')
+        cout << endl;
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char* argv[])
 {
     args::ArgumentParser parser("limeDevice - Device operations", "");
     args::HelpFlag help(parser, "help", "Display this help menu", { 'h', "help" });
     args::Flag fullFlag(parser, "full", "Force print detailed device(s) info", { 'f', "full" });
+    args::Flag readDevLogFlag(
+        parser, "read-devlog", "Print the messages that the device's firmware logged since the previous read", { "read-devlog" });
+    args::ValueFlag<std::string> deviceFlag(parser, "device", "Specifies which device to use", { 'd', "device" }, "");
 
     try
     {
@@ -65,6 +90,9 @@ int main(int argc, char* argv[])
         cerr << e.what() << endl;
         return EXIT_FAILURE;
     }
+
+    if (readDevLogFlag)
+        return ReadDeviceLog(args::get(deviceFlag));
 
     auto handles = DeviceRegistry::enumerate();
     if (handles.size() == 0)

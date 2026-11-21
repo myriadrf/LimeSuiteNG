@@ -724,6 +724,11 @@ class LIME_API SDRDevice
     /// @return The @ref lime::OpStatus "status" of operation.
     virtual OpStatus WriteOEMData(const OEMData& data, bool lock);
 
+    /// @brief Reads the messages that the device's firmware logged since the previous read, and marks them as read.
+    /// @param log The messages, appended to the string.
+    /// @return The @ref lime::OpStatus "status" of operation, OpStatus::NotImplemented if the device has no firmware log.
+    virtual OpStatus ReadDeviceLog(std::string& log);
+
     /// @brief Return GPIO controls interface if available
     /// @return nullptr if not available
     virtual GPIO_Interface* GetGPIOControls();

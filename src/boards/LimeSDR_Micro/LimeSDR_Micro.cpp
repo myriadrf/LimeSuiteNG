@@ -18,6 +18,7 @@
 #include "chips/LMS7002M/validation.h"
 #include "chips/LA9310/firmware/LA9310_GPS.h"
 #include "chips/LA9310/firmware/PPSDO_LA9310.h"
+#include "chips/LA9310/firmware/memory_log.h"
 #include "comms/PCIe/LimePCIe.h"
 #include "comms/PCIe/LimePCIeDMA.h"
 #include "comms/IDMA.h"
@@ -384,60 +385,52 @@ static OpStatus SetLA9310SamplingRate(
     // ADC spec declares 20MHz minimum frequency, so limit DCS_IN clock to twice that.
     constexpr double min_DCS_clock = 15e6;
     constexpr double adc_spec_min_freq = 20e6;
-    uint8_t adc_divider_mask = 0;
-    uint8_t dac_divider_mask = 0;
-    uint32_t required_oversample = 1;
+    // ADC/DAC rates up to 80MHz use the converters' clock dividers, they run at half of DCS_CLK.
+    // Faster rates run the converters at DCS_CLK.
+    constexpr double half_rate_max_converter_rate = 80e6;
+    const auto isHalfRate = [&](double converterRate) { return converterRate <= half_rate_max_converter_rate; };
+    const auto dcsClockFor = [&](double converterRate) { return isHalfRate(converterRate) ? converterRate * 2 : converterRate; };
+    const auto isUsableConverterRate = [&](double converterRate) {
+        const double dcsClock = dcsClockFor(converterRate);
+        return dcsClock >= min_DCS_clock && dcsClock <= max_DCS_clock;
+    };
+
+    // the same oversampling is applied to Rx and Tx, so the firmware must support it in both directions.
+    // Without VSPA firmware there are no oversamplers, and nothing would oversample.
     uint32_t max_oversample = 1;
-    if (sampleRate <= 80e6)
+    if (iqstreamer)
     {
-        adc_divider_mask = 0xF;
-        dac_divider_mask = 0x1;
-        max_oversample = 1 << int(log2((max_DCS_clock / 2) / sampleRate));
-        // the same oversampling is applied to Rx and Tx, so the firmware must support it in both directions.
-        // Without VSPA firmware there are no oversamplers, and nothing would oversample.
-        uint32_t max_fw_oversample = 1;
-        if (iqstreamer)
-        {
-            auto rx = iqstreamer->GetOversampler(TRXDir::Rx, VSPA_RO0);
-            auto tx = iqstreamer->GetOversampler(TRXDir::Tx, 0);
-            if (rx && tx)
-                max_fw_oversample = std::min(rx->GetMaxOversample(), tx->GetMaxOversample());
-        }
-        max_oversample = std::min(max_oversample, max_fw_oversample);
-        required_oversample = PowerOf2AtLeast(40e6 / sampleRate); // only need oversampling when going below 40Msps
-        if (required_oversample > max_oversample)
-        {
-            // oversampling not enough, need to reduce DCS clock frequency
-            required_oversample = PowerOf2AtLeast((min_DCS_clock / 2) / sampleRate);
-            if (required_oversample > max_oversample)
-                return ReportError(OpStatus::OutOfRange,
-                    "Sample rate %g is too low: it needs x%u oversampling, at most x%u is available",
-                    sampleRate,
-                    required_oversample,
-                    max_oversample);
-            required_oversample = max_oversample; // use highest oversampling to run at highest clock
-        }
+        auto rx = iqstreamer->GetOversampler(TRXDir::Rx, VSPA_RO0);
+        auto tx = iqstreamer->GetOversampler(TRXDir::Tx, 0);
+        if (rx && tx)
+            max_oversample = std::min(rx->GetMaxOversample(), tx->GetMaxOversample());
     }
+    while (max_oversample > 1 && sampleRate * max_oversample > max_DCS_clock)
+        max_oversample >>= 1;
 
-    if (oversample > 0)
-    {
-        oversample = std::min(oversample, max_oversample);
-        oversample = std::max(oversample, required_oversample);
-    }
-    else
-        oversample = required_oversample;
+    // Prefer the requested oversampling, otherwise the lowest that gets the converters to at least 40MHz.
+    // If that rate can't be used, take the next higher oversampling that can be, or failing that the next lower.
+    constexpr double preferred_min_converter_rate = 40e6;
+    uint32_t preferred_oversample =
+        oversample > 0 ? PowerOf2AtLeast(oversample) : PowerOf2AtLeast(preferred_min_converter_rate / sampleRate);
+    preferred_oversample = std::min(preferred_oversample, max_oversample);
+    uint32_t selected_oversample = 0;
+    for (uint32_t os = preferred_oversample; os <= max_oversample && selected_oversample == 0; os <<= 1)
+        if (isUsableConverterRate(sampleRate * os))
+            selected_oversample = os;
+    for (uint32_t os = preferred_oversample >> 1; os >= 1 && selected_oversample == 0; os >>= 1)
+        if (isUsableConverterRate(sampleRate * os))
+            selected_oversample = os;
+    if (selected_oversample == 0)
+        return ReportError(OpStatus::OutOfRange,
+            "Sample rate %g can't be made: with up to x%u oversampling, the ADC/DAC rate has to be %g-%g MHz",
+            sampleRate,
+            max_oversample,
+            min_DCS_clock / 2e6,
+            max_DCS_clock / 1e6);
+    oversample = selected_oversample;
 
-    double systemClock = sampleRate * oversample * ((adc_divider_mask | dac_divider_mask) ? 2 : 1);
-    if (systemClock > max_DCS_clock)
-    {
-        return ReportError(OpStatus::OutOfRange, "Requested LA9310 DCS_CLKIN (%f) > %f", systemClock, max_DCS_clock);
-    }
-    if (systemClock <= 0)
-        return OpStatus::InvalidValue;
-
-    if (systemClock < min_DCS_clock) // even though clock can be lower, digital artifacts start to appear in data
-        return ReportError(OpStatus::OutOfRange, "Requested LA9310 system clock (%f) < %g", systemClock, min_DCS_clock);
-
+    const double systemClock = dcsClockFor(sampleRate * oversample);
     if (systemClock < 1.25e6) // minimal system clock that can be generated by LMS7002M CGEN
         return ReportError(OpStatus::OutOfRange, "LMS7002M Cannot satisfy requested clock rate");
 
@@ -447,6 +440,9 @@ static OpStatus SetLA9310SamplingRate(
         lime::log(LogLevel::Warning, "ADC clock (%f) below spec (%f), can operate but data reliabilty not guaranteed.", adc_clock, adc_spec_min_freq);
     }
 
+    const bool halfRate = isHalfRate(sampleRate * oversample);
+    const uint8_t adc_divider_mask = halfRate ? 0xF : 0;
+    const uint8_t dac_divider_mask = halfRate ? 0x1 : 0;
     OpStatus status = fw->SetSystemClock(systemClock, adc_divider_mask, dac_divider_mask);
     if (status != OpStatus::Success)
         return ReportError(status, "Failed to set LA9310 system clock");
@@ -1324,6 +1320,12 @@ OpStatus LimeSDR_Micro::WriteOEMData(const OEMData& data, bool lock)
     LMS64CProtocol::GetFirmwareInfo(*mSerialPort, fwInfo, 0);
     LMS64CProtocol::FirmwareToDescriptor(fwInfo, mDeviceDescriptor);
     return OpStatus::Success;
+}
+
+OpStatus LimeSDR_Micro::ReadDeviceLog(std::string& log)
+{
+    LA9310_MemoryLog memoryLog(mStreamingPort);
+    return memoryLog.Read(log);
 }
 
 } //namespace lime
