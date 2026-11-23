@@ -200,7 +200,19 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     , mStreamingPort(streamingPort)
     , mI2C(std::make_shared<LA9310_I2C>(streamingPort))
     , mEEPROM(mI2C, 0x50, 65536, 32)
-    , mEEPROMIdPage(mI2C, 0x58, 128, 32)
+    , mOEMDataStorage(
+          mI2C,
+          0x58,
+          [this](bool& locked) {
+              // The M4 firmware checks the lock status as the datasheet describes
+              return fw ? fw->GetOTPLockStatus(locked) : OpStatus::NotConnected;
+          },
+          [this]() {
+              // The firmware reports the serial number from the identification page
+              LMS64CProtocol::FirmwareInfo fwInfo{};
+              LMS64CProtocol::GetFirmwareInfo(*mSerialPort, fwInfo, 0);
+              LMS64CProtocol::FirmwareToDescriptor(fwInfo, mDeviceDescriptor);
+          })
     , la9310(std::make_shared<LA9310>(streamingPort))
     // , mI2C(i2c_bus)
     , mConfigInProgress(false)
@@ -1277,49 +1289,9 @@ LimeSDR_Micro::TestData::TestData()
     memset(this, 0, sizeof(TestData));
 }
 
-OpStatus LimeSDR_Micro::LockEEPROMIdentificationPage()
+OEMDataStorage* LimeSDR_Micro::GetOEMDataStorage()
 {
-    // M24xxx-D Lock ID instruction: identification page device address, memory address bit 10 set, data bit 1 set
-    constexpr uint32_t lockAddress = 0x0400;
-    const uint8_t lockData = 0x02;
-    return mI2C->I2CWrite(0x58, lockAddress, 2, &lockData, 1);
-}
-
-OpStatus LimeSDR_Micro::ReadOEMData(OEMData& data)
-{
-    OEMData::Image image;
-    OpStatus status = mEEPROMIdPage.Read(0, image.data(), image.size());
-    if (status != OpStatus::Success)
-        return status;
-    return OEMData::Decode(image, data);
-}
-
-OpStatus LimeSDR_Micro::WriteOEMData(const OEMData& data, bool lock)
-{
-    const OEMData::Image image = data.Encode();
-    OpStatus status = mEEPROMIdPage.Write(0, image.data(), image.size());
-    if (status != OpStatus::Success)
-        return ReportError(status, "Failed to write EEPROM identification page");
-
-    OEMData::Image readback;
-    status = mEEPROMIdPage.Read(0, readback.data(), readback.size());
-    if (status != OpStatus::Success)
-        return ReportError(status, "Failed to read back EEPROM identification page");
-    if (readback != image)
-        return ReportError(OpStatus::Error, "EEPROM identification page verification failed, it might be locked");
-
-    if (lock)
-    {
-        status = LockEEPROMIdentificationPage();
-        if (status != OpStatus::Success)
-            return ReportError(status, "Failed to lock EEPROM identification page");
-    }
-
-    // The firmware reports the serial number from the identification page
-    LMS64CProtocol::FirmwareInfo fwInfo{};
-    LMS64CProtocol::GetFirmwareInfo(*mSerialPort, fwInfo, 0);
-    LMS64CProtocol::FirmwareToDescriptor(fwInfo, mDeviceDescriptor);
-    return OpStatus::Success;
+    return &mOEMDataStorage;
 }
 
 OpStatus LimeSDR_Micro::ReadDeviceLog(std::string& log)

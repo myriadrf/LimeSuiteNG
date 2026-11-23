@@ -400,4 +400,29 @@ OpStatus LA9310_FW_Impl::SendGPSSentence(const std::string& body)
     return status;
 }
 
+OpStatus LA9310_FW_Impl::GetOTPLockStatus(bool& locked)
+{
+    volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
+    if (!desc)
+        return OpStatus::NotConnected;
+
+    desc->cmd = LIME_M4_OTP_GET_LOCK_STATUS;
+    desc->status = LA9310_SW_CMD_STATUS_POSTED;
+
+    OpStatus status = WaitForResponse();
+    if (status == OpStatus::Error)
+        return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support the OTP lock status check");
+    if (status != OpStatus::Success)
+        return status;
+
+    otp_lock_status_payload response{};
+    ReadCommandData(*desc, response);
+    // lime_Result and OpStatus share values
+    const int32_t result = static_cast<int32_t>(response.result);
+    if (result != 0)
+        return ReportError(static_cast<OpStatus>(result), "LA9310 M4: failed to read the OTP lock status");
+    locked = response.locked != 0;
+    return OpStatus::Success;
+}
+
 } // namespace lime

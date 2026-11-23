@@ -1,13 +1,12 @@
-#ifndef LIME_OEMDATA_H
-#define LIME_OEMDATA_H
+#ifndef LIMESUITENG_OEMDATA_H
+#define LIMESUITENG_OEMDATA_H
 
 #include "limesuiteng/config.h"
 #include "limesuiteng/OpStatus.h"
-#include "protocols/LMSBoards.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <span>
 #include <string>
 
 namespace lime {
@@ -23,7 +22,7 @@ struct LIME_API OEMData {
     using UUID = std::array<uint8_t, 16>;
     using Image = std::array<uint8_t, imageSize>;
 
-    uint32_t boardId{ LMS_DEV_UNKNOWN }; ///< eLMS_DEV
+    uint32_t boardId{ 0 }; ///< eLMS_DEV, 0 (LMS_DEV_UNKNOWN) if unknown
     uint8_t boardVersion{ 0 };
     uint8_t boardRevision{ 0 };
     UUID uuid{}; ///< UUID version 7, big-endian
@@ -35,16 +34,13 @@ struct LIME_API OEMData {
     Image Encode() const;
     /// @brief Validates and parses an image.
     /// @return OpStatus::Success if the image is valid, OpStatus::InvalidValue otherwise.
-    static OpStatus Decode(std::span<const uint8_t, imageSize> image, OEMData& data);
+    static OpStatus Decode(const Image& image, OEMData& data);
 
     /// @brief Generates a new UUID version 7 (RFC 9562) from the current time and random bits.
     static UUID GenerateUUIDv7();
     static std::string ToString(const UUID& uuid);
 };
 
-/// @brief IEEE 802.3 CRC-32
-LIME_API uint32_t CRC32(std::span<const uint8_t> data);
-
 } // namespace lime
 
-#endif // LIME_OEMDATA_H
+#endif // LIMESUITENG_OEMDATA_H

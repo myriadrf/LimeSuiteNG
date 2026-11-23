@@ -16,7 +16,8 @@
 #include "args.hxx"
 
 #include "OEMTesting.h"
-#include "boards/OEMData.h"
+#include "limesuiteng/OEMData.h"
+#include "limesuiteng/OEMDataStorage.h"
 #include "protocols/LMSBoards.h"
 
 using namespace std;
@@ -179,6 +180,7 @@ struct OEMDataArgs {
     bool read;
     bool write;
     bool lock;
+    bool lockStatus;
     bool overwrite;
     int boardId;
     int boardVersion;
@@ -186,13 +188,54 @@ struct OEMDataArgs {
     std::string configurationFlags;
 };
 
+static OpStatus PrintOEMLockStatus(OEMDataStorage& storage)
+{
+    if (!storage.IsLockable())
+    {
+        cerr << "OEM data lock status: not lockable" << endl;
+        return OpStatus::Success;
+    }
+    bool locked = false;
+    const OpStatus status = storage.IsLocked(locked);
+    if (status != OpStatus::Success)
+    {
+        cerr << "Failed to read OEM data lock status (" << lime::ToString(status) << ")" << endl;
+        return status;
+    }
+    cerr << "OEM data lock status: " << (locked ? "locked" : "unlocked") << endl;
+    return OpStatus::Success;
+}
+
 static OpStatus ProcessOEMData(SDRDevice* device, const OEMDataArgs& args)
 {
-    OEMData existing;
-    const OpStatus readStatus = device->ReadOEMData(existing);
-    if (readStatus == OpStatus::NotImplemented || readStatus == OpStatus::NotSupported)
+    OEMDataStorage* storage = device->GetOEMDataStorage();
+    if (!storage)
     {
         cerr << "OEM data is not supported on this device." << endl;
+        return OpStatus::NotSupported;
+    }
+
+    if (args.lockStatus)
+    {
+        const OpStatus status = PrintOEMLockStatus(*storage);
+        if (status != OpStatus::Success)
+            return status;
+    }
+
+    if (!args.read && !args.write)
+        return OpStatus::Success;
+
+    if (args.lock && !storage->IsLockable())
+    {
+        cerr << "OEM data storage of this device can not be locked." << endl;
+        return OpStatus::NotSupported;
+    }
+
+    OEMData existing;
+    const OpStatus readStatus = storage->Read(existing);
+    if (readStatus != OpStatus::Success && readStatus != OpStatus::InvalidValue)
+    {
+        cerr << "Failed to read OEM data (" << lime::ToString(readStatus) << ")" << endl;
         return readStatus;
     }
     const bool programmed = readStatus == OpStatus::Success;
@@ -246,11 +289,20 @@ static OpStatus ProcessOEMData(SDRDevice* device, const OEMDataArgs& args)
     data.boardRevision = args.boardRevision;
     data.uuid = OEMData::GenerateUUIDv7();
 
-    OpStatus status = device->WriteOEMData(data, args.lock);
+    OpStatus status = storage->Write(data);
     if (status != OpStatus::Success)
     {
         cerr << "Failed to write OEM data (" << lime::ToString(status) << ")" << endl;
         return status;
+    }
+    if (args.lock)
+    {
+        status = storage->Lock();
+        if (status != OpStatus::Success)
+        {
+            cerr << "OEM data written, but failed to lock it (" << lime::ToString(status) << ")" << endl;
+            return status;
+        }
     }
     cerr << "OEM data written" << (args.lock ? " and locked" : "") << ":" << endl;
     PrintOEMData(data);
@@ -273,6 +325,7 @@ int main(int argc, char** argv)
     args::Group                     oemGroup(parser, "OEM data (board identification and configuration)");
     args::Flag                      readOEMFlag(oemGroup, "", "Read and print OEM data", {"read-oem-data"});
     args::Flag                      writeOEMFlag(oemGroup, "", "Write OEM data with a newly generated UUID", {"write-oem-data"});
+    args::Flag                      lockStatusOEMFlag(oemGroup, "", "Print whether the OEM data storage is write protected", {"oem-lock-status"});
     args::ValueFlag<int>            boardIdFlag(oemGroup, "", "Board ID (default: from existing OEM data or the device type)", {"board-id"}, -1);
     args::ValueFlag<int>            boardVersionFlag(oemGroup, "", "Board hardware version", {"board-version"}, -1);
     args::ValueFlag<int>            boardRevisionFlag(oemGroup, "", "Board PCB revision", {"board-revision"}, -1);
@@ -332,11 +385,12 @@ int main(int argc, char** argv)
         }
     }
 
-    if (readOEMFlag || writeOEMFlag)
+    if (readOEMFlag || writeOEMFlag || lockStatusOEMFlag)
     {
         const OEMDataArgs oemArgs{ readOEMFlag,
             writeOEMFlag,
             lockOEMFlag,
+            lockStatusOEMFlag,
             overwriteOEMFlag,
             args::get(boardIdFlag),
             args::get(boardVersionFlag),

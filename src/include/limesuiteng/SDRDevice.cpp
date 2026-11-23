@@ -131,14 +131,9 @@ OpStatus SDRDevice::WriteSerialNumber(uint64_t serialNumber)
     return OpStatus::NotImplemented;
 }
 
-OpStatus SDRDevice::ReadOEMData(OEMData& data)
+OEMDataStorage* SDRDevice::GetOEMDataStorage()
 {
-    return OpStatus::NotImplemented;
-}
-
-OpStatus SDRDevice::WriteOEMData(const OEMData& data, bool lock)
-{
-    return OpStatus::NotImplemented;
+    return nullptr;
 }
 
 OpStatus SDRDevice::ReadDeviceLog(std::string& log)

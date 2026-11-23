@@ -32,7 +32,7 @@ struct DataStorage;
 struct Region;
 struct CustomParameterIO;
 class OEMTestReporter;
-struct OEMData;
+class OEMDataStorage;
 class RFStream;
 class GPIO_Interface;
 class ICSR;
@@ -713,16 +713,10 @@ class LIME_API SDRDevice
     /// @return The @ref lime::OpStatus "status" of operation.
     virtual OpStatus WriteSerialNumber(uint64_t serialNumber);
 
-    /// @brief Reads and validates the OEM data (board identification and configuration) stored on the device.
-    /// @param data The storage for the OEM data being read.
-    /// @return The @ref lime::OpStatus "status" of operation, OpStatus::InvalidValue if the data is not programmed or corrupted.
-    virtual OpStatus ReadOEMData(OEMData& data);
-
-    /// @brief Writes the OEM data (board identification and configuration) to the device and verifies it.
-    /// @param data The OEM data to write.
-    /// @param lock Permanently write protect the OEM data after a successful write. This cannot be undone.
-    /// @return The @ref lime::OpStatus "status" of operation.
-    virtual OpStatus WriteOEMData(const OEMData& data, bool lock);
+    /// @brief Gets the storage of the OEM data (board identification and configuration).
+    /// @return The OEM data storage, owned by the device and valid for as long as it exists,
+    /// or nullptr if the device does not have one.
+    virtual OEMDataStorage* GetOEMDataStorage();
 
     /// @brief Reads the messages that the device's firmware logged since the previous read, and marks them as read.
     /// @param log The messages, appended to the string.

@@ -1,9 +1,10 @@
-#include "OEMData.h"
+#include "limesuiteng/OEMData.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <random>
+#include <span>
 
 using namespace std;
 
@@ -35,7 +36,8 @@ static uint64_t ReadBigEndian(const uint8_t* src, std::size_t byteCount)
     return value;
 }
 
-uint32_t CRC32(std::span<const uint8_t> data)
+/// @brief IEEE 802.3 CRC-32
+static uint32_t CRC32(std::span<const uint8_t> data)
 {
     uint32_t crc = 0xFFFFFFFF;
     for (uint8_t byte : data)
@@ -65,7 +67,7 @@ OEMData::Image OEMData::Encode() const
     return image;
 }
 
-OpStatus OEMData::Decode(std::span<const uint8_t, imageSize> image, OEMData& data)
+OpStatus OEMData::Decode(const Image& image, OEMData& data)
 {
     if (ReadBigEndian(&image[magicOffset], 4) != magic)
         return OpStatus::InvalidValue;
@@ -74,7 +76,7 @@ OpStatus OEMData::Decode(std::span<const uint8_t, imageSize> image, OEMData& dat
     const uint16_t length = ReadBigEndian(&image[dataLengthOffset], 2);
     if (image[headerLengthOffset] != headerLength || length != dataLength)
         return OpStatus::InvalidValue;
-    if (ReadBigEndian(&image[crcOffset], 4) != CRC32(image.subspan(headerLength, length)))
+    if (ReadBigEndian(&image[crcOffset], 4) != CRC32(std::span<const uint8_t>(&image[headerLength], length)))
         return OpStatus::InvalidValue;
 
     data.boardId = ReadBigEndian(&image[boardIdOffset], 4);
