@@ -12,6 +12,7 @@
 #include "comms/PCIe/PCIE_CSR_Pipe.h"
 
 #include "boards/LimeSDR_Micro/LimeSDR_Micro.h"
+#include "chips/LA9310/LA9310.h"
 
 #include <algorithm>
 
@@ -76,14 +77,17 @@ std::vector<DeviceHandle> DeviceFactoryLA9310::enumerate(const DeviceHandle& hin
         if (pcidev->Open(handle.addr + "/control0", O_RDWR) != OpStatus::Success)
             continue;
 
-        // // use GET_INFO command to recognize the device
-        // auto controlPipe = std::make_shared<PCIE_CSR_Pipe>(pcidev);
-        // LMS64CProtocol::FirmwareInfo fw{};
-        // int subDeviceIndex = 0;
-        // LMS64CProtocol::GetFirmwareInfo(*controlPipe, fw, subDeviceIndex);
-
-        handle.name = "LimeSDR-Micro"; // GetDeviceName(static_cast<eLMS_DEV>(fw.deviceId));
-        handle.serial = "0"; //intToHex(fw.boardSerialNumber);
+        handle.name = "LimeSDR-Micro"s;
+        handle.serial.clear();
+        // GET_INFO is served by the M4 firmware, which reports the lowest 64 bits of the OEM UUID.
+        // If the M4 is not programmed yet, the serial stays unknown until the device is opened.
+        if (LA9310(pcidev).IsM4CoreProgrammed())
+        {
+            PCIE_CSR_Pipe controlPipe(pcidev);
+            LMS64CProtocol::FirmwareInfo fw{};
+            if (LMS64CProtocol::GetFirmwareInfo(controlPipe, fw, 0) == OpStatus::Success)
+                handle.serial = intToHex(fw.boardSerialNumber);
+        }
 
         // Add handle conditionally, filter by serial number
         if (handle.IsEqualIgnoringEmpty(hint))

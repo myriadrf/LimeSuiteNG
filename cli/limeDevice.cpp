@@ -1,6 +1,8 @@
 #include "common.h"
 #include "args.hxx"
 
+#include "limesuiteng/OEMData.h"
+#include "limesuiteng/OEMDataStorage.h"
 #include "limesuiteng/SDRDescriptor.h"
 #include "limesuiteng/ToString.h"
 
@@ -20,7 +22,12 @@ void PrintDeviceDetails(SDRDevice* device)
     cout << '\t' << "Gateware target board\t: " << d.gatewareTargetBoard << endl;
     cout << '\t' << "Hardware version\t: " << d.hardwareVersion << endl;
     cout << '\t' << "Protocol version\t: " << d.protocolVersion << endl;
-    cout << '\t' << "Serial number\t\t: " << d.serialNumber << endl;
+    OEMData oemData;
+    OEMDataStorage* oemStorage = device->GetOEMDataStorage();
+    if (oemStorage && oemStorage->Read(oemData) == OpStatus::Success)
+        cout << '\t' << "UUID\t\t\t: " << OEMData::ToString(oemData.uuid) << endl;
+    else
+        cout << '\t' << "Serial number\t\t: " << d.serialNumber << endl;
     cout << "\t"
          << "SPI slave devices\t:" << endl;
     for (const auto& nameIds : d.spiSlaveIds)
