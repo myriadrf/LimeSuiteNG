@@ -206,33 +206,10 @@ static OpStatus PrintOEMLockStatus(OEMDataStorage& storage)
     return OpStatus::Success;
 }
 
-static OpStatus ProcessOEMData(SDRDevice* device, const OEMDataArgs& args)
+static OpStatus ReadWriteOEMData(SDRDevice* device, OEMDataStorage& storage, const OEMDataArgs& args)
 {
-    OEMDataStorage* storage = device->GetOEMDataStorage();
-    if (!storage)
-    {
-        cerr << "OEM data is not supported on this device." << endl;
-        return OpStatus::NotSupported;
-    }
-
-    if (args.lockStatus)
-    {
-        const OpStatus status = PrintOEMLockStatus(*storage);
-        if (status != OpStatus::Success)
-            return status;
-    }
-
-    if (!args.read && !args.write)
-        return OpStatus::Success;
-
-    if (args.lock && !storage->IsLockable())
-    {
-        cerr << "OEM data storage of this device can not be locked." << endl;
-        return OpStatus::NotSupported;
-    }
-
     OEMData existing;
-    const OpStatus readStatus = storage->Read(existing);
+    const OpStatus readStatus = storage.Read(existing);
     if (readStatus != OpStatus::Success && readStatus != OpStatus::InvalidValue)
     {
         cerr << "Failed to read OEM data (" << lime::ToString(readStatus) << ")" << endl;
@@ -289,23 +266,67 @@ static OpStatus ProcessOEMData(SDRDevice* device, const OEMDataArgs& args)
     data.boardRevision = args.boardRevision;
     data.uuid = OEMData::GenerateUUIDv7();
 
-    OpStatus status = storage->Write(data);
+    const OpStatus status = storage.Write(data);
     if (status != OpStatus::Success)
     {
         cerr << "Failed to write OEM data (" << lime::ToString(status) << ")" << endl;
         return status;
     }
-    if (args.lock)
-    {
-        status = storage->Lock();
-        if (status != OpStatus::Success)
-        {
-            cerr << "OEM data written, but failed to lock it (" << lime::ToString(status) << ")" << endl;
-            return status;
-        }
-    }
-    cerr << "OEM data written" << (args.lock ? " and locked" : "") << ":" << endl;
+    cerr << "OEM data written:" << endl;
     PrintOEMData(data);
+    return OpStatus::Success;
+}
+
+static OpStatus LockOEMData(OEMDataStorage& storage)
+{
+    bool locked = false;
+    OpStatus status = storage.IsLocked(locked);
+    if (status == OpStatus::Success && locked)
+    {
+        cerr << "OEM data is already locked." << endl;
+        return OpStatus::Success;
+    }
+    status = storage.Lock();
+    if (status != OpStatus::Success)
+    {
+        cerr << "Failed to lock OEM data (" << lime::ToString(status) << ")" << endl;
+        return status;
+    }
+    cerr << "OEM data locked." << endl;
+    return OpStatus::Success;
+}
+
+static OpStatus ProcessOEMData(SDRDevice* device, const OEMDataArgs& args)
+{
+    OEMDataStorage* storage = device->GetOEMDataStorage();
+    if (!storage)
+    {
+        cerr << "OEM data is not supported on this device." << endl;
+        return OpStatus::NotSupported;
+    }
+
+    if (args.lockStatus)
+    {
+        const OpStatus status = PrintOEMLockStatus(*storage);
+        if (status != OpStatus::Success)
+            return status;
+    }
+
+    if (args.lock && !storage->IsLockable())
+    {
+        cerr << "OEM data storage of this device can not be locked." << endl;
+        return OpStatus::NotSupported;
+    }
+
+    if (args.read || args.write)
+    {
+        const OpStatus status = ReadWriteOEMData(device, *storage, args);
+        if (status != OpStatus::Success)
+            return status;
+    }
+
+    if (args.lock)
+        return LockOEMData(*storage);
     return OpStatus::Success;
 }
 
@@ -331,7 +352,7 @@ int main(int argc, char** argv)
     args::ValueFlag<int>            boardRevisionFlag(oemGroup, "", "Board PCB revision", {"board-revision"}, -1);
     args::ValueFlag<std::string>    configFlagsFlag(oemGroup, "hex", "256-bit configuration flags as a hexadecimal number (default: from existing OEM data, or all set)", {"configuration-flags"}, "");
     args::Flag                      overwriteOEMFlag(oemGroup, "", "Allow replacing already programmed OEM data", {"overwrite"});
-    args::Flag                      lockOEMFlag(oemGroup, "", "Permanently write protect the OEM data after writing. IRREVERSIBLE", {"lock"});
+    args::Flag                      lockOEMFlag(oemGroup, "", "Permanently write protect the OEM data (after writing, if --write-oem-data is given). IRREVERSIBLE", {"lock-oem-data"});
     // clang-format on
 
     try
@@ -385,7 +406,7 @@ int main(int argc, char** argv)
         }
     }
 
-    if (readOEMFlag || writeOEMFlag || lockStatusOEMFlag)
+    if (readOEMFlag || writeOEMFlag || lockOEMFlag || lockStatusOEMFlag)
     {
         const OEMDataArgs oemArgs{ readOEMFlag,
             writeOEMFlag,
