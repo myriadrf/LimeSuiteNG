@@ -35,7 +35,7 @@ constexpr uint32_t AMBA_ERROR_RESPONSE_offset = PCIE_RHOM_DBI_BASE + AMBA_ERROR_
 // TCMU (BAR2) offset of the boot header that the boot code polls for
 constexpr uint32_t BOOT_HEADER_offset = 0x0;
 
-constexpr auto BOOT_STAGE_TIMEOUT = std::chrono::milliseconds(250); // usually M4 responds in <40ms
+constexpr auto BOOT_STAGE_TIMEOUT = std::chrono::milliseconds(1000); // usually M4 responds in <40ms
 
 OpStatus InvalidImage(const char* reason)
 {
