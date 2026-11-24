@@ -38,27 +38,6 @@ static const uint32_t vspa_mbox_id = 0;
 
 #define VSPA_CCSR 0x1000000
 
-enum {
-    MBOX_EMPTY = 0, // 0x0
-    MBOX_IQ_CORR_FTAP0, // 0x1
-    MBOX_IQ_CORR_FTAP1, // 0x2
-    MBOX_IQ_CORR_FTAP2, // 0x3
-    MBOX_IQ_CORR_FTAP3, // 0x4
-    MBOX_IQ_CORR_FTAP4, // 0x5
-    MBOX_IQ_CORR_FTAP5, // 0x6
-    MBOX_IQ_CORR_FTAP6, // 0x7
-    MBOX_IQ_CORR_FTAP7, // 0x8
-    MBOX_IQ_CORR_FTAP8, // 0x9
-    MBOX_IQ_CORR_FTAP9, // 0xA
-    MBOX_IQ_CORR_FTAP10, // 0xB
-    MBOX_IQ_CORR_FTAP11, // 0xC
-    MBOX_IQ_CORR_FTAP12, // 0xD
-    MBOX_IQ_CORR_DC_I, // 0xE
-    MBOX_IQ_CORR_DC_Q, // 0xF
-    MBOX_IQ_CORR_FDELAY, // 0x10
-    MBOX_IQ_CORR_MAX, // 0x11
-};
-
 namespace lime {
 
 /// @brief Sends a command to VSPA and checks the returned result code
@@ -84,16 +63,21 @@ static OpStatus VSPACommand(VSPA_mailbox* mailbox, mbox_opc_e opcode, uint32_t l
     return OpStatus::Success;
 }
 
-// VSPA firmware without fw_info: its oversampling works up to x4
-static constexpr uint8_t legacyMaxOversamplePow2 = 2;
-
 LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     : fw(fw)
     , tdd_control(nullptr)
     , vspa_ccsr(nullptr)
     , vspa_mailbox(nullptr)
-    , maxDecimationPow2(legacyMaxOversamplePow2)
-    , maxInterpolationPow2(legacyMaxOversamplePow2)
+    , rx_qec_params(nullptr)
+    , tx_qec_params(nullptr)
+    , rx_channel_configs(nullptr)
+    , tx_channel_configs(nullptr)
+    , rxPipeCount(0)
+    , txPipeCount(0)
+    , rxChannelCount(0)
+    , txChannelCount(0)
+    , maxDecimationPow2(0)
+    , maxInterpolationPow2(0)
 {
     if (!fw->IsVSPAFirmwareLoaded())
         return;
@@ -101,23 +85,6 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     vspa_mailbox = fw->mailbox;
 
     vspa_ccsr = reinterpret_cast<volatile vspa_regs*>(uint64_t(fw->pcie->GetBar(LA9310_WINDOW_BAR0).vaddr) + VSPA_CCSR);
-    for (int i = 0; i < 4; ++i)
-    {
-        volatile vspa_dma_hif_t* ptr = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_MMAP_RXDMA_LANE0 + i));
-        // optional, older firmware does not provide output blocks
-        volatile dma_tcd_fifo_t* output_blocks =
-            reinterpret_cast<volatile dma_tcd_fifo_t*>(fw->GetVSPAHIF(VSPA_MMAP_RXDDR_OUTPUT_LANE0 + i));
-        if (ptr)
-            rx_dma[i] = std::make_shared<IQStreamer_DMA>(IQStreamer_DMA::DMA_FROM_DEVICE, ptr, vspa_ccsr, fw->pcie, output_blocks);
-    }
-    for (int i = 0; i < 1; ++i)
-    {
-        volatile vspa_dma_hif_t* ptr = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_MMAP_TXDMA_LANE0));
-        if (ptr)
-            tx_dma = std::make_shared<IQStreamer_DMA>(IQStreamer_DMA::DMA_TO_DEVICE, ptr, vspa_ccsr, fw->pcie);
-    }
-    tdd_control = reinterpret_cast<volatile tx_tdd_config_t*>(fw->GetVSPAHIF(VSPA_MMAP_TX_TDD_CONFIG));
-
     // optional, older firmware does not provide its configuration
     const volatile uint32_t* fw_info_word = reinterpret_cast<const volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_FW_INFO));
     if (fw_info_word)
@@ -127,6 +94,51 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         std::memcpy(&info, &word, sizeof(info));
         maxDecimationPow2 = info.max_decimation_exponent;
         maxInterpolationPow2 = info.max_interpolation_exponent;
+        rxPipeCount = info.rx_pipe_count;
+        txPipeCount = info.tx_pipe_count;
+        rxChannelCount = info.rx_channel_count;
+        txChannelCount = info.tx_channel_count;
+    }
+
+    // Host DMA interfaces of the pipes. Firmware with per pipe arrays no longer publishes the per lane entries.
+    volatile vspa_dma_hif_t* rx_hdma = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_PIPE_RX_DMA_ARRAY));
+    volatile dma_tcd_fifo_t* rx_outputs = reinterpret_cast<volatile dma_tcd_fifo_t*>(fw->GetVSPAHIF(VSPA_PIPE_RX_OUTPUT_ARRAY));
+    for (uint32_t i = 0; i < std::size(rx_dma); ++i)
+    {
+        volatile vspa_dma_hif_t* ptr = nullptr;
+        volatile dma_tcd_fifo_t* output_blocks = nullptr;
+        if (rx_hdma)
+        {
+            if (i >= rxPipeCount)
+                break;
+            ptr = &rx_hdma[i];
+            output_blocks = rx_outputs ? &rx_outputs[i] : nullptr;
+        }
+        else
+        {
+            ptr = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_MMAP_RXDMA_LANE0 + i));
+            // optional, older firmware does not provide output blocks
+            output_blocks = reinterpret_cast<volatile dma_tcd_fifo_t*>(fw->GetVSPAHIF(VSPA_MMAP_RXDDR_OUTPUT_LANE0 + i));
+        }
+        if (ptr)
+            rx_dma[i] = std::make_shared<IQStreamer_DMA>(IQStreamer_DMA::DMA_FROM_DEVICE, ptr, vspa_ccsr, fw->pcie, output_blocks);
+    }
+    volatile vspa_dma_hif_t* tx_hdma = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_PIPE_TX_DMA_ARRAY));
+    if (!tx_hdma)
+        tx_hdma = reinterpret_cast<volatile vspa_dma_hif_t*>(fw->GetVSPAHIF(VSPA_MMAP_TXDMA_LANE0));
+    if (tx_hdma)
+        tx_dma = std::make_shared<IQStreamer_DMA>(IQStreamer_DMA::DMA_TO_DEVICE, tx_hdma, vspa_ccsr, fw->pcie);
+    tdd_control = reinterpret_cast<volatile tx_tdd_config_t*>(fw->GetVSPAHIF(VSPA_MMAP_TX_TDD_CONFIG));
+
+    if (fw_info_word)
+    {
+
+        // optional, older firmware sets QEC through a mailbox command, which is no longer supported
+        rx_qec_params = reinterpret_cast<volatile vspa_qec_params_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_RX_QEC_ARRAY));
+        tx_qec_params = reinterpret_cast<volatile vspa_qec_params_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_TX_QEC_ARRAY));
+        // optional, older firmware sets oversampling through mailbox commands, which are no longer supported
+        rx_channel_configs = reinterpret_cast<volatile vspa_channel_config_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_RX_CONFIG_ARRAY));
+        tx_channel_configs = reinterpret_cast<volatile vspa_channel_config_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_TX_CONFIG_ARRAY));
     }
 }
 
@@ -165,12 +177,21 @@ void LA9310_IQStreamer::HostToVCPU_Flag(uint32_t mask)
     vspa_ccsr->host_vcpu_flags0 = mask; // bit writes to flags get OR'ed, can be cleared only by VCPU
 }
 
+/// @brief Selects the VSPA channel streamed on the pipe. VSPA configures the channel's AXIQ FIFO and DMA by itself.
+/// The pipe must not be streaming.
 OpStatus LA9310_IQStreamer::SetPipelineChannel(lime::TRXDir dir, uint32_t pipe, uint32_t channel)
 {
-    if (dir != TRXDir::Rx)
-        return OpStatus::NotSupported;
-
     const uint32_t loword = (pipe & 0xFF) | ((channel & 0xFF) << 8);
+    if (dir == TRXDir::Tx)
+    {
+        // older firmware without channel counts in fw_info streams VSPA_TX0 only, and has no Tx channel select
+        if (txChannelCount == 0)
+            return channel == VSPA_TX0 ? OpStatus::Success : OpStatus::NotSupported;
+        if (pipe >= txPipeCount || channel >= txChannelCount)
+            return OpStatus::InvalidValue;
+        return VSPACommand(vspa_mailbox.get(), MBOX_OPC_TX_CHAN_SELECT, loword);
+    }
+
     return VSPACommand(vspa_mailbox.get(), MBOX_OPC_RX_CHAN_SELECT, loword);
 }
 
@@ -209,15 +230,32 @@ uint64_t LA9310_IQStreamer::GetHardwareTimestamp()
     return 0;
 }
 
+// VSPA DMEM is accessed in 32-bit words, the channel config's bitfields are read and written as a whole word
+static vspa_channel_config_t ReadChannelConfig(const volatile vspa_channel_config_t* src)
+{
+    const uint32_t word = *reinterpret_cast<const volatile uint32_t*>(src);
+    vspa_channel_config_t value;
+    std::memcpy(&value, &word, sizeof(value));
+    return value;
+}
+
+static void WriteChannelConfig(volatile vspa_channel_config_t* dest, const vspa_channel_config_t& value)
+{
+    uint32_t word;
+    std::memcpy(&word, &value, sizeof(word));
+    *reinterpret_cast<volatile uint32_t*>(dest) = word;
+}
+
+/// @brief Oversampling of a VSPA channel, written directly into the firmware's channel config. Pipes use it as they
+/// stream the channel, so it must be set while the channel is not streaming.
 class LA9310_Oversampler : public IOversampler
 {
   public:
+    /// @param config the channel's config in VSPA memory, nullptr if the firmware does not provide it (no oversampling)
     /// @param max_oversample_pow2 largest oversampling the VSPA firmware supports in this direction
-    LA9310_Oversampler(std::shared_ptr<VSPA_mailbox> mailbox, TRXDir dir, uint8_t channel, uint8_t max_oversample_pow2)
-        : mailbox(mailbox)
-        , dir(dir)
-        , channel(channel)
-        , maxOversamplePow2(max_oversample_pow2)
+    LA9310_Oversampler(volatile vspa_channel_config_t* config, uint8_t max_oversample_pow2)
+        : config(config)
+        , maxOversamplePow2(config ? max_oversample_pow2 : 0)
     {
     }
 
@@ -228,52 +266,88 @@ class LA9310_Oversampler : public IOversampler
             return OpStatus::InvalidValue;
         if (ratio > GetMaxOversample())
             return OpStatus::OutOfRange;
+        if (!config)
+            return OpStatus::Success; // ratio 1, nothing to configure
         // VSPA firmware can only do power of 2 ratios
-        const uint32_t oversample_pow2 = OversampleRatioToPow2(ratio);
-        const uint32_t loword = channel | ((oversample_pow2 & 0xFF) << 8);
-        return VSPACommand(mailbox.get(), dir == TRXDir::Rx ? MBOX_OPC_RX_CONFIGURE : MBOX_OPC_TX_CONFIGURE, loword);
+        vspa_channel_config_t value = ReadChannelConfig(config);
+        value.oversample_exponent = OversampleRatioToPow2(ratio);
+        WriteChannelConfig(config, value);
+        return OpStatus::Success;
     }
     uint32_t GetOversample() override
     {
-        uint32_t oversample_pow2 = 0;
-        uint64_t response = 0;
-        OpStatus status =
-            VSPACommand(mailbox.get(), dir == TRXDir::Rx ? MBOX_OPC_RX_GET_CONFIG : MBOX_OPC_TX_GET_CONFIG, channel, &response);
-        // older firmware does not support readback, assume no oversampling
-        if (status != OpStatus::Success)
+        if (!config)
             return 1;
-
-        oversample_pow2 = (response >> 32) & 0xFF;
-        return 1u << oversample_pow2;
+        const uint32_t oversample_pow2 = ReadChannelConfig(config).oversample_exponent;
+        return 1u << std::min<uint32_t>(oversample_pow2, maxOversamplePow2);
     }
     uint32_t GetMaxOversample() override { return 1u << maxOversamplePow2; }
 
   private:
-    std::shared_ptr<VSPA_mailbox> mailbox;
-    TRXDir dir;
-    uint8_t channel;
-    uint8_t maxOversamplePow2;
+    volatile vspa_channel_config_t* const config;
+    const uint8_t maxOversamplePow2;
 };
 
 std::shared_ptr<IOversampler> LA9310_IQStreamer::GetOversampler(TRXDir dir, uint32_t channel)
 {
     if (!vspa_mailbox)
         return nullptr;
-    return std::make_shared<LA9310_Oversampler>(
-        vspa_mailbox, dir, channel, dir == TRXDir::Rx ? maxDecimationPow2 : maxInterpolationPow2);
+    volatile vspa_channel_config_t* config = nullptr;
+    if (dir == TRXDir::Rx && rx_channel_configs && channel < rxChannelCount)
+        config = &rx_channel_configs[channel];
+    else if (dir == TRXDir::Tx && tx_channel_configs && channel < txChannelCount)
+        config = &tx_channel_configs[channel];
+    return std::make_shared<LA9310_Oversampler>(config, dir == TRXDir::Rx ? maxDecimationPow2 : maxInterpolationPow2);
 }
 
+OpStatus LA9310_IQStreamer::SetConverterClockDivider(bool enabled)
+{
+    const auto apply = [enabled](volatile vspa_channel_config_t* configs, uint8_t count) {
+        for (uint8_t ch = 0; configs && ch < count; ++ch)
+        {
+            vspa_channel_config_t value = ReadChannelConfig(&configs[ch]);
+            value.clock_divider_disabled = enabled ? 0 : 1;
+            WriteChannelConfig(&configs[ch], value);
+        }
+    };
+    apply(rx_channel_configs, rxChannelCount);
+    apply(tx_channel_configs, txChannelCount);
+    return OpStatus::Success;
+}
+
+// VSPA DMEM is accessed in 32-bit words
+static void WriteVSPAFloat(volatile float* dest, float value)
+{
+    uint32_t word;
+    std::memcpy(&word, &value, sizeof(word));
+    *reinterpret_cast<volatile uint32_t*>(dest) = word;
+}
+
+static float ReadVSPAFloat(const volatile float* src)
+{
+    const uint32_t word = *reinterpret_cast<const volatile uint32_t*>(src);
+    float value;
+    std::memcpy(&value, &word, sizeof(value));
+    return value;
+}
+
+/// @brief Digital DC offset of a VSPA channel, applied by the QEC kernel of the pipe streaming the channel
 class VSPA_DC_Offset : public IDCCorrector
 {
   public:
-    VSPA_DC_Offset(std::shared_ptr<VSPA_mailbox> mailbox, mbox_opc_e command)
-        : mailbox(mailbox)
-        , command(command)
+    /// @param params the channel's QEC parameters in VSPA memory, nullptr if the firmware does not provide them
+    VSPA_DC_Offset(volatile vspa_qec_params_t* params)
+        : params(params)
     {
     }
 
-    OpStatus Enabled(bool enable) override { return enable ? OpStatus::Success : OpStatus::NotSupported; }
-    TriState IsEnabled() override { return TriState::Enabled; }
+    OpStatus Enabled(bool enable) override
+    {
+        if (!params)
+            return OpStatus::NotSupported;
+        return enable ? OpStatus::Success : OpStatus::NotSupported;
+    }
+    TriState IsEnabled() override { return params ? TriState::Enabled : TriState::Disabled; }
 
     OpStatus SetDCOffset(complex16_t offset) override
     {
@@ -285,65 +359,60 @@ class VSPA_DC_Offset : public IDCCorrector
 
     OpStatus SetDCI(int16_t offset) override
     {
-        uint32_t iq_channel_id = 0;
-        bool iq_tx_rx = command == MBOX_OPC_TX_DCO_CORR;
-        bool iq_rst = false;
-
-        uint32_t hiword = MBOX_OPC_IQ_CORR << 24;
-        hiword |= (iq_channel_id & 0x3) << 16;
-        hiword |= iq_tx_rx << 21;
-        hiword |= iq_rst << 20;
-
-        uint32_t loword = 0;
-        float fval = float(offset / 32768.0);
-        memcpy(&loword, &fval, sizeof(uint32_t));
-        uint64_t value = (uint64_t(hiword | (MBOX_IQ_CORR_DC_I & 0xFFFF)) << 32) | loword;
-        return mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
+        if (!params)
+            return OpStatus::NotSupported;
+        WriteVSPAFloat(&params->dc_offset_i, offset / 32768.0f);
+        return OpStatus::Success;
     }
     OpStatus SetDCQ(int16_t offset) override
     {
-        uint32_t iq_channel_id = 0;
-        bool iq_tx_rx = command == MBOX_OPC_TX_DCO_CORR;
-        bool iq_rst = false;
-
-        uint32_t hiword = MBOX_OPC_IQ_CORR << 24;
-        hiword |= (iq_channel_id & 0x3) << 16;
-        hiword |= iq_tx_rx << 21;
-        hiword |= iq_rst << 20;
-
-        uint32_t loword = 0;
-        float fval = float(offset / 32768.0);
-        memcpy(&loword, &fval, sizeof(uint32_t));
-        uint64_t value = (uint64_t(hiword | (MBOX_IQ_CORR_DC_Q & 0xFFFF)) << 32) | loword;
-        return mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
+        if (!params)
+            return OpStatus::NotSupported;
+        WriteVSPAFloat(&params->dc_offset_q, offset / 32768.0f);
+        return OpStatus::Success;
     }
 
-    complex16_t GetDCOffset() override { return complex16_t(0, 0); }
+    complex16_t GetDCOffset() override
+    {
+        if (!params)
+            return complex16_t(0, 0);
+        return complex16_t(static_cast<int16_t>(std::lround(ReadVSPAFloat(&params->dc_offset_i) * 32768.0f)),
+            static_cast<int16_t>(std::lround(ReadVSPAFloat(&params->dc_offset_q) * 32768.0f)));
+    }
 
     lime::Range<float> GetRange() override { return lime::Range<float>(-16384, 16383, 1.0); }
 
     IDCCorrector::Type GetType() const { return IDCCorrector::Type::Digital; }
 
   private:
-    std::shared_ptr<VSPA_mailbox> mailbox;
-    const mbox_opc_e command;
+    volatile vspa_qec_params_t* const params;
 };
 
-std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetRxDCCorrector(uint32_t pipeline)
+volatile vspa_qec_params_t* LA9310_IQStreamer::GetQECParams(TRXDir dir, uint32_t channel) const
 {
-    return std::make_shared<VSPA_DC_Offset>(fw->mailbox, MBOX_OPC_RX_DCO_CORR);
+    if (dir == TRXDir::Rx)
+        return (rx_qec_params && channel < rxChannelCount) ? &rx_qec_params[channel] : nullptr;
+    return (tx_qec_params && channel < txChannelCount) ? &tx_qec_params[channel] : nullptr;
 }
 
-std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetTxDCCorrector(uint32_t pipeline)
+std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetRxDCCorrector(uint32_t channel)
 {
-    return std::make_shared<VSPA_DC_Offset>(fw->mailbox, MBOX_OPC_TX_DCO_CORR);
+    return std::make_shared<VSPA_DC_Offset>(GetQECParams(TRXDir::Rx, channel));
 }
 
+std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetTxDCCorrector(uint32_t channel)
+{
+    return std::make_shared<VSPA_DC_Offset>(GetQECParams(TRXDir::Tx, channel));
+}
+
+/// @brief IQ gain and phase imbalance correction of a VSPA channel, applied by the QEC kernel of the pipe streaming the
+/// channel
 class VSPA_QEC : public IQuadratureErrorCorrector
 {
   public:
-    VSPA_QEC(std::shared_ptr<VSPA_mailbox> mailbox, lime::TRXDir dir)
-        : mailbox(mailbox)
+    /// @param params the channel's QEC parameters in VSPA memory, nullptr if the firmware does not provide them
+    VSPA_QEC(volatile vspa_qec_params_t* params, lime::TRXDir dir)
+        : params(params)
         , dir(dir)
     {
     }
@@ -351,80 +420,112 @@ class VSPA_QEC : public IQuadratureErrorCorrector
     virtual ~VSPA_QEC() {}
 
     // The VSPA IQ correction can not be bypassed
-    OpStatus Enabled(bool enable) override { return enable ? OpStatus::Success : OpStatus::NotSupported; }
-    TriState IsEnabled() override { return TriState::Enabled; }
+    OpStatus Enabled(bool enable) override
+    {
+        if (!params)
+            return OpStatus::NotSupported;
+        return enable ? OpStatus::Success : OpStatus::NotSupported;
+    }
+    TriState IsEnabled() override { return params ? TriState::Enabled : TriState::Disabled; }
     OpStatus SetImbalance(float iq_gain_imb, float phase_imb_deg) override
     {
-        float f1, f2, f4;
+        if (!params)
+            return OpStatus::NotSupported;
+
+        // i' = i * ci;  q' = q * cq + i * ci2q
+        float ci, ci2q, cq;
         if (dir == TRXDir::Rx)
         {
             float gamma = pow(10.0, (iq_gain_imb / 20.0));
             float theta_z = phase_imb_deg * (M_PI / 180.0);
-            f1 = 1.0 / gamma;
-            f2 = std::tan(theta_z) / gamma;
-            f4 = 1.0 / std::cos(theta_z);
+            ci = 1.0 / gamma;
+            ci2q = std::tan(theta_z) / gamma;
+            cq = 1.0 / std::cos(theta_z);
         }
         else
         {
             float alpha = pow(10.0, (iq_gain_imb / 20.0));
             float phi_z = phase_imb_deg * (M_PI / 180.0);
 
-            f1 = 1.0 / std::cos(phi_z);
-            f2 = -std::tan(phi_z) / alpha;
-            f4 = 1.0 / alpha;
+            ci = 1.0 / std::cos(phi_z);
+            ci2q = -std::tan(phi_z) / alpha;
+            cq = 1.0 / alpha;
         }
 
-        const uint32_t iq_channel_id = 0;
-        const bool iq_tx_rx = dir == TRXDir::Tx;
-        const bool iq_rst = false;
-
-        uint32_t hiword = MBOX_OPC_IQ_CORR << 24;
-        hiword |= (iq_channel_id & 0x3) << 16;
-        hiword |= iq_tx_rx << 21;
-        hiword |= iq_rst << 20;
-
-        uint32_t loword = 0;
-        uint64_t value = 0;
-
-        memcpy(&loword, &f2, sizeof(uint32_t));
-        value = (uint64_t(hiword | (MBOX_IQ_CORR_FTAP1 & 0xFFFF)) << 32) | loword;
-        OpStatus status = mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
-        if (status != OpStatus::Success)
-            return status;
-
-        memcpy(&loword, &f1, sizeof(uint32_t));
-        value = (uint64_t(hiword | (MBOX_IQ_CORR_FTAP2 & 0xFFFF)) << 32) | loword;
-        status = mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
-        if (status != OpStatus::Success)
-            return status;
-
-        memcpy(&loword, &f4, sizeof(uint32_t));
-        value = (uint64_t(hiword | (MBOX_IQ_CORR_FTAP3 & 0xFFFF)) << 32) | loword;
-        return mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
+        // ftaps {unused, ci2q, ci, cq}. Each tap is a single word write, a buffer processed meanwhile can get a
+        // mix of old and new taps.
+        WriteVSPAFloat(&params->ftaps[1], ci2q);
+        WriteVSPAFloat(&params->ftaps[2], ci);
+        WriteVSPAFloat(&params->ftaps[3], cq);
+        return OpStatus::Success;
     }
 
     lime::Range<float> GetGainRange() override { return lime::Range(-3.0f, 3.0f, 1.0f / 512); }
 
     lime::Range<float> GetPhaseRange() override { return lime::Range(-22.5f, 22.5f, 45.0f / 1024); }
 
-    OpStatus SetPhaseCorrection(float phase_imb_deg) override { return OpStatus::NotImplemented; }
-    OpStatus SetGainCorrection(float phase_imb_deg) override { return OpStatus::NotImplemented; }
-    // The VSPA mailbox has no command to read the IQ correction taps back
-    OpStatus GetImbalance(float& iq_gain_imb, float& phase_imb_deg) override { return OpStatus::NotImplemented; }
+    OpStatus SetPhaseCorrection(float phase_imb_deg) override
+    {
+        float gain = 0, phase = 0;
+        OpStatus status = GetImbalance(gain, phase);
+        if (status != OpStatus::Success)
+            return status;
+        return SetImbalance(gain, phase_imb_deg);
+    }
+    OpStatus SetGainCorrection(float iq_gain_imb) override
+    {
+        float gain = 0, phase = 0;
+        OpStatus status = GetImbalance(gain, phase);
+        if (status != OpStatus::Success)
+            return status;
+        return SetImbalance(iq_gain_imb, phase);
+    }
+
+    /// @brief Reads the taps back from VSPA memory and inverts SetImbalance()
+    OpStatus GetImbalance(float& iq_gain_imb, float& phase_imb_deg) override
+    {
+        if (!params)
+            return OpStatus::NotSupported;
+
+        const float ci2q = ReadVSPAFloat(&params->ftaps[1]);
+        const float ci = ReadVSPAFloat(&params->ftaps[2]);
+        const float cq = ReadVSPAFloat(&params->ftaps[3]);
+
+        float gain_db, phase_rad;
+        if (dir == TRXDir::Rx)
+        {
+            // ci = 1/gamma, ci2q = tan(theta)/gamma, cq = 1/cos(theta)
+            if (!(ci > 0))
+                return OpStatus::Error;
+            gain_db = -20.0 * std::log10(ci);
+            phase_rad = std::atan2(ci2q, ci);
+        }
+        else
+        {
+            // ci = 1/cos(phi), ci2q = -tan(phi)/alpha, cq = 1/alpha
+            if (!(cq > 0))
+                return OpStatus::Error;
+            gain_db = -20.0 * std::log10(cq);
+            phase_rad = std::atan2(-ci2q, cq);
+        }
+        iq_gain_imb = gain_db;
+        phase_imb_deg = phase_rad * (180.0 / M_PI);
+        return OpStatus::Success;
+    }
 
   private:
-    std::shared_ptr<VSPA_mailbox> mailbox;
+    volatile vspa_qec_params_t* const params;
     const lime::TRXDir dir;
 };
 
-std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetRxQEC(uint32_t pipeline)
+std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetRxQEC(uint32_t channel)
 {
-    return std::make_shared<VSPA_QEC>(fw->mailbox, TRXDir::Rx);
+    return std::make_shared<VSPA_QEC>(GetQECParams(TRXDir::Rx, channel), TRXDir::Rx);
 }
 
-std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetTxQEC(uint32_t pipeline)
+std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetTxQEC(uint32_t channel)
 {
-    return std::make_shared<VSPA_QEC>(fw->mailbox, TRXDir::Tx);
+    return std::make_shared<VSPA_QEC>(GetQECParams(TRXDir::Tx, channel), TRXDir::Tx);
 }
 
 class VSPA_Tone : public IToneGenerator
@@ -630,6 +731,7 @@ std::shared_ptr<IRFTiming> LA9310_IQStreamer::GetTxRFTiming()
 
 const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
 {
+    // VSPA measures on pipe 0, selecting the channel there by itself
     uint64_t value = 0;
     uint32_t hiword = MBOX_OPC_RX_FFT << 24 | (channel & 0x3);
     uint32_t loword = fcw;

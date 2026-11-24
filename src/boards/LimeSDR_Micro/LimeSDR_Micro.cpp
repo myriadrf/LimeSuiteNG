@@ -1,4 +1,8 @@
 #include "LimeSDR_Micro.h"
+#include <functional>
+#include <array>
+#include "limesuiteng/IRFChannel.h"
+#include "limesuiteng/IRFSOC.h"
 #include "chips/LMS7002M/DCCorrector.h"
 #include "limesuiteng/IQuadratureErrorCorrector.h"
 
@@ -464,6 +468,9 @@ static OpStatus SetLA9310SamplingRate(
     fw->phytimer.SetReferenceClock(systemClock);
     if (iqstreamer)
     {
+        status = iqstreamer->SetConverterClockDivider(halfRate);
+        if (status != OpStatus::Success)
+            return ReportError(status, "Failed to set VSPA converter clock divider");
         for (int ch = VSPA_RO0; ch <= VSPA_RX1; ++ch)
         {
             auto ovrsample = iqstreamer->GetOversampler(TRXDir::Rx, ch);
@@ -635,22 +642,235 @@ OpStatus LimeSDR_Micro::SetDCOffset(uint8_t moduleIndex, TRXDir trx, uint8_t cha
     return dc.Enabled(true);
 }
 
+/// @brief The VSPA IQ imbalance corrector of an API channel, nullptr for an invalid channel
+static std::shared_ptr<IQuadratureErrorCorrector> GetVSPAQEC(LA9310_IQStreamer& iqstreamer, TRXDir trx, uint8_t channel)
+{
+    try
+    {
+        if (trx == TRXDir::Tx)
+            return iqstreamer.GetTxQEC(ApiToVSPATxChannel(channel));
+        return iqstreamer.GetRxQEC(ApiToVSPARxChannel(channel));
+    } catch (const std::out_of_range&)
+    {
+        return nullptr;
+    }
+}
+
+/// @brief The VSPA IQ imbalance corrector of an API channel, looked up on every call: it stays valid when the IQ
+/// streamer is recreated, e.g. after the VSPA firmware is reloaded.
+class LimeSDR_Micro_QEC : public IQuadratureErrorCorrector
+{
+  public:
+    using Resolver = std::function<std::shared_ptr<IQuadratureErrorCorrector>()>;
+    explicit LimeSDR_Micro_QEC(Resolver resolve)
+        : resolve(std::move(resolve))
+    {
+    }
+
+    /// @return Whether the loaded VSPA firmware has the channel's QEC
+    bool IsAvailable()
+    {
+        auto qec = resolve();
+        return qec && qec->IsEnabled() != TriState::Disabled;
+    }
+
+    OpStatus Enabled(bool enable) override
+    {
+        auto qec = resolve();
+        return qec ? qec->Enabled(enable) : OpStatus::NotSupported;
+    }
+    TriState IsEnabled() override
+    {
+        auto qec = resolve();
+        return qec ? qec->IsEnabled() : TriState::Disabled;
+    }
+    OpStatus SetImbalance(float iq_gain_imb, float phase_imb_deg) override
+    {
+        auto qec = resolve();
+        return qec ? qec->SetImbalance(iq_gain_imb, phase_imb_deg) : OpStatus::NotSupported;
+    }
+    OpStatus SetPhaseCorrection(float phase_imb_deg) override
+    {
+        auto qec = resolve();
+        return qec ? qec->SetPhaseCorrection(phase_imb_deg) : OpStatus::NotSupported;
+    }
+    OpStatus SetGainCorrection(float iq_gain_imb) override
+    {
+        auto qec = resolve();
+        return qec ? qec->SetGainCorrection(iq_gain_imb) : OpStatus::NotSupported;
+    }
+    OpStatus GetImbalance(float& iq_gain_imb, float& phase_imb_deg) override
+    {
+        auto qec = resolve();
+        return qec ? qec->GetImbalance(iq_gain_imb, phase_imb_deg) : OpStatus::NotSupported;
+    }
+    lime::Range<float> GetGainRange() override
+    {
+        auto qec = resolve();
+        return qec ? qec->GetGainRange() : lime::Range<float>();
+    }
+    lime::Range<float> GetPhaseRange() override
+    {
+        auto qec = resolve();
+        return qec ? qec->GetPhaseRange() : lime::Range<float>();
+    }
+
+  private:
+    Resolver resolve;
+};
+
+/// @brief The VSPA decimation (Rx) or interpolation (Tx) of an API channel, looked up on every call like
+/// LimeSDR_Micro_QEC. Like the LMS7002M oversampler it changes only the host side sample rate, the ADC/DAC rate stays.
+/// The VSPA uses it as the channel's pipe streams, so change it only while the channel is not streaming.
+class LimeSDR_Micro_Oversampler : public IOversampler
+{
+  public:
+    using Resolver = std::function<std::shared_ptr<IOversampler>()>;
+    explicit LimeSDR_Micro_Oversampler(Resolver resolve)
+        : resolve(std::move(resolve))
+    {
+    }
+
+    OpStatus SetOversample(uint32_t ratio) override
+    {
+        auto ovs = resolve();
+        return ovs ? ovs->SetOversample(ratio) : OpStatus::NotSupported;
+    }
+    uint32_t GetOversample() override
+    {
+        auto ovs = resolve();
+        return ovs ? ovs->GetOversample() : 1;
+    }
+    uint32_t GetMaxOversample() override
+    {
+        auto ovs = resolve();
+        return ovs ? ovs->GetMaxOversample() : 1;
+    }
+
+  private:
+    Resolver resolve;
+};
+
+/// @brief An LMS7002M channel, with the VSPA IQ imbalance corrector and oversampler instead of the LMS7002M ones
+class LimeSDR_Micro_RFChannel : public IRFChannel
+{
+  public:
+    LimeSDR_Micro_RFChannel(
+        IRFChannel* lms, LimeSDR_Micro_QEC::Resolver resolveQEC, LimeSDR_Micro_Oversampler::Resolver resolveOversampler)
+        : lms(lms)
+        , qec(std::move(resolveQEC))
+        , oversampler(std::move(resolveOversampler))
+    {
+    }
+
+    TRXDir GetDirection() const override { return lms->GetDirection(); }
+    uint8_t GetIndex() const override { return lms->GetIndex(); }
+    TriState IsEnabled() override { return lms->IsEnabled(); }
+    IRFPath* GetRFPath() override { return lms->GetRFPath(); }
+    ILPF* GetLPF() override { return lms->GetLPF(); }
+    INCO* GetNCO() override { return lms->GetNCO(); }
+    uint8_t GetGFIRCount() const override { return lms->GetGFIRCount(); }
+    IGFIR* GetGFIR(uint8_t index) override { return lms->GetGFIR(index); }
+    uint8_t GetGainStageCount() const override { return lms->GetGainStageCount(); }
+    IGainStage* GetGainStage(uint8_t index) override { return lms->GetGainStage(index); }
+    ILOMixer* GetLOMixer() override { return lms->GetLOMixer(); }
+    IDCCorrector* GetDCCorrector() override { return lms->GetDCCorrector(); }
+    IOversampler* GetOversampler() override { return &oversampler; }
+    IQuadratureErrorCorrector* GetQuadratureErrorCorrector() override { return qec.IsAvailable() ? &qec : nullptr; }
+    IToneGenerator* GetToneGenerator() override { return lms->GetToneGenerator(); }
+
+  private:
+    IRFChannel* const lms;
+    LimeSDR_Micro_QEC qec;
+    LimeSDR_Micro_Oversampler oversampler;
+};
+
+/// @brief The LMS7002M as the board's RF SoC, see LimeSDR_Micro::GetRFSOC()
+class LimeSDR_Micro_RFSOC : public IRFSOC
+{
+  public:
+    LimeSDR_Micro_RFSOC(IRFSOC* lms,
+        std::function<LimeSDR_Micro_QEC::Resolver(TRXDir, uint8_t)> qecResolver,
+        std::function<LimeSDR_Micro_Oversampler::Resolver(TRXDir, uint8_t)> oversamplerResolver)
+        : lms(lms)
+    {
+        for (TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+        {
+            auto& list = channels[dir == TRXDir::Tx ? 1 : 0];
+            for (uint8_t ch = 0; ch < lms->GetChannelCount(dir); ++ch)
+                list.push_back(std::make_unique<LimeSDR_Micro_RFChannel>(
+                    lms->GetChannel(dir, ch), qecResolver(dir, ch), oversamplerResolver(dir, ch)));
+        }
+    }
+
+    uint8_t GetChannelCount(TRXDir dir) const override { return lms->GetChannelCount(dir); }
+    IRFChannel* GetChannel(TRXDir dir, uint8_t index) override
+    {
+        auto& list = channels[dir == TRXDir::Tx ? 1 : 0];
+        return index < list.size() ? list[index].get() : nullptr;
+    }
+    uint8_t GetSensorCount() const override { return lms->GetSensorCount(); }
+    ISensor* GetSensor(uint8_t index) override { return lms->GetSensor(index); }
+    OpStatus LoadConfig(const std::string& filename, bool tuneDynamicValues) override
+    {
+        return lms->LoadConfig(filename, tuneDynamicValues);
+    }
+
+  private:
+    IRFSOC* const lms;
+    std::array<std::vector<std::unique_ptr<LimeSDR_Micro_RFChannel>>, 2> channels;
+};
+
+IRFSOC* LimeSDR_Micro::GetRFSOC(uint8_t moduleIndex)
+{
+    if (moduleIndex != 0 || mLMSChips.empty())
+        return nullptr;
+    if (!mRFSOC)
+    {
+        mRFSOC = std::make_unique<LimeSDR_Micro_RFSOC>(
+            mLMSChips.at(0).get(),
+            [this](TRXDir dir, uint8_t channel) {
+                return [this, dir, channel]() -> std::shared_ptr<IQuadratureErrorCorrector> {
+                    return iqstreamer ? GetVSPAQEC(*iqstreamer, dir, channel) : nullptr;
+                };
+            },
+            [this](TRXDir dir, uint8_t channel) {
+                return [this, dir, channel]() -> std::shared_ptr<IOversampler> {
+                    if (!iqstreamer)
+                        return nullptr;
+                    try
+                    {
+                        const uint32_t vspaChannel = dir == TRXDir::Tx ? static_cast<uint32_t>(ApiToVSPATxChannel(channel))
+                                                                       : static_cast<uint32_t>(ApiToVSPARxChannel(channel));
+                        return iqstreamer->GetOversampler(dir, vspaChannel);
+                    } catch (const std::out_of_range&)
+                    {
+                        return nullptr;
+                    }
+                };
+            });
+    }
+    return mRFSOC.get();
+}
+
 complex64f_t LimeSDR_Micro::GetIQBalance(uint8_t moduleIndex, TRXDir trx, uint8_t channel)
 {
-    return complex64f_t();
+    if (!iqstreamer)
+        return complex64f_t();
+    auto qec = GetVSPAQEC(*iqstreamer, trx, channel);
+    float gain = 0, phase = 0;
+    if (!qec || qec->GetImbalance(gain, phase) != OpStatus::Success)
+        return complex64f_t();
+    return complex64f_t(gain, phase);
 }
 
 OpStatus LimeSDR_Micro::SetIQBalance(uint8_t moduleIndex, TRXDir trx, uint8_t channel, const complex64f_t& balance)
 {
-    // IQ imbalance correction in the VSPA data path (rx_qec_correction / tx_qec_correction).
-    // On this board balance.real() = gain imbalance in dB, balance.imag() = phase imbalance in degrees, i.e. the
-    // values CalibrateRx/CalibrateTx log ("QEC gain ... db, phase ... deg"). Needs a VSPA image with the IQ_CORR
-    // mailbox command (Lime master, or the oai branch with DFKI patch 0004).
     if (!iqstreamer)
         return OpStatus::NotSupported;
-    auto qec = trx == TRXDir::Tx ? iqstreamer->GetTxQEC(channel) : iqstreamer->GetRxQEC(channel);
+    auto qec = GetVSPAQEC(*iqstreamer, trx, channel);
     if (!qec)
-        return OpStatus::NotSupported;
+        return OpStatus::InvalidValue;
     return qec->SetImbalance(static_cast<float>(balance.real()), static_cast<float>(balance.imag()));
 }
 

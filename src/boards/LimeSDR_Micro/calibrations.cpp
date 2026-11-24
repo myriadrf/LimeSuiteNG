@@ -59,6 +59,8 @@ GNUPlotPipe plotSamples;
 
 struct CalibrationContext {
     LA9310_IQStreamer* vspa;
+    e_rx_channel vspa_rx; ///< VSPA channel receiving the calibrated LMS channel: measurements and Rx QEC
+    e_tx_channel vspa_tx; ///< VSPA channel transmitting to the calibrated LMS channel: Tx QEC
     lms7002m_context* rfsoc;
     float adc_rate;
     float dac_rate;
@@ -126,7 +128,7 @@ static float la9310_get_rssi_dbfs(CalibrationContext* ctx, float freq_offset)
 
     // Scale while signed: negative frequencies wrap to the upper half of the 32bit range
     const int32_t nco_fcw = static_cast<int64_t>(normalizedFreq * 4294967296.0);
-    const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(VSPA_RX0, nco_fcw);
+    const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, nco_fcw);
 
     float dft_bin = std::norm(*dft_complex_bin) / (double(samplesToRead) * samplesToRead);
     float dft_bin_dbfs = dft_bin > 0 ? 10 * log10(dft_bin) : -150;
@@ -537,7 +539,8 @@ static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx
     LMS7002M_LOG(
         rfsoc, lime_LogLevel_Debug, ">%s QEC setup: RxMeasure@%+g, TxTestSignal@%+g", dirName, rxMeasureOffset, txToneFreq);
 
-    std::shared_ptr<IQuadratureErrorCorrector> iqcorr = isTx ? ctx->vspa->GetTxQEC(0) : ctx->vspa->GetRxQEC(0);
+    std::shared_ptr<IQuadratureErrorCorrector> iqcorr =
+        isTx ? ctx->vspa->GetTxQEC(ctx->vspa_tx) : ctx->vspa->GetRxQEC(ctx->vspa_rx);
     iqcorr->SetImbalance(0, 0);
 
     lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_LNA_RFE, 1);
@@ -650,8 +653,8 @@ OpStatus LimeSDR_Micro::CalibrateRx()
     lms7002m_context* rfsoc = context.rfsoc;
     const uint16_t x0020val = lms7002m_spi_read(rfsoc, 0x0020); //remember used channel
     const uint16_t channel = (x0020val & 0x3) == 1 ? 0 : 1;
-    if (channel > 0)
-        return OpStatus::NotImplemented;
+    context.vspa_rx = ApiToVSPARxChannel(channel);
+    context.vspa_tx = ApiToVSPATxChannel(channel);
 
     context.tx_lo = 0;
     context.rx_lo = lms7002m_get_frequency_sx(rfsoc, false);
@@ -672,7 +675,7 @@ OpStatus LimeSDR_Micro::CalibrateRx()
         lms7002m_spi_read_csr(rfsoc, LMS7002M_G_TIA_RFE));
     lms7002m_save_chip_state(rfsoc, false);
 
-    context.vspa->GetRxQEC(0)->SetImbalance(0, 0);
+    context.vspa->GetRxQEC(context.vspa_rx)->SetImbalance(0, 0);
     OpStatus status = lms7002m_calibrate_rx_setup(&context, calibrationRF);
     if (status != OpStatus::Success)
         goto RxCalibrationEndStage;
@@ -922,7 +925,9 @@ OpStatus LimeSDR_Micro::CalibrateTx()
 
     if (channel > 0)
         return OpStatus::NotSupported;
-    context.vspa->GetTxQEC(0)->SetImbalance(0, 0);
+    context.vspa_rx = ApiToVSPARxChannel(channel);
+    context.vspa_tx = ApiToVSPATxChannel(channel);
+    context.vspa->GetTxQEC(context.vspa_tx)->SetImbalance(0, 0);
 
     const uint32_t bandwidthRF = 5e6;
     const double calibrationRF = bandwidthRF / calibUserBwDivider;

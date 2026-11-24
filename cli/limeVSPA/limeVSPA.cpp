@@ -35,6 +35,14 @@ typedef enum {
     VSPA_MMAP_TX_TONE_LANE0,
     VSPA_MMAP_VSPA_CORE_STATS,
     VSPA_MMAP_TX_TDD_CONFIG,
+    VSPA_MMAP_RXDDR_OUTPUT_LANE0,
+    VSPA_MMAP_RXDDR_OUTPUT_LANE1,
+    VSPA_MMAP_RXDDR_OUTPUT_LANE2,
+    VSPA_MMAP_RXDDR_OUTPUT_LANE3,
+    VSPA_MMAP_FW_INFO,
+    VSPA_MMAP_PHYTIME_SCHED,
+    VSPA_PIPE_RX_DMA_ARRAY,
+    VSPA_PIPE_TX_DMA_ARRAY,
 } e_vspa_feature;
 
 #define QUOTE(name) #name
@@ -492,6 +500,8 @@ int main(int argc, char* argv[])
 
     volatile vspa_dma_hif_t* rxdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_MMAP_RXDMA_LANE0));
     volatile vspa_dma_hif_t* rxdma2 = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_MMAP_RXDMA_LANE1));
+    if (!rxdma) // newer firmware publishes per pipe arrays instead
+        rxdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_PIPE_RX_DMA_ARRAY));
     volatile vspa_dma_hif_t* txdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_MMAP_TXDMA_LANE0));
 
     StatsOverTime<PipeStats> rx_stats = { reinterpret_cast<PipeStats*>(vspa_memorymap_find(pcie, VSPA_MMAP_STATS)),

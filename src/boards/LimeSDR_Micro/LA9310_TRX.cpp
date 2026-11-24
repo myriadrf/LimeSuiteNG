@@ -1065,6 +1065,15 @@ OpStatus LA9310_TRX::TxSetup()
             return status;
     }
 
+    // single Tx pipe, streams the first configured channel
+    const auto& txChannels = mConfig.channels.at(TRXDir::Tx);
+    if (!txChannels.empty())
+    {
+        status = iqstreamer->SetPipelineChannel(TRXDir::Tx, 0, ApiToVSPATxChannel(txChannels.front()));
+        if (status != OpStatus::Success)
+            return status;
+    }
+
     const int chipId = 0;
     mTx.fifo = std::make_unique<PacketsFIFO<StreamPacket*>>(512);
     mTx.terminate.store(false, std::memory_order_relaxed);

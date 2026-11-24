@@ -36,6 +36,7 @@ class LA9310_I2C;
 class LA9310_FW_Impl;
 class GPS;
 class PPSDO;
+class LimeSDR_Micro_RFSOC;
 
 class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
 {
@@ -141,6 +142,10 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     /// Returns the VSPA Tx tone generator instead, which serves the only Tx pipeline (channel 0).
     IToneGenerator* GetToneGenerator(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double* clockRate = nullptr) override;
 
+    /// @brief The LMS7002M channels, with the VSPA IQ imbalance correctors and oversamplers in place of the LMS7002M
+    /// ones, which are not in the data path.
+    IRFSOC* GetRFSOC(uint8_t moduleIndex) override;
+
     virtual OpStatus OEMTest(OEMTestReporter* reporter) override;
 
     /// @brief Returns the OEM data storage in the EEPROM identification page.
@@ -206,6 +211,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     std::shared_ptr<GPS> gps;
     std::shared_ptr<PPSDO> ppsdo;
     std::shared_ptr<ITrimDAC> mTrimDAC;
+    std::unique_ptr<LimeSDR_Micro_RFSOC> mRFSOC; ///< created on first GetRFSOC()
 
     bool mConfigInProgress;
 };
