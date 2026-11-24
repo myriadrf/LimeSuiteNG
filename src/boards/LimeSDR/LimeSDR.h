@@ -50,7 +50,7 @@ class LimeSDR : public LMS7002M_SDRDevice
     OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
 
     OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
 

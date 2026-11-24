@@ -94,7 +94,7 @@ void SDRDevice::SetMessageLogCallback(LogCallbackType callback)
 }
 
 OpStatus SDRDevice::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
 {
     return OpStatus::NotImplemented;
 }

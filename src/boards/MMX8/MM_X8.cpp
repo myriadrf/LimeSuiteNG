@@ -764,7 +764,7 @@ OpStatus LimeSDR_MMX8::CustomParameterRead(std::vector<CustomParameterIO>& param
 }
 
 OpStatus LimeSDR_MMX8::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
 {
     if (device == eMemoryDevice::FPGA_FLASH && moduleIndex == 0)
     {
@@ -778,7 +778,7 @@ OpStatus LimeSDR_MMX8::UploadMemory(
     if (!dev)
         return ReportError(OpStatus::InvalidValue, "Invalid id select"s);
 
-    return dev->UploadMemory(device, 0, data, length, callback);
+    return dev->UploadMemory(device, 0, data, length, callback, options);
 }
 
 OpStatus LimeSDR_MMX8::MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data)

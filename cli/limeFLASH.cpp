@@ -117,6 +117,8 @@ int main(int argc, char** argv)
     args::ValueFlag<std::string>    deviceFlag(parser, "device", "Specifies which device to use", {'d', "device"}, "");
     args::ValueFlag<std::string>    targetFlag(parser, "TARGET", "Specifies which target to use", {'t', "target"}, "");
     args::Flag                      listFlag(parser, "list", "list available device's targets", {'l', "list"});
+    args::ValueFlag<std::string>    logFlag(parser, "level", "Log verbosity: info, warning, error, verbose, debug", {"log"}, "info");
+    args::Flag                      forceFlag(parser, "force", "Program the file even if it fails the device's compatibility checks, e.g. firmware built for a different product", {'f', "force"});
     args::Positional<std::string>   fileFlag(parser, "file path", "Input file path");
     // clang-format on
 
@@ -140,6 +142,9 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 
+    logVerbosity = strToLogLevel(args::get(logFlag));
+    lime::registerLogHandler(lime::cli::LogCallback);
+
     auto handles = DeviceRegistry::enumerate();
     if (handles.size() == 0)
     {
@@ -154,6 +159,7 @@ int main(int argc, char** argv)
     SDRDevice* device = ConnectToFilteredOrDefaultDevice(devName);
     if (!device)
         return EXIT_FAILURE;
+    device->SetMessageLogCallback(lime::cli::LogCallback);
 
     if (listFlag)
     {
@@ -195,8 +201,10 @@ int main(int argc, char** argv)
     inputFile.read(data.data(), cnt);
     inputFile.close();
 
-    OpStatus status =
-        memorySelect->ownerDevice->UploadMemory(memorySelect->memoryDeviceType, 0, data.data(), data.size(), progressCallBack);
+    UploadMemoryOptions options;
+    options.force = forceFlag;
+    OpStatus status = memorySelect->ownerDevice->UploadMemory(
+        memorySelect->memoryDeviceType, 0, data.data(), data.size(), progressCallBack, options);
     if (status == OpStatus::Aborted)
     {
         DeviceRegistry::freeDevice(device);

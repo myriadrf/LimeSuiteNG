@@ -368,7 +368,7 @@ OpStatus sSDR::CustomParameterRead(std::vector<CustomParameterIO>& parameters)
 }
 
 OpStatus sSDR::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;

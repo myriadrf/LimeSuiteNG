@@ -44,6 +44,13 @@ enum class eGainTypes : uint8_t;
 enum class LogLevel : uint8_t;
 enum class TRXDir : bool;
 
+/// @brief Options that change how SDRDevice::UploadMemory() treats the uploaded data.
+struct UploadMemoryOptions {
+    /// Upload data that fails the device's compatibility checks, such as a firmware image
+    /// built for a different product. Checks that keep the data from being uploaded at all still apply.
+    bool force{ false };
+};
+
 /// @brief Class for holding information about an SDR (Software Defined Radio) device.
 /// SDRDevice can have multiple modules (RF chips), that can operate independently.
 class LIME_API SDRDevice
@@ -685,9 +692,10 @@ class LIME_API SDRDevice
     /// @param data The data to upload to the device.
     /// @param length The length of the memory to upload.
     /// @param callback The callback to call for status updates.
+    /// @param options Options for the upload, devices ignore the ones they don't support.
     /// @return The @ref lime::OpStatus "status" of operation.
     virtual OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback);
+        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options = {});
 
     /// @brief Writes given data into a given memory address in EEPROM memory.
     /// @param storage The storage device to write to.

@@ -4,10 +4,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 
 #include "limesuiteng/Logger.h"
+#include "protocols/LMSBoards.h"
 #include "comms/PCIe/LA9310_PCIe.h"
 #include "drivers/linux/la9310_limesdr/common_headers/la9310_host_if.h"
 #include "drivers/linux/la9310_limesdr/common_headers/la9310_pci_def.h"
@@ -53,7 +55,167 @@ bool IsInsideImage(std::span<const char> image, uint32_t offset, uint32_t size)
     return offset <= image.size() && size <= image.size() - offset;
 }
 
+// Firmware metadata wire format, Arm M4 firmware include/firmware_metadata.h
+constexpr uint32_t FIRMWARE_METADATA_MAGIC = 0x4154454D; // "META" when read as bytes
+constexpr size_t FIRMWARE_METADATA_offset = sizeof(M4_BootHeader); // right after the boot header
+constexpr size_t FIRMWARE_METADATA_FIELD_HEADER_SIZE = 4; // uint16_t type, uint16_t next_field_offset
+
+enum FirmwareMetadataType : uint16_t {
+    FIRMWARE_METADATA_END = 0,
+    FIRMWARE_METADATA_GIT_REVISION = 1,
+    FIRMWARE_METADATA_PRODUCT_ID = 2,
+    FIRMWARE_METADATA_VERSION = 3,
+    FIRMWARE_METADATA_DESCRIPTION = 4,
+};
+
+template<typename T> T ReadLE(std::span<const char> data, size_t offset)
+{
+    T value{};
+    std::memcpy(&value, data.data() + offset, sizeof(T));
+    return value;
+}
+
+OpStatus InvalidMetadata(const char* reason)
+{
+    lime::warning("Arm M4 firmware metadata is malformed: %s", reason);
+    return OpStatus::InvalidValue;
+}
+
 } // namespace
+
+std::string M4_FirmwareMetadata::ToString() const
+{
+    std::string text;
+    auto append = [&text](const std::string& field) {
+        if (!text.empty())
+            text += ", ";
+        text += field;
+    };
+    if (description)
+        append("\"" + *description + "\"");
+    if (version)
+    {
+        const auto& v = *version;
+        append("version " + std::to_string(v[0]) + "." + std::to_string(v[1]) + "." + std::to_string(v[2]) + "." +
+               std::to_string(v[3]));
+    }
+    if (gitRevision)
+    {
+        char hash[16];
+        std::snprintf(hash, sizeof(hash), "%08x", *gitRevision);
+        append(std::string("git revision ") + (*gitRevision ? hash : "unknown"));
+    }
+    if (productId)
+        append("product ID " + std::to_string(*productId) + " (" + std::string(GetDeviceName(static_cast<eLMS_DEV>(*productId))) +
+               ")");
+    if (text.empty())
+        text = "no fields";
+    return text;
+}
+
+OpStatus ParseM4FirmwareMetadata(std::span<const char> image, std::optional<M4_FirmwareMetadata>& metadata)
+{
+    metadata.reset();
+
+    // A raw binary has no boot header, so there's no metadata after it either
+    if (image.size() < FIRMWARE_METADATA_offset + sizeof(uint32_t) || ReadLE<uint32_t>(image, 0) != BOOT_PREAMBLE)
+        return OpStatus::Success;
+    if (ReadLE<uint32_t>(image, FIRMWARE_METADATA_offset) != FIRMWARE_METADATA_MAGIC)
+        return OpStatus::Success;
+
+    M4_FirmwareMetadata result;
+    size_t offset = FIRMWARE_METADATA_offset + sizeof(uint32_t);
+    while (true)
+    {
+        if (!IsInsideImage(image, offset, FIRMWARE_METADATA_FIELD_HEADER_SIZE))
+            return InvalidMetadata("field list is truncated");
+
+        const uint16_t type = ReadLE<uint16_t>(image, offset);
+        const uint16_t nextFieldOffset = ReadLE<uint16_t>(image, offset + sizeof(uint16_t));
+        if (type == FIRMWARE_METADATA_END)
+            break;
+
+        // Every field but the last one has to move forward, which also guarantees the loop ends
+        if (nextFieldOffset < FIRMWARE_METADATA_FIELD_HEADER_SIZE || nextFieldOffset % 4 != 0)
+            return InvalidMetadata("field has an invalid size");
+        if (!IsInsideImage(image, offset, nextFieldOffset))
+            return InvalidMetadata("field is out of bounds");
+
+        const std::span<const char> data =
+            image.subspan(offset + FIRMWARE_METADATA_FIELD_HEADER_SIZE, nextFieldOffset - FIRMWARE_METADATA_FIELD_HEADER_SIZE);
+        switch (type)
+        {
+        case FIRMWARE_METADATA_GIT_REVISION:
+            if (data.size() < sizeof(uint32_t))
+                return InvalidMetadata("git revision field is too short");
+            result.gitRevision = ReadLE<uint32_t>(data, 0);
+            break;
+        case FIRMWARE_METADATA_PRODUCT_ID:
+            if (data.size() < sizeof(uint16_t))
+                return InvalidMetadata("product ID field is too short");
+            result.productId = ReadLE<uint16_t>(data, 0);
+            break;
+        case FIRMWARE_METADATA_VERSION: {
+            if (data.size() < 4)
+                return InvalidMetadata("version field is too short");
+            std::array<uint8_t, 4> version;
+            std::memcpy(version.data(), data.data(), version.size());
+            result.version = version;
+            break;
+        }
+        case FIRMWARE_METADATA_DESCRIPTION: {
+            const auto end = std::find(data.begin(), data.end(), '\0');
+            if (end == data.end())
+                return InvalidMetadata("description is not terminated");
+            result.description = std::string(data.begin(), end);
+            break;
+        }
+        default:
+            // Field types added after this reader was written are skipped
+            break;
+        }
+        offset += nextFieldOffset;
+    }
+
+    metadata = std::move(result);
+    return OpStatus::Success;
+}
+
+OpStatus VerifyM4FirmwareMetadata(std::span<const char> image, uint16_t expectedProductId, bool force)
+{
+    std::optional<M4_FirmwareMetadata> metadata;
+    if (ParseM4FirmwareMetadata(image, metadata) != OpStatus::Success)
+        return OpStatus::Success; // already warned, the image may still boot
+
+    if (!metadata)
+    {
+        lime::debug("Arm M4 firmware image has no metadata");
+        return OpStatus::Success;
+    }
+
+    lime::info("Arm M4 firmware: %s", metadata->ToString().c_str());
+
+    if (metadata->productId && *metadata->productId != expectedProductId)
+    {
+        const std::string productName(GetDeviceName(static_cast<eLMS_DEV>(*metadata->productId)));
+        const std::string expectedName(GetDeviceName(static_cast<eLMS_DEV>(expectedProductId)));
+        if (!force)
+        {
+            lime::error("Arm M4 firmware is built for product ID %u (%s), but the device is product ID %u (%s)",
+                *metadata->productId,
+                productName.c_str(),
+                expectedProductId,
+                expectedName.c_str());
+            return OpStatus::InvalidValue;
+        }
+        lime::warning("Arm M4 firmware is built for product ID %u (%s), but the device is product ID %u (%s), forced to use it",
+            *metadata->productId,
+            productName.c_str(),
+            expectedProductId,
+            expectedName.c_str());
+    }
+    return OpStatus::Success;
+}
 
 OpStatus ParseM4Firmware(std::span<const char> image, M4_BootHeader& header)
 {

@@ -232,7 +232,9 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
         if (status == OpStatus::Success)
         {
             lime::info("Programming LimeSDR-Micro " + m4firmware_path);
-            status = la9310->LoadM4Firmware(firmware);
+            status = VerifyM4FirmwareMetadata(firmware, LMS_DEV_LIMESDR_MICRO);
+            if (status == OpStatus::Success)
+                status = la9310->LoadM4Firmware(firmware);
             if (status != OpStatus::Success)
                 lime::error("Failed to program LimeSDR-Micro LA9310 Arm M4 firmware");
         }
@@ -816,7 +818,7 @@ OpStatus LimeSDR_Micro::LMSSetPath(TRXDir dir, uint8_t chan, uint8_t pathId)
 }
 
 OpStatus LimeSDR_Micro::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
 {
     OpStatus status;
 
@@ -829,11 +831,14 @@ OpStatus LimeSDR_Micro::UploadMemory(
         status = ParseM4Firmware(image, header);
         if (status != OpStatus::Success)
             return status;
+        status = VerifyM4FirmwareMetadata(image, LMS_DEV_LIMESDR_MICRO, options.force);
+        if (status != OpStatus::Success)
+            return status;
 
         // Check if firmware is already running
         if (fw->CheckFirmwareAlive())
         {
-            lime::info("LA9310 Firmware is already running, enter reload mode\n");
+            lime::debug("LA9310 Firmware is already running, enter reload mode");
             status = fw->EnterFirmwareReloadMode();
             if (status != OpStatus::Success)
                 return status;
@@ -861,6 +866,9 @@ OpStatus LimeSDR_Micro::UploadMemory(
         M4_BootHeader header;
         constexpr size_t maxImageSize = 65532; // Don't overwrite stored board parameters at the end of the EEPROM
         status = ParseM4BootImage(image, maxImageSize, header);
+        if (status != OpStatus::Success)
+            return status;
+        status = VerifyM4FirmwareMetadata(image, LMS_DEV_LIMESDR_MICRO, options.force);
         if (status != OpStatus::Success)
             return status;
 

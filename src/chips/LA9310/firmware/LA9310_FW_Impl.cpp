@@ -101,7 +101,7 @@ bool LA9310_FW_Impl::CheckFirmwareAlive()
     if (!desc)
         return false;
 
-    lime::info("LA9310 CheckFirmwareAlive\n");
+    lime::debug("LA9310 CheckFirmwareAlive");
     uint32_t pattern = 0x55aa55aa;
 
     desc->cmd = LIME_M4_HEARTHBEAT;
@@ -114,7 +114,7 @@ bool LA9310_FW_Impl::CheckFirmwareAlive()
         auto t2 = chrono::high_resolution_clock::now();
         if (chrono::duration_cast<chrono::milliseconds>(t2 - t1) > chrono::milliseconds(1000))
         {
-            lime::error("LA9310 CheckFirmwareAlive timeout\n");
+            lime::error("LA9310 CheckFirmwareAlive timeout");
             return false;
         }
     }
@@ -131,7 +131,7 @@ OpStatus LA9310_FW_Impl::EnterFirmwareReloadMode()
     if (!desc)
         return OpStatus::NotConnected;
 
-    lime::info("LA9310 EnterFirmwareReloadMode\n");
+    lime::debug("LA9310 EnterFirmwareReloadMode");
     desc->cmd = LIME_M4_BOOTLOADER;
     desc->status = LA9310_SW_CMD_STATUS_POSTED;
 
