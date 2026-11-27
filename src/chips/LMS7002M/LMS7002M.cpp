@@ -52,7 +52,7 @@ namespace lime {
 // converts [-1:1] into [-32768:32767]
 static constexpr int16_t NormalFloatToInt16(const float value)
 {
-    return (value > 0) ? value * 32767 : value * -32768;
+    return (value < 0) ? value * 32768 : value * 32767;
 }
 
 static constexpr float Int16ToNormalFloat(int16_t value)
@@ -61,7 +61,8 @@ static constexpr float Int16ToNormalFloat(int16_t value)
 }
 
 static_assert(NormalFloatToInt16(1.0) == 32767);
-//static_assert(NormalFloatToInt16(-1.0) == -32768);
+static_assert(NormalFloatToInt16(-1.0) == -32768);
+static_assert(NormalFloatToInt16(-0.5) == -16384);
 static_assert(NormalFloatToInt16(0) == 0.0);
 
 static_assert(Int16ToNormalFloat(32767) == 1.0);
@@ -597,7 +598,7 @@ OpStatus LMS7002M::LoadConfigLegacyFile(const std::string& filename)
                 }
             }
         }
-        if (parser.select("NCO Tx ch.A"s) == true)
+        if (parser.select("NCO Tx ch.B"s) == true)
         {
             char varname[64];
             int mode = Get_SPI_Reg_bits(LMS7002MCSR::MODE_TX);
@@ -1170,7 +1171,9 @@ uint16_t LMS7002M::Get_SPI_Reg_bits(const CSRegister& param, bool fromChip)
 
 uint16_t LMS7002M::Get_SPI_Reg_bits(uint16_t address, uint8_t msb, uint8_t lsb, bool fromChip)
 {
-    return (SPI_read(address, fromChip) & (~(~0u << (msb + 1)))) >> lsb; //shift bits to LSB
+    // build the mask in 64 bits, a few control registers are declared with msb 31
+    // and shifting a 32 bit ~0u by 32 is undefined
+    return (SPI_read(address, fromChip) & (~(~0ull << (msb + 1)))) >> lsb; //shift bits to LSB
 }
 
 uint16_t LMS7002M::Get_SPI_Reg_bits(const LMS7002MCSR param, bool fromChip)
@@ -1390,7 +1393,7 @@ OpStatus LMS7002M::SPI_write(uint16_t address, uint16_t data, bool toChip)
 
 uint16_t LMS7002M::SPI_read(uint16_t address, bool fromChip, OpStatus* status)
 {
-    fromChip = !useCache || (GetVolatileMask(address) != 0);
+    fromChip = fromChip || !useCache || (GetVolatileMask(address) != 0);
 
     if (!controlPort || fromChip == false)
     {
@@ -1805,6 +1808,8 @@ bool LMS7002M::IsSynced()
 
     addrToRead.clear(); //add only B channel addresses
     addrToRead = mRegistersMap->GetUsedAddresses(1);
+    // MAC has to point at channel B before the raw reads, like the A half above
+    SetActiveChannel(Channel::ChB);
     dataWr.resize(addrToRead.size());
     dataRd.resize(addrToRead.size());
     for (size_t i = 0; i < addrToRead.size(); ++i)
@@ -1812,7 +1817,6 @@ bool LMS7002M::IsSynced()
     controlPort->Transact(dataWr.data(), dataRd.data(), dataWr.size());
     for (size_t i = 0; i < addrToRead.size(); ++i)
         dataReceived[i] = dataRd[i] & 0xFFFF;
-    SetActiveChannel(Channel::ChB);
 
     //check if local copy matches chip
     for (uint16_t i = 0; i < addrToRead.size(); ++i)
@@ -2150,8 +2154,11 @@ static lime_Result lms7002m_set_gfir_filter(
         memset(f_coef, 0, sizeof(f_coef));
         memset(f_coef2, 0, sizeof(f_coef2));
 
-        GenerateFilter(L * 15, w, w2, 1.0, 0, f_coef);
-        GenerateFilter(L * 5, w, w2, 1.0, 0, f_coef2);
+        if (GenerateFilter(L * 15, w, w2, 1.0, 0, f_coef) != 0 || GenerateFilter(L * 5, w, w2, 1.0, 0, f_coef2) != 0)
+        {
+            lms7002m_set_active_channel(self, savedChannel);
+            return lime_Result_Error;
+        }
 
         for (int i = 0; i < 120; ++i)
             coef[i] = f_coef[i] * 32767;

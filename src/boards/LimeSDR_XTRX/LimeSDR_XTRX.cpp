@@ -66,6 +66,7 @@ static const std::vector<std::pair<uint16_t, uint16_t>> lms7002defaultsOverrides
 };
 
 static const std::vector<std::pair<uint16_t, uint16_t>> lms7002defaultsOverrides_limesdr_xtrx = {
+    { 0x0022, 0x0FFF },
     { 0x0023, 0x5550 },
     { 0x002B, 0x0038 },
     { 0x0081, 0x0001 },
@@ -261,7 +262,12 @@ OpStatus LimeSDR_XTRX::Configure(const SDRConfig& cfg, uint8_t socIndex)
     if (!cfg.skipDefaults)
     {
         const bool skipTune = true;
-        InitLMS1(*chip, skipTune);
+        OpStatus status = InitLMS1(*chip, skipTune);
+        if (status != OpStatus::Success)
+        {
+            mConfigInProgress = false;
+            return status;
+        }
     }
 
     OpStatus status = LMS7002M_Configure(*chip, cfg);
@@ -285,7 +291,11 @@ OpStatus LimeSDR_XTRX::Configure(const SDRConfig& cfg, uint8_t socIndex)
         sampleRate = cfg.channel[0].tx.sampleRate;
 
     if (sampleRate > 0)
-        LMS1_SetSampleRate(sampleRate, cfg.channel[0].rx.oversample, cfg.channel[0].tx.oversample);
+    {
+        status = LMS1_SetSampleRate(sampleRate, cfg.channel[0].rx.oversample, cfg.channel[0].tx.oversample);
+        if (status != OpStatus::Success)
+            return status;
+    }
 
     for (int c = 0; c < 2; ++c)
     {
@@ -293,7 +303,9 @@ OpStatus LimeSDR_XTRX::Configure(const SDRConfig& cfg, uint8_t socIndex)
         LMSSetPath(TRXDir::Rx, c, cfg.channel[c].rx.path);
         SetNCOFrequency(0, TRXDir::Tx, c, 0, cfg.channel[c].tx.NCOoffset, 0);
         SetNCOFrequency(0, TRXDir::Rx, c, 0, cfg.channel[c].rx.NCOoffset, 0);
-        LMS7002ChannelCalibration(*chip, cfg.channel[c], c);
+        status = LMS7002ChannelCalibration(*chip, cfg.channel[c], c);
+        if (status != OpStatus::Success)
+            return status;
     }
 
     if (sampleRate > 0)
@@ -568,6 +580,11 @@ OpStatus LimeSDR_XTRX::GNSSTest(OEMTestReporter& reporter, TestData& results)
         path.append("/uart0");
 
         int tty_fd = open(path.c_str(), flags);
+        if (tty_fd < 0)
+        {
+            reporter.OnFail(test, "Failed to open UART");
+            return OpStatus::Error;
+        }
 
         struct termios tty;
 
@@ -624,11 +641,12 @@ OpStatus LimeSDR_XTRX::GNSSTest(OEMTestReporter& reporter, TestData& results)
         // UART is periodically sending messages, so the expected message might not be the first to be read
         for (int b = 0; b < bytesToRead;)
         {
-            int bread = read(tty_fd, inMessage + b, sizeof(16));
-            if (bread < 0)
+            int bread = read(tty_fd, inMessage + b, 16);
+            // VMIN=0/VTIME=10: zero means the 1 s timeout expired with no data
+            if (bread <= 0)
             {
                 close(tty_fd);
-                reporter.OnFail(test, "Failed to read UART");
+                reporter.OnFail(test, bread < 0 ? "Failed to read UART" : "UART read timeout");
                 return OpStatus::Error;
             }
             b += bread;

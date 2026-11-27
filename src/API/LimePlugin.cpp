@@ -363,6 +363,13 @@ int LimePlugin_Stop(LimePluginContext* context)
             port.stream->Stop();
             port.stream.reset();
         }
+        // release the calibration stream too, otherwise it outlives the devices it
+        // references and LimePlugin_Destroy frees them from under it
+        if (port.calibrationStream)
+        {
+            port.calibrationStream->Stop();
+            port.calibrationStream.reset();
+        }
     }
     return 0;
 }
@@ -565,6 +572,11 @@ static OpStatus AssignDevicesToPorts(LimePluginContext* context)
             token.remove_prefix(3);
             std::stringstream sstream{ std::string{ token } };
             sstream >> devIndex;
+            if (sstream.fail() || devIndex < 0 || devIndex >= static_cast<int>(context->rfdev.size()))
+            {
+                Log(LogLevel::Error, "Port%i assigned invalid device index (dev%s).", p, std::string{ token }.c_str());
+                return OpStatus::InvalidValue;
+            }
             DevNode* assignedDevice = &context->rfdev.at(devIndex);
             port.nodes.push_back(assignedDevice);
             assignedDevice->portIndex = p;
@@ -586,8 +598,13 @@ static OpStatus AssignDevicesToPorts(LimePluginContext* context)
             }
             token.remove_prefix(3);
             std::stringstream sstream{ std::string{ token } };
-            int devIndex;
+            int devIndex = 0;
             sstream >> devIndex;
+            if (sstream.fail() || devIndex < 0 || devIndex >= static_cast<int>(context->rfdev.size()))
+            {
+                Log(LogLevel::Error, "Port%i assigned invalid calibration device index (dev%s).", p, std::string{ token }.c_str());
+                return OpStatus::InvalidValue;
+            }
             DevNode* assignedDevice = &context->rfdev.at(devIndex);
             port.calibrationNode = assignedDevice;
             assignedDevice->portIndex = p;
@@ -636,6 +653,14 @@ static void GatherConfigSettings(ConfigSettings* param, LimeSettingsProvider* se
     GetSetting(settings, &param->iniFilename, "%s_ini", prefix);
     GetSetting(settings, &param->lpfBandwidthScale, "%s_lpf_bandwidth_scale", prefix);
     GetSetting(settings, &param->maxChannelsToUse, "%s_max_channels_to_use", prefix);
+    if (param->maxChannelsToUse < 0 || param->maxChannelsToUse > lime::SDRConfig::MAX_CHANNEL_COUNT)
+    {
+        Log(LogLevel::Error,
+            "max_channels_to_use (%i) out of range, clamping to %i",
+            param->maxChannelsToUse,
+            lime::SDRConfig::MAX_CHANNEL_COUNT);
+        param->maxChannelsToUse = std::clamp<int>(param->maxChannelsToUse, 0, lime::SDRConfig::MAX_CHANNEL_COUNT);
+    }
     GetSetting(settings, &param->double_freq_conversion_to_lower_side, "%s_double_freq_conversion_to_lower_side", prefix);
     std::string linkFormatStr;
     if (GetSetting(settings, &linkFormatStr, "%s_linkFormat", prefix))
@@ -916,7 +941,7 @@ static OpStatus TransferDeviceDirectionalSettings(
     }
 
     // copy setting to all channels
-    for (int i = 1; i < 2; ++i)
+    for (int i = 0; i < 2; ++i)
     {
         if (dir == TRXDir::Tx)
             node.config.channel[i].tx = trx;

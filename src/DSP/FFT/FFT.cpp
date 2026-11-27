@@ -72,7 +72,10 @@ void FFT::SetWindowFunction(WindowFunctionType windowFunction)
     if (currentWindowType != windowFunction)
     {
         currentWindowType = windowFunction;
-        GenerateWindowCoefficients(windowFunction, mFFTSize, mWindowCoeffs);
+        std::vector<float> coeffs;
+        GenerateWindowCoefficients(windowFunction, mFFTSize, coeffs);
+        std::unique_lock lk{ windowMutex };
+        mWindowCoeffs.swap(coeffs);
     }
 }
 
@@ -98,9 +101,11 @@ std::vector<float> FFT::Calc(const std::vector<complex32f_t>& samples, WindowFun
         fftIn[i].i = samples[i].imag() * coeffs[i];
     }
     kiss_fft(plan, fftIn.data(), fftOut.data());
+    // as int, fftSize * fftSize overflows at 46341 and is exactly 0 at 65536
+    const float scale = static_cast<float>(fftSize) * static_cast<float>(fftSize);
     for (int i = 0; i < fftSize; ++i)
     {
-        bins[i] = (fftOut[i].r * fftOut[i].r + fftOut[i].i * fftOut[i].i) / (fftSize * fftSize);
+        bins[i] = (fftOut[i].r * fftOut[i].r + fftOut[i].i * fftOut[i].i) / scale;
     }
     kiss_fft_free(plan);
     return bins;
@@ -165,7 +170,6 @@ void FFT::ProcessLoop()
 {
     std::vector<std::vector<complex32f_t>> samples(channelCount);
     std::vector<std::vector<float>> fftBins;
-    std::vector<std::vector<float>> avgOutput;
     std::vector<std::size_t> samplesReady(channelCount, 0);
 
     FFT_WorkData fftdata(mFFTSize);
@@ -195,19 +199,14 @@ void FFT::ProcessLoop()
         }
 
         // auto t1 = std::chrono::high_resolution_clock::now();
-        FFT_Calculate(fftdata, samples, fftBins, mWindowCoeffs);
-        avgOutput.resize(fftBins.size());
+        {
+            std::unique_lock lk{ windowMutex };
+            FFT_Calculate(fftdata, samples, fftBins, mWindowCoeffs);
+        }
         ++resultsDone;
 
         for (std::size_t ch = 0; ch < fftBins.size(); ++ch)
-        {
             samplesReady.at(ch) = 0;
-            avgOutput.at(ch).resize(fftBins.at(ch).size());
-            for (std::size_t i = 0; i < fftBins.at(ch).size(); ++i)
-            {
-                avgOutput.at(ch).at(i) += fftBins.at(ch).at(i) * fftBins.at(ch).at(i);
-            }
-        }
 
         if (resultsDone < avgCount)
         {
@@ -229,10 +228,9 @@ void FFT::ProcessLoop()
         }
         resultsDone = 0;
 
-        for (auto& vec : avgOutput)
-        {
+        // Reset the accumulator so the next averaging batch starts from zero.
+        for (auto& vec : fftBins)
             std::memset(vec.data(), 0, vec.size() * sizeof(float));
-        }
         // auto t2 = std::chrono::high_resolution_clock::now();
         // auto timePeriod = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
         //printf("FFT update %lius\n", timePeriod);
@@ -241,7 +239,7 @@ void FFT::ProcessLoop()
 
 void FFT::GenerateWindowCoefficients(WindowFunctionType func, std::size_t coefCount, std::vector<float>& windowFcoefs)
 {
-    float amplitudeCorrection = 1;
+    float amplitudeCorrection = 0; // it is a sum accumulator, Blackman-Harris did not reset it
     windowFcoefs.resize(coefCount);
     float a0 = 0.35875;
     float a1 = 0.48829;

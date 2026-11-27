@@ -475,7 +475,10 @@ API_EXPORT int CALL_CONV LMS_GetAntennaBW(lms_device_t* device, bool dir_tx, siz
     }
 
     const lime::TRXDir direction = DirFromBool(dir_tx);
-    const std::string& pathName = apiDevice->GetRFSOCDescriptor().pathNames.at(direction).at(path);
+    const auto& pathNames = apiDevice->GetRFSOCDescriptor().pathNames.at(direction);
+    if (path >= pathNames.size())
+        return -1;
+    const std::string& pathName = pathNames.at(path);
 
     if (range)
     {
@@ -495,9 +498,9 @@ API_EXPORT int CALL_CONV LMS_SetLPFBW(lms_device_t* device, bool dir_tx, size_t 
 
     const lime::TRXDir direction = DirFromBool(dir_tx);
     const OpStatus status = apiDevice->device->SetLowPassFilter(apiDevice->moduleIndex, direction, chan, bandwidth);
-    apiDevice->lastSavedLPFValue[chan][dir_tx] = bandwidth;
+    if (status == OpStatus::Success)
+        apiDevice->lastSavedLPFValue[chan][dir_tx] = bandwidth;
     return OpStatusToReturnCode(status);
-    return 0;
 }
 
 API_EXPORT int CALL_CONV LMS_GetLPFBWRange(lms_device_t* device, bool dir_tx, lms_range_t* range)
@@ -567,11 +570,13 @@ API_EXPORT int CALL_CONV LMS_GetNormalizedGain(lms_device_t* device, bool dir_tx
 
     double deviceGain = 0.0;
     const OpStatus status = apiDevice->device->GetGain(apiDevice->moduleIndex, direction, chan, gainToUse, deviceGain);
+    if (status != OpStatus::Success)
+        return OpStatusToReturnCode(status);
 
     if (gain)
         *gain = (deviceGain - range.min) / (range.max - range.min);
 
-    return OpStatusToReturnCode(status);
+    return 0;
 }
 
 API_EXPORT int CALL_CONV LMS_GetGaindB(lms_device_t* device, bool dir_tx, size_t chan, unsigned* gain)
@@ -590,9 +595,12 @@ API_EXPORT int CALL_CONV LMS_GetGaindB(lms_device_t* device, bool dir_tx, size_t
     auto deviceGain = 0.0;
 
     const OpStatus status = apiDevice->device->GetGain(apiDevice->moduleIndex, direction, chan, gainToUse, deviceGain);
+    if (status != OpStatus::Success)
+        return OpStatusToReturnCode(status);
+
     *gain = std::lround(deviceGain) + 12;
 
-    return OpStatusToReturnCode(status);
+    return 0;
 }
 
 API_EXPORT int CALL_CONV LMS_Calibrate(lms_device_t* device, bool dir_tx, size_t chan, double bw, unsigned flags)
@@ -750,15 +758,20 @@ API_EXPORT int CALL_CONV LMS_DestroyStream(lms_device_t* device, lms_stream_t* s
         return -1;
     }
 
-    // apiDevice->device->StreamDestroy(apiDevice->moduleIndex);
-    apiDevice->stream.reset();
     SubChannelHandle* handle = reinterpret_cast<SubChannelHandle*>(stream->handle);
-    handle->stagingArea->maskChannelsSetup = ClearBit(handle->stagingArea->maskChannelsSetup, handle->channelIndex);
     if (handle != nullptr)
+    {
+        handle->stagingArea->maskChannelsSetup = ClearBit(handle->stagingArea->maskChannelsSetup, handle->channelIndex);
         delete handle;
+    }
+
+    // all channels of a device share one RFStream; only tear it down once none remain
+    if (apiDevice->streamBuffers[0].maskChannelsSetup == 0 && apiDevice->streamBuffers[1].maskChannelsSetup == 0)
+        apiDevice->stream.reset();
 
     auto& channels = apiDevice->lastSavedStreamConfig.channels.at(stream->isTx ? lime::TRXDir::Tx : lime::TRXDir::Rx);
-    auto iter = std::find(channels.begin(), channels.end(), stream->channel);
+    // setup stored the channel index with the align-phase flag masked off; match that
+    auto iter = std::find(channels.begin(), channels.end(), stream->channel & ~LMS_ALIGN_CH_PHASE);
     if (iter != std::end(channels))
         channels.erase(iter);
 
@@ -916,9 +929,13 @@ int SendStream(
     if (!IsSetBit(stage->maskDataPresentInBuffer, handle->channelIndex))
     {
         samplesToReturn = sample_count;
-        std::memcpy(stage->buffer[handle->channelIndex].data(), samples, samplesToReturn * sampleSize);
+        auto& buffer = stage->buffer[handle->channelIndex];
+        const std::size_t bytesNeeded = samplesToReturn * sampleSize;
+        if (buffer.size() < bytesNeeded)
+            buffer.resize(bytesNeeded);
+        std::memcpy(buffer.data(), samples, bytesNeeded);
         stage->maskDataPresentInBuffer = InsertBit(stage->maskDataPresentInBuffer, handle->channelIndex);
-        stage->bufferBytesFilled = samplesToReturn * sampleSize;
+        stage->bufferBytesFilled = bytesNeeded;
         if (meta)
             stage->timestamp = meta->timestamp;
     }
@@ -1020,7 +1037,7 @@ API_EXPORT int CALL_CONV LMS_GetStreamStatus(lms_stream_t* stream, lms_stream_st
     handle->parent->statsDeltas.overrun.checkpoint();
 
     handle->parent->statsDeltas.droppedPackets.set(stats.loss);
-    status->droppedPackets = handle->parent->statsDeltas.underrun.delta();
+    status->droppedPackets = handle->parent->statsDeltas.droppedPackets.delta();
     handle->parent->statsDeltas.droppedPackets.checkpoint();
 
     // status->sampleRate; // Is noted as unused
@@ -1086,7 +1103,8 @@ API_EXPORT int CALL_CONV LMS_ReadCustomBoardParam(lms_device_t* device, uint8_t 
         return -1;
     }
 
-    std::vector<lime::CustomParameterIO> parameter{ { param_id, *val, units } };
+    // units is an optional output buffer here; seed the request with an empty string
+    std::vector<lime::CustomParameterIO> parameter{ { param_id, 0, "" } };
     OpStatus returnValue = apiDevice->device->CustomParameterRead(parameter);
 
     if (returnValue != OpStatus::Success)
@@ -1112,7 +1130,7 @@ API_EXPORT int CALL_CONV LMS_WriteCustomBoardParam(lms_device_t* device, uint8_t
         return -1;
     }
 
-    const std::vector<lime::CustomParameterIO> parameter{ { param_id, val, units } };
+    const std::vector<lime::CustomParameterIO> parameter{ { param_id, val, units != nullptr ? units : "" } };
 
     OpStatus status = apiDevice->device->CustomParameterWrite(parameter);
     return OpStatusToReturnCode(status);
@@ -1165,9 +1183,10 @@ API_EXPORT int CALL_CONV LMS_GetClockFreq(lms_device_t* device, size_t clk_id, f
         return -1;
     }
 
+    const double clockFreq = apiDevice->device->GetClockFreq(clk_id, apiDevice->moduleIndex * 2);
     if (freq)
-        *freq = apiDevice->device->GetClockFreq(clk_id, apiDevice->moduleIndex * 2);
-    return *freq > 0 ? 0 : -1;
+        *freq = clockFreq;
+    return clockFreq > 0 ? 0 : -1;
 }
 
 API_EXPORT int CALL_CONV LMS_SetClockFreq(lms_device_t* device, size_t clk_id, float_type freq)
@@ -1276,6 +1295,9 @@ API_EXPORT int CALL_CONV LMS_GetTestSignal(lms_device_t* device, bool dir_tx, si
     {
         return -1;
     }
+
+    if (sig == nullptr)
+        return -1;
 
     const lime::TRXDir direction = DirFromBool(dir_tx);
 
@@ -1408,6 +1430,10 @@ API_EXPORT int CALL_CONV LMS_GetGFIRCoeff(lms_device_t* device, bool dir_tx, siz
     auto coefficients = apiDevice->device->GetGFIRCoefficients(
         apiDevice->moduleIndex, dir_tx ? lime::TRXDir::Tx : lime::TRXDir::Rx, chan, static_cast<uint8_t>(filt));
 
+    // empty means the read failed, previously this still reported success
+    if (coefficients.empty())
+        return -1;
+
     for (std::size_t i = 0; i < count && i < coefficients.size(); ++i)
         coef[i] = coefficients.at(i);
 
@@ -1436,7 +1462,12 @@ API_EXPORT int CALL_CONV LMS_ReadParam(lms_device_t* device, struct LMS7Paramete
     }
 
     if (val)
-        *val = apiDevice->device->GetParameter(apiDevice->moduleIndex, 0, param.address, param.msb, param.lsb);
+    {
+        // preserve the chip's current MAC selection instead of forcing channel A
+        const uint16_t mac = apiDevice->device->ReadRegister(apiDevice->moduleIndex, 0x0020) & 0x0003;
+        const uint8_t channel = (mac == 2) ? 1 : 0;
+        *val = apiDevice->device->GetParameter(apiDevice->moduleIndex, channel, param.address, param.msb, param.lsb);
+    }
 
     return 0;
 }
@@ -1449,7 +1480,10 @@ API_EXPORT int CALL_CONV LMS_WriteParam(lms_device_t* device, struct LMS7Paramet
         return -1;
     }
 
-    OpStatus status = apiDevice->device->SetParameter(apiDevice->moduleIndex, 0, param.address, param.msb, param.lsb, val);
+    // preserve the chip's current MAC selection instead of forcing channel A
+    const uint16_t mac = apiDevice->device->ReadRegister(apiDevice->moduleIndex, 0x0020) & 0x0003;
+    const uint8_t channel = (mac == 2) ? 1 : 0;
+    OpStatus status = apiDevice->device->SetParameter(apiDevice->moduleIndex, channel, param.address, param.msb, param.lsb, val);
     return OpStatusToReturnCode(status);
 }
 
@@ -1461,6 +1495,15 @@ API_EXPORT int CALL_CONV LMS_SetNCOFrequency(lms_device_t* device, bool dir_tx, 
         return -1;
     }
     const lime::TRXDir direction = DirFromBool(dir_tx);
+
+    // legacy allowed a null frequency table to mean "set only the phase offset"
+    if (freq == nullptr)
+    {
+        double phaseOffset = 0.0;
+        const double current = apiDevice->device->GetNCOFrequency(apiDevice->moduleIndex, direction, ch, 0, phaseOffset);
+        OpStatus status = apiDevice->device->SetNCOFrequency(apiDevice->moduleIndex, direction, ch, 0, current, pho);
+        return OpStatusToReturnCode(status);
+    }
 
     for (int i = 0; i < LMS_NCO_VAL_COUNT; ++i)
     {
@@ -1483,8 +1526,13 @@ API_EXPORT int CALL_CONV LMS_GetNCOFrequency(lms_device_t* device, bool dir_tx, 
     const lime::TRXDir direction = DirFromBool(dir_tx);
     double phaseOffset = 0.0;
 
+    // freq may be null when the caller only wants the phase offset back
     for (int i = 0; i < LMS_NCO_VAL_COUNT; ++i)
-        freq[i] = apiDevice->device->GetNCOFrequency(apiDevice->moduleIndex, direction, chan, i, phaseOffset);
+    {
+        const double value = apiDevice->device->GetNCOFrequency(apiDevice->moduleIndex, direction, chan, i, phaseOffset);
+        if (freq != nullptr)
+            freq[i] = value;
+    }
 
     if (pho != nullptr)
     {
@@ -1509,17 +1557,27 @@ API_EXPORT int CALL_CONV LMS_SetNCOPhase(lms_device_t* device, bool dir_tx, size
 
     if (phase != nullptr)
     {
+        // select the channel, the raw register writes below bypass SetParameter
+        status = apiDevice->device->SetParameter(apiDevice->moduleIndex, ch, "MAC"s, static_cast<uint16_t>((ch % 2) + 1));
+        if (status != OpStatus::Success)
+            return OpStatusToReturnCode(status);
+
         for (unsigned i = 0; i < LMS_NCO_VAL_COUNT; i++)
         {
             uint16_t addr = dir_tx ? 0x0244 : 0x0444;
-            uint16_t pho = static_cast<uint16_t>(65536 * (phase[i] / 360));
-            apiDevice->device->WriteRegister(apiDevice->moduleIndex, addr + i, pho);
+            // negative phase wraps modulo 2^16, a direct float to uint16_t cast is UB
+            uint16_t pho = static_cast<uint16_t>(std::lround(65536.0 * (phase[i] / 360.0)));
+            status = apiDevice->device->WriteRegister(apiDevice->moduleIndex, addr + i, pho);
+            if (status != OpStatus::Success)
+                return OpStatusToReturnCode(status);
         }
 
         const uint16_t addr = dir_tx ? 0x0240 : 0x0440; // SEL_TX, SEL_RX
         const uint8_t msb = 4;
         const uint8_t lsb = 1;
-        apiDevice->device->SetParameter(apiDevice->moduleIndex, ch, addr, msb, lsb, 0);
+        status = apiDevice->device->SetParameter(apiDevice->moduleIndex, ch, addr, msb, lsb, 0);
+        if (status != OpStatus::Success)
+            return OpStatusToReturnCode(status);
     }
 
     return 0;
@@ -1537,7 +1595,11 @@ API_EXPORT int CALL_CONV LMS_GetNCOPhase(lms_device_t* device, bool dir_tx, size
 
     if (phase != nullptr)
     {
-        apiDevice->device->SetParameter(apiDevice->moduleIndex, ch, "MAC"s, ch);
+        // MAC values are 1 and 2, writing the raw channel index selected the wrong channel
+        const OpStatus status =
+            apiDevice->device->SetParameter(apiDevice->moduleIndex, ch, "MAC"s, static_cast<uint16_t>((ch % 2) + 1));
+        if (status != OpStatus::Success)
+            return OpStatusToReturnCode(status);
 
         for (std::size_t i = 0; i < LMS_NCO_VAL_COUNT; ++i)
         {
@@ -1742,8 +1804,8 @@ API_EXPORT int CALL_CONV LMS_Program(
 
         const auto& memoryDevice = apiDevice->device->GetDescriptor().memoryDevices.at(prog_mode);
 
-        OpStatus status =
-            memoryDevice->ownerDevice->UploadMemory(memoryDevice->memoryDeviceType, 0, data, size, ProgrammingCallback);
+        OpStatus status = memoryDevice->ownerDevice->UploadMemory(
+            memoryDevice->memoryDeviceType, 0, data, size, callback != nullptr ? ProgrammingCallback : nullptr);
         return OpStatusToReturnCode(status);
     } catch (std::out_of_range& e)
     {

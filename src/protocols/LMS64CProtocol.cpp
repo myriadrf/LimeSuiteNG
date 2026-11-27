@@ -159,7 +159,9 @@ void LMS64CPacketSerialCommandView::SetSerial(const std::vector<uint8_t>& bytes)
 
 void LMS64CPacketSerialCommandView::GetSerial(std::vector<uint8_t>& bytes) const
 {
-    const uint8_t bytesCount = packet->payload[1];
+    uint8_t bytesCount = packet->payload[1];
+    if (bytesCount > GetMaxSerialLength())
+        bytesCount = GetMaxSerialLength();
     bytes.resize(bytesCount);
     memcpy(bytes.data(), &packet->payload[24], bytesCount);
 }
@@ -201,6 +203,9 @@ static constexpr std::array<char, 16> ADC_UNITS_PREFIX = {
 static OpStatus RunControlCommand(ISerialPort& port, uint8_t* request, uint8_t* response, size_t length, int timeout_ms = 100)
 {
     OpStatus status;
+    // Busy means the control channel is temporarily unavailable. Retry, but
+    // only until the timeout, so an unresponsive device cannot hang the host.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     do
     {
 #if DEBUG_SPI
@@ -211,7 +216,7 @@ static OpStatus RunControlCommand(ISerialPort& port, uint8_t* request, uint8_t* 
 
         lime::log(LogLevel::Debug, "Rd:"s + BufferToString(response, length));
 #endif
-    } while (status == OpStatus::Busy);
+    } while (status == OpStatus::Busy && std::chrono::steady_clock::now() < deadline);
 
     if (status != OpStatus::Success)
         return status;
@@ -292,6 +297,11 @@ OpStatus SPI16(ISerialPort& port,
             ++srcIndex;
         }
 
+        // RunControlCommand overwrites pkt with the response, remember how many
+        // blocks we actually asked for so a bogus response count can't drive an
+        // out-of-bounds payload read
+        const int blocksSent = pkt.blockCount;
+
 #if DEBUG_SPI
         std::string msg = PacketToString(pkt);
         lime::log(LogLevel::Debug, "Wr:"s + msg);
@@ -304,7 +314,7 @@ OpStatus SPI16(ISerialPort& port,
         if (status != OpStatus::Success)
             return status;
 
-        for (int i = 0; MISO && i < pkt.blockCount && destIndex < count; ++i)
+        for (int i = 0; MISO && i < blocksSent && destIndex < count; ++i)
         {
             //MISO[destIndex] = 0;
             //MISO[destIndex] = pkt.payload[0] << 24;
@@ -637,11 +647,13 @@ OpStatus CustomParameterWrite(ISerialPort& port, const std::vector<CustomParamet
             if (parameters[index].value > 65535.0 && (parameters[index].units != ""s))
                 powerOf10 = log10(parameters[index].value / 65.536) / 3;
 
-            if (parameters[index].value < 65.536 && (parameters[index].units != ""s))
+            // log10 of zero or a negative value is not convertible to int
+            if (parameters[index].value < 65.536 && parameters[index].value > 0 && (parameters[index].units != ""s))
                 powerOf10 = log10(parameters[index].value / 65535.0) / 3;
+            powerOf10 = std::clamp(powerOf10, -8, 7);
 
             int unitsId = 0; // need to convert given units to their enum
-            pkt.payload[byteIndex++] = unitsId << 4 | powerOf10;
+            pkt.payload[byteIndex++] = unitsId << 4 | (powerOf10 & 0x0F);
 
             int value = parameters[index].value / pow(10, 3 * powerOf10);
             pkt.payload[byteIndex++] = (value >> 8);
@@ -686,14 +698,18 @@ OpStatus CustomParameterRead(ISerialPort& port, std::vector<CustomParameterIO>& 
             ++index;
         }
 
+        // remember how many blocks we requested, the response overwrites pkt and a
+        // bogus response blockCount would underflow parameterIndex below
+        const std::size_t blocksSent = pkt.blockCount;
+
         OpStatus status = RunControlCommand(port, reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt), 200);
         if (status != OpStatus::Success)
             return status;
 
-        for (std::size_t i = 0; i < pkt.blockCount; ++i)
+        for (std::size_t i = 0; i < blocksSent; ++i)
         {
             int unitsIndex = pkt.payload[i * 4 + 1];
-            std::size_t parameterIndex = index - pkt.blockCount + i;
+            std::size_t parameterIndex = index - blocksSent + i;
 
             if (unitsIndex & 0x0F)
                 parameters[parameterIndex].units = ADC_UNITS_PREFIX[unitsIndex & 0x0F];
@@ -788,8 +804,9 @@ OpStatus FirmwareWrite(ISerialPort& port,
 
         if (needsData)
         {
-            memcpy(&packet.payload[24], data, chunkSize);
-            data += chunkSize;
+            const size_t chunkBytes = std::min(length - bytesSent, chunkSize);
+            memcpy(&packet.payload[24], data, chunkBytes);
+            data += chunkBytes;
         }
 
         OpStatus status = RunControlCommand(
@@ -999,8 +1016,9 @@ OpStatus MemoryWrite(
         progView.SetAddress(address + bytesSent);
         progView.SetDevice(target);
 
-        progView.SetData(src, chunkSize);
-        src += chunkSize;
+        const size_t chunkBytes = std::min(dataLen - bytesSent, chunkSize);
+        progView.SetData(src, chunkBytes);
+        src += chunkBytes;
 
         OpStatus status = RunControlCommand(
             port, reinterpret_cast<uint8_t*>(&packet), reinterpret_cast<uint8_t*>(&inPacket), sizeof(packet), timeout_ms);
@@ -1008,7 +1026,7 @@ OpStatus MemoryWrite(
         if (status != OpStatus::Success)
             return status;
 
-        bytesSent += chunkSize;
+        bytesSent += chunkBytes;
     }
     return OpStatus::Success;
 }
@@ -1128,6 +1146,13 @@ OpStatus WriteSerialNumber(ISerialPort& port, const std::vector<uint8_t>& serial
         if (packet.status != CommandStatus::Completed)
             return ReportError(OpStatus::Error, "Failed to send one time programming key");
 
+        // the reply overwrote the whole packet; rebuild it from scratch so the
+        // permanent write does not carry stray device-response bytes
+        packet = LMS64CPacket();
+        packet.cmd = Command::SERIAL_WR;
+        packet.blockCount = 1;
+        packet.subDevice = 0;
+
         // key has been sent, continue to send the serial number bytes
         payloadView.SetStorageType(LMS64CPacketSerialCommandView::Storage::OneTimeProgramable);
         payloadView.SetUnlockKey(0x5A);
@@ -1196,17 +1221,20 @@ OpStatus SPI_generic(ISerialPort& port, uint32_t busIndex, uint32_t chipSelect, 
     const int blockSize = 8;
     const int preambleSize = 8;
     const int bytesInSPI = 4;
-    constexpr int maxBlocks = (LMS64CPacket::payloadSize - preambleSize) / blockSize; // = 14
+    constexpr int maxBlocks = (LMS64CPacket::payloadSize - preambleSize) / blockSize; // = 6
 
     LMS64CPacket pkt;
 
     if (MISO)
-        memset(MISO, 0, pkt.payload[2] * count);
+        memset(MISO, 0, sizeof(*MISO) * count);
     while (srcIndex < count)
     {
         pkt.cmd = Command::PERIPHSPI_TRNSF;
         pkt.subDevice = 0;
         pkt.periphID = busIndex;
+        // the previous iteration's response filled the payload; clear the whole
+        // preamble so packets after the first don't send stray response bytes
+        memset(pkt.payload, 0, preambleSize);
         pkt.payload[0] = chipSelect;
         pkt.payload[2] = bytesInSPI;
         pkt.status = CommandStatus::Undefined;
@@ -1237,6 +1265,8 @@ OpStatus SPI_generic(ISerialPort& port, uint32_t busIndex, uint32_t chipSelect, 
         std::string msg = GenericSPIToString(pkt);
         lime::log(LogLevel::Debug, "Wr:"s + msg);
 #endif
+        // the response overwrites pkt; don't trust the device-reported block count
+        const uint8_t blocksSent = pkt.blockCount;
         OpStatus status = RunControlCommand(port, reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt), 2000);
 #if DEBUG_SPI
         msg = GenericSPIToString(pkt);
@@ -1245,7 +1275,7 @@ OpStatus SPI_generic(ISerialPort& port, uint32_t busIndex, uint32_t chipSelect, 
         if (status != OpStatus::Success)
             return status;
 
-        for (int i = 0; MISO && i < pkt.blockCount && destIndex < count; ++i)
+        for (int i = 0; MISO && i < blocksSent && destIndex < count; ++i)
         {
             int payloadOffset = preambleSize + i * blockSize;
             uint32_t value = 0;

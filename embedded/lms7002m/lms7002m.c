@@ -357,9 +357,12 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
     }
 
     //VCO frequency selection according to F_CLKH
-    const uint16_t iHdiv_high = (cgen_vco_max / freq_Hz / 2) - 1;
-    const uint16_t iHdiv_low = (cgen_vco_min / freq_Hz / 2);
-    const uint16_t div_outch_cgen = ((iHdiv_low + iHdiv_high) / 2) & 0xFF;
+    const uint32_t iHdiv_high = (cgen_vco_max / freq_Hz / 2) - 1;
+    const uint32_t iHdiv_low = (cgen_vco_min / freq_Hz / 2);
+    // clamp to the divider field's maximum instead of wrapping, low frequencies
+    // otherwise get rejected even though a divider of 256 can deliver them
+    const uint32_t iHdiv_mid = (iHdiv_low + iHdiv_high) / 2;
+    const uint16_t div_outch_cgen = iHdiv_mid > 255 ? 255 : iHdiv_mid;
     uint64_t vco = 2 * (div_outch_cgen + 1) * freq_Hz;
     if (vco <= cgen_vco_min || vco >= cgen_vco_max)
     {
@@ -1246,7 +1249,9 @@ uint32_t lms7002m_get_nco_frequency(lms7002m_context* self, bool isTx, const uin
     const uint32_t refClk_Hz = lms7002m_get_reference_clock_tsp(self, isTx);
     const uint16_t addr = isTx ? 0x0240 : 0x0440;
     uint32_t fcw = 0;
-    fcw |= lms7002m_spi_read(self, addr + 2 + index * 2) << 16; //NCO frequency control word register MSB part.
+    // cast before the shift, a uint16_t promotes to signed int and << 16 of a
+    // value >= 0x8000 would be signed overflow
+    fcw |= (uint32_t)lms7002m_spi_read(self, addr + 2 + index * 2) << 16; //NCO frequency control word register MSB part.
     fcw |= lms7002m_spi_read(self, addr + 3 + index * 2); //NCO frequency control word register LSB part.
 
     return nco_fcw_to_freq(fcw, refClk_Hz);
@@ -1785,7 +1790,9 @@ lime_Result lms7002m_set_rx_lpf(lms7002m_context* self, uint32_t rfBandwidth_Hz)
         cfb_tia_rfe = ((uint64_t)120000000 * 14 * 3 / rfBandwidth_Hz) - 10;
     cfb_tia_rfe = clamp_uint(cfb_tia_rfe, 0, 4095);
 
-    uint16_t rcomp_tia_rfe = clamp_uint(15 - cfb_tia_rfe * 2 / 100, 0, 15);
+    // the expression is signed and goes negative once cfb_tia_rfe reaches 800, an
+    // unsigned clamp turns that into a huge value and saturates at 15 instead of 0
+    uint16_t rcomp_tia_rfe = clamp_int(15 - cfb_tia_rfe * 2 / 100, 0, 15);
     uint16_t ccomp_tia_rfe = clamp_uint((cfb_tia_rfe / 100) + (tiaGain == 1 ? 1 : 0), 0, 15);
 
     uint16_t c_ctl_lpfl_rbb = clamp_uint(((uint64_t)120000000 * 18 / (rfBandwidth_Hz * 2 / 3)) - 103, 0, 2047);
@@ -1943,7 +1950,7 @@ lime_Result lms7002m_set_tx_lpf(lms7002m_context* self, uint32_t rfBandwidth_Hz)
         else if (x <= 240)
             rcal_lpflad = (941 * x - 47800) / 1000; // 0.941 * x - 47.8
         else
-            rcal_lpflad = (839 * x - 17700) / 1000; // 0.839 * x - 17.7
+            rcal_lpflad = clamp_int((839 * x - 17700) / 1000, 0, 255); // 0.839 * x - 17.7
 #endif
         powerDowns = 0x11;
     }
@@ -2008,6 +2015,9 @@ static uint16_t lms7002m_get_rssi_delay(lms7002m_context* self)
     const uint64_t ref_clk = lms7002m_get_reference_clock(self);
     const uint64_t ref_clk_tsp = lms7002m_get_reference_clock_tsp(self, false);
     uint64_t delay = (uint64_t)sampleCount * decimation * ref_clk / ref_clk_tsp / 6;
+    // saturate instead of truncating: high AGC averaging produces delays above 16 bits
+    if (delay > 0xFFFF)
+        delay = 0xFFFF;
     return (0xFFFF) - (uint16_t)(delay);
 }
 
@@ -2015,7 +2025,10 @@ uint32_t lms7002m_get_rssi(lms7002m_context* self)
 {
     EXPECT(self, lms7002m_spi_read_csr(self, LMS7002M_AGC_BYP_RXTSP) == 0); // ensure AGC is enabled, otherwise RSSI value will be 0
     uint32_t rssi;
-    int waitTime = 1000000 * (0xFFFF - lms7002m_get_rssi_delay(self)) * 12 / lms7002m_get_reference_clock(self);
+    // the delay reaches five figures at the higher AGC averaging settings, and the
+    // product overflows a signed int long before that
+    const uint64_t waitTime =
+        (uint64_t)1000000 * (0xFFFF - lms7002m_get_rssi_delay(self)) * 12 / lms7002m_get_reference_clock(self);
     lms7002m_sleep(waitTime);
     lms7002m_trigger_rising_edge(self, &LMS7002M_CAPTURE);
     rssi = lms7002m_spi_read(self, 0x040F);

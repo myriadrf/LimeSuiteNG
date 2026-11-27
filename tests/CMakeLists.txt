@@ -50,9 +50,15 @@ target_sources(${TESTS_CONTAINER_TARGET} PRIVATE TestEntry.cpp)
 target_sources(
     ${TESTS_CONTAINER_TARGET}
     PRIVATE comms/SPI_utilities_tests.cpp
+            DSP/FFT_tests.cpp
+            streaming/samplesConversion_tests.cpp
             streaming/Timespec_tests.cpp
+            streaming/TRXLooper_tests.cpp
             # parsers/CoefficientFileParserTest.cpp
-            protocols/BufferInterleavingTest.cpp)
+            protocols/BufferInterleavingTest.cpp
+            protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
+            boards/LMS7002M_SDRDevice_GFIR_tests.cpp
+            embedded/gfir_tests.cpp)
 
 if(UNIX)
     target_sources(${TESTS_CONTAINER_TARGET} PRIVATE chips/LA9310/M4_loader_tests.cpp chips/LA9310/vspa_loader_tests.cpp)

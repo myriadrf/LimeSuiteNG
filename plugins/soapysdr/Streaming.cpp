@@ -108,6 +108,14 @@ SoapySDR::Stream* Soapy_limesuiteng::setupStream(
     const int direction, const std::string& format, const std::vector<size_t>& channels, const SoapySDR::Kwargs& args)
 {
     std::unique_lock<std::recursive_mutex> lock(_accessMutex);
+    // Rx and Tx SoapySDR streams share the single bidirectional hardware stream
+    if (direction != SOAPY_SDR_TX && direction != SOAPY_SDR_RX)
+        throw std::runtime_error("Soapy_limesuiteng::setupStream() invalid direction");
+    if (directionSetup.at(direction))
+        throw std::runtime_error("Soapy_limesuiteng::setupStream() a stream for this direction is already setup");
+    if (isStreamRunning())
+        throw std::runtime_error("Soapy_limesuiteng::setupStream() cannot setup a new direction while the stream is running");
+
     // Store result into opaque stream object
     auto stream = new IConnectionStream;
     stream->direction = direction;
@@ -118,6 +126,9 @@ SoapySDR::Stream* Soapy_limesuiteng::setupStream(
     config.bufferSize = 0; // Auto
 
     TRXDir dir = (direction == SOAPY_SDR_TX) ? TRXDir::Tx : TRXDir ::Rx;
+    const int otherDirection = (direction == SOAPY_SDR_TX) ? SOAPY_SDR_RX : SOAPY_SDR_TX;
+    const DataFormat previousFormat = config.format;
+    const DataFormat previousLinkFormat = config.linkFormat;
 
     // Default to channel 0, if none were specified
     const std::vector<size_t>& channelIDs = channels.empty() ? std::vector<size_t>{ 0 } : channels;
@@ -160,6 +171,13 @@ SoapySDR::Stream* Soapy_limesuiteng::setupStream(
         }
     }
 
+    // the directions share one hardware stream, so their formats have to agree
+    if (directionSetup.at(otherDirection) && (config.format != previousFormat || config.linkFormat != previousLinkFormat))
+    {
+        delete stream;
+        throw std::runtime_error("Soapy_limesuiteng::setupStream() both directions must use the same sample and link format");
+    }
+
     // TODO: reimplement if relevant
     // Optional buffer length if specified (from device args)
 
@@ -177,7 +195,12 @@ SoapySDR::Stream* Soapy_limesuiteng::setupStream(
     //     config.bufferLength = std::stoul(args.at("bufferLength"));
     // }
 
-    // Create the stream
+    // Setup is deliberately split from start so that activateStream() stays fast.
+    // The sample rate only hints buffering sizes, so when the app has not
+    // configured it yet, fall back to the device's current rate.
+    if (sampleRate[SOAPY_SDR_RX] <= 0.0)
+        sampleRate[SOAPY_SDR_RX] = sdrDevice->GetSampleRate(0, TRXDir::Rx, 0);
+    config.hintSampleRate = sampleRate[SOAPY_SDR_RX];
 
     rfstream = sdrDevice->StreamCreate(config, 0);
     if (!rfstream)
@@ -191,6 +214,7 @@ SoapySDR::Stream* Soapy_limesuiteng::setupStream(
 
     stream->ownerDevice = sdrDevice;
     stream->streamConfig = config;
+    directionSetup.at(direction) = true;
 
     return reinterpret_cast<SoapySDR::Stream*>(stream);
 }
@@ -216,7 +240,7 @@ int Soapy_limesuiteng::activateStream(SoapySDR::Stream* stream, const int flags,
     std::unique_lock<std::recursive_mutex> lock(_accessMutex);
     auto icstream = reinterpret_cast<IConnectionStream*>(stream);
 
-    if (isStreamRunning)
+    if (directionActive.at(icstream->direction))
         return 0;
 
     if (sampleRate[SOAPY_SDR_RX] <= 0.0)
@@ -241,14 +265,26 @@ int Soapy_limesuiteng::activateStream(SoapySDR::Stream* stream, const int flags,
     //     settingsCache.at(direction).at(ch).calibrationBandwidth = bw;
     //     _channelsToCal.erase(_channelsToCal.begin());
     // }
+    // recreate the stream only if the rate it was built with no longer matches,
+    // e.g. the app configured the sample rate after setting up the stream;
+    // when the other direction is already running the shared stream stays as-is
+    if (!isStreamRunning() && (!rfstream || streamConfig.hintSampleRate != sampleRate[SOAPY_SDR_RX]))
+    {
+        streamConfig.hintSampleRate = sampleRate[SOAPY_SDR_RX];
+        rfstream = sdrDevice->StreamCreate(streamConfig, 0);
+        if (!rfstream)
+            throw std::runtime_error("Soapy_limesuiteng::activateStream() failed: " + std::string(GetLastErrorMessage()));
+    }
+
     // Stream requests used with rx
     icstream->flags = flags;
     icstream->rxBurstStart_timeNs = timeNs;
     icstream->rxBurstRequest = (flags & SOAPY_SDR_HAS_TIME) | (flags & SOAPY_SDR_END_BURST);
     icstream->rxBurstSamples = numElems;
 
-    rfstream->Start();
-    isStreamRunning = true;
+    if (!isStreamRunning())
+        rfstream->Start();
+    directionActive.at(icstream->direction) = true;
     return 0;
 }
 
@@ -258,8 +294,10 @@ int Soapy_limesuiteng::deactivateStream(
     std::unique_lock<std::recursive_mutex> lock(_accessMutex);
     auto icstream = reinterpret_cast<IConnectionStream*>(stream);
     icstream->rxBurstRequest = false;
-    rfstream->Stop();
-    isStreamRunning = false;
+    directionActive.at(icstream->direction) = false;
+    // stop the shared hardware stream only once both directions are deactivated
+    if (!isStreamRunning() && rfstream)
+        rfstream->Stop();
     return 0;
 }
 
@@ -270,6 +308,8 @@ int Soapy_limesuiteng::readStream(
     SoapySDR::Stream* stream, void* const* buffs, size_t numElems, int& flags, long long& timeNs, const long timeoutUs)
 {
     auto icstream = reinterpret_cast<IConnectionStream*>(stream);
+    if (!rfstream)
+        return SOAPY_SDR_STREAM_ERROR;
 
     // Handle the one packet flag by clipping
     if ((flags & SOAPY_SDR_ONE_PACKET) != 0)
@@ -372,6 +412,8 @@ int Soapy_limesuiteng::writeStream(SoapySDR::Stream* stream,
     }
 
     auto icstream = reinterpret_cast<IConnectionStream*>(stream);
+    if (!rfstream)
+        return SOAPY_SDR_STREAM_ERROR;
 
     // Input metadata
     StreamTxMeta metadata{};
@@ -404,6 +446,8 @@ int Soapy_limesuiteng::readStreamStatus(
     SoapySDR::Stream* stream, [[maybe_unused]] size_t& chanMask, int& flags, long long& timeNs, const long timeoutUs)
 {
     auto icstream = reinterpret_cast<IConnectionStream*>(stream);
+    if (!rfstream)
+        return SOAPY_SDR_STREAM_ERROR;
     int ret = 0;
     flags = 0;
     StreamStats metadata;

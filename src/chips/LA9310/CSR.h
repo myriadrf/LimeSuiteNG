@@ -4,7 +4,7 @@
 #include "limesuiteng/config.h"
 #include "limesuiteng/OpStatus.h"
 
-#include "comms/ICSR.h"
+#include "limesuiteng/ICSR.h"
 
 #include <cstdint>
 #include <memory>

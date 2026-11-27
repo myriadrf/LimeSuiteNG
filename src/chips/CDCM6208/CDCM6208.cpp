@@ -1,5 +1,6 @@
 #include "CDCM6208.h"
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <chrono>
@@ -109,7 +110,7 @@ int CDCM_Dev::Reset(double primaryFreq, double secondaryFreq)
 void CDCM_Dev::SetPrimaryFreq(double freq)
 {
     VCO.prim_freq = freq;
-    if (GetVCOInput() == 2)
+    if (GetVCOInput() == 1) // input 1 is the primary, recompute when it is selected
         UpdateOutputFrequencies();
 }
 
@@ -129,7 +130,7 @@ double CDCM_Dev::GetPrimaryFreq()
 void CDCM_Dev::SetSecondaryFreq(double freq)
 {
     VCO.sec_freq = freq;
-    if (GetVCOInput() == 1)
+    if (GetVCOInput() == 2) // input 2 is the secondary, recompute when it is selected
         UpdateOutputFrequencies();
 }
 
@@ -485,7 +486,9 @@ int CDCM_Dev::UploadConfiguration()
         { 20, { static_cast<uint16_t>(SPI_BASE_ADDR + 20), 0 } },
     };
 
-    for (int i = 3; i < 24; i += 3)
+    // the map holds registers 1..20; going further would create a phantom entry at
+    // address 0 that the write loop below would then program
+    for (int i = 3; i < 21; i += 3)
     {
         int reg = i == 6 ? 4 : i; // Read 4th register instead of 6th
         int val = ReadRegister(CDCM_Regs[reg].addr);
@@ -504,6 +507,15 @@ int CDCM_Dev::UploadConfiguration()
     CDCM_Regs[4].val &= ~(0x1F00);
     CDCM_Regs[4].val |= ((VCO.R_div - 1) & 0xF) << 8;
     CDCM_Regs[4].val |= ((VCO.input_mux - 1) & 1) << 12;
+
+    // the dividers are written into 8 bit fields, a larger one would silently wrap
+    // and program a completely different output frequency. Only the outputs that are
+    // in use carry a meaningful divider, an unused one is derived from a zero output
+    // frequency and is not written anywhere that matters.
+    if (Outputs.Y0Y1.used && !(Outputs.Y0Y1.divider_val >= 1 && Outputs.Y0Y1.divider_val <= 256))
+        return -1;
+    if (Outputs.Y2Y3.used && !(Outputs.Y2Y3.divider_val >= 1 && Outputs.Y2Y3.divider_val <= 256))
+        return -1;
 
     CDCM_Regs[6].val = 0 | (static_cast<uint16_t>(Outputs.Y0Y1.divider_val - 1) & 0xFF);
 
@@ -713,7 +725,10 @@ double CDCM_Dev::SolveFracDiv(double target, CDCM_Output* Output)
     // Find best match
     double div2_difference = std::abs(result - (div2_result * 2.0));
     double div3_difference = std::abs(result - (div3_result * 3.0));
-    if (div2_difference < div3_difference)
+    // the 8.20 fixed point integer part holds at most 256; a prescaler-2 candidate
+    // above that would wrap when packed, only prescaler 3 can reach such dividers
+    const bool div2_representable = div2_result < 257.0;
+    if (div2_representable && div2_difference < div3_difference)
     {
         Output->integer_part = (div2_fixed >> 20) & ((1 << 8) - 1);
         Output->fractional_part = div2_fixed & ((1 << 20) - 1);
@@ -805,7 +820,7 @@ void CDCM_Dev::UpdateOutputFrequencies()
 int CDCM_Dev::PrepareToReadRegs()
 {
     const auto timeout = std::chrono::milliseconds(200);
-    uint16_t status = 0;
+    int32_t status = 0;
 
     WriteRegister(SPI_BASE_ADDR + 24, 1);
     auto t1 = std::chrono::high_resolution_clock::now();
@@ -838,6 +853,15 @@ double CDCM_Dev::DecToFrac(double decimal, int* num, int* den)
     uint64_t l_num = 1;
     uint64_t l_den = 1;
     double l_target = decimal;
+
+    // an infinite or non-positive ratio (e.g. a zero reference frequency) never
+    // becomes an integer below, report it as unusable instead of looping forever
+    if (!std::isfinite(decimal) || decimal <= 0)
+    {
+        *num = 1;
+        *den = 1;
+        return std::numeric_limits<double>::max();
+    }
 
     while (IsInteger(decimal) == false)
     {
@@ -909,6 +933,10 @@ std::vector<CDCM_VCO> CDCM_Dev::FindValidVCOFreqs(double lcm, int version)
         // Find low and high bounds for current prescaler
         lo_freq = placeholder_struct.min_freq / prescaler;
         hi_freq = placeholder_struct.max_freq / prescaler;
+        // lcm is the requested output frequency, a very low one would step through
+        // the VCO band in tiny increments and grow the candidate list without bound
+        if (!(lcm > 0) || (hi_freq - lo_freq) / lcm > 100000)
+            continue;
         frequency = ceil(lo_freq / lcm) * lcm;
         while (frequency < hi_freq)
         {
@@ -1048,11 +1076,11 @@ int CDCM_Dev::WriteRegister(uint16_t addr, uint16_t val)
   @param addr The address of which value to read.
   @return The value of the given address; -1 on error.
  */
-uint16_t CDCM_Dev::ReadRegister(uint16_t addr)
+int32_t CDCM_Dev::ReadRegister(uint16_t addr)
 {
     OpStatus status;
-    return ReadSPI(comms.get(), addr, &status);
-    return status == OpStatus::Success ? 0 : -1;
+    const uint16_t value = ReadSPI(comms.get(), addr, &status);
+    return status == OpStatus::Success ? value : -1;
 }
 
 } // namespace lime

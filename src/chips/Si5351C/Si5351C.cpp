@@ -165,8 +165,8 @@ void Si5351C::LoadRegValuesFromFile(string FName)
             break;
         if (line[0] == '#')
             continue;
-        sscanf(line, "%i,%x", &addr, &value);
-        m_newConfiguration[addr] = value;
+        if (sscanf(line, "%i,%x", &addr, &value) == 2 && addr >= 0 && addr < static_cast<int>(m_newConfiguration.size()))
+            m_newConfiguration[addr] = value;
     }
 
     fin.close();
@@ -310,6 +310,12 @@ void Si5351C::FindVCO(Si5351_Channel* clocks, Si5351_PLL* plls, const unsigned l
     {
         for (int i = 0; i < 6; ++i)
         {
+            // an output that is off does not constrain the VCO, and a zero frequency
+            // would divide by zero below and never advance the loop. Both the score
+            // search and the divider assignment already skip those outputs
+            if (clocks[i].outputFreqHz == 0 || !clocks[i].powered)
+                continue;
+
             unsigned long freq =
                 clocks[i].outputFreqHz > Fmin
                     ? clocks[i].outputFreqHz
@@ -374,7 +380,7 @@ void Si5351C::FindVCO(Si5351_Channel* clocks, Si5351_PLL* plls, const unsigned l
     if (bestVCOB == 0) //just in case if pllb is not used make it the same frequency as plla
         bestVCOB = bestVCOA;
     plls[1].VCO_Hz = bestVCOB;
-    plls[1].feedbackDivider = static_cast<double>(bestVCOB) / plls[0].inputFreqHz;
+    plls[1].feedbackDivider = static_cast<double>(bestVCOB) / plls[1].inputFreqHz;
     for (int i = 0; i < clockCount; ++i)
     {
         if (clocks[i].outputFreqHz == 0 || !clocks[i].powered)
@@ -544,8 +550,10 @@ Si5351C::Status Si5351C::ConfigureClocks()
         m_newConfiguration[addr + 5] = (MSNx_P2 >> 16) & 0x0F;
 
         m_newConfiguration[addr + 5] |= (MSNx_P3 >> 16) << 4;
-        m_newConfiguration[addr + 1] |= MSNx_P3;
-        m_newConfiguration[addr] |= MSNx_P3 >> 8;
+        // assign, don't merge: OR-ing kept stale denominator bits from the register
+        // defaults (0x80 in reg 27) and from any previous configuration
+        m_newConfiguration[addr + 1] = MSNx_P3 & 0xFF;
+        m_newConfiguration[addr] = (MSNx_P3 >> 8) & 0xFF;
     }
     return Status::SUCCESS;
 }
@@ -560,6 +568,16 @@ void Si5351C::SetClock(unsigned char id, unsigned long fOut_Hz, bool enabled, bo
 {
     if (id >= 8)
     {
+        return;
+    }
+
+    // switching an output off does not need a frequency, and callers pass 0 for it.
+    // The frequency is left alone, exactly as the early return below used to leave
+    // it, and every user of outputFreqHz already skips clocks that are not powered.
+    if (!enabled)
+    {
+        CLK[id].powered = false;
+        CLK[id].inverted = inverted;
         return;
     }
 

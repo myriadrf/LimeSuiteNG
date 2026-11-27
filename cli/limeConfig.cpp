@@ -253,6 +253,16 @@ int main(int argc, char** argv)
     if (chipIndexes.empty() && device->GetDescriptor().rfSOC.size() == 1)
         chipIndexes.push_back(0);
 
+    for (int index : chipIndexes)
+    {
+        if (index < 0 || static_cast<size_t>(index) >= device->GetDescriptor().rfSOC.size())
+        {
+            cerr << "Invalid chip index: "sv << index << endl;
+            DeviceRegistry::freeDevice(device);
+            return EXIT_FAILURE;
+        }
+    }
+
     device->SetMessageLogCallback(lime::cli::LogCallback);
     lime::registerLogHandler(lime::cli::LogCallback);
 
@@ -352,17 +362,10 @@ int main(int argc, char** argv)
         std::string configFilepath = ""s;
         if (!iniFilename.empty())
         {
-            std::string_view cwd{ argv[0] };
-            const size_t slash0Pos = cwd.find_last_of("/\\"sv);
-            if (slash0Pos != std::string_view::npos)
-            {
-                cwd = cwd.substr(0, slash0Pos);
-            }
-
-            if (iniFilename[0] != '/') // is not global path
-                configFilepath = std::string{ cwd } + "/"s;
-
-            configFilepath += iniFilename;
+            // resolve a relative path against the working directory, the standard CLI
+            // behavior; keying it off argv[0] broke PATH invocation and pointed at the
+            // installed binary's directory
+            configFilepath = iniFilename;
 
             // .ini file replaces the defaults, so reset the chips before loading it
             if (initializeBoard && device->Init() != OpStatus::Success)

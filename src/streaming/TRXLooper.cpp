@@ -70,14 +70,12 @@ static int64_t UTC_to_UnixTime(const struct tm& calendarTime)
     return unixtime;
 }
 
-static int ReadySlots(uint32_t writer, uint32_t reader, uint32_t ringSize)
+// Hardware transfer counters are either free-running (PCIe, 64-bit) or wrap at
+// 16 bits (USB). A modular 16-bit subtraction yields the correct delta for both,
+// as long as fewer than 65536 transfers complete between polls.
+static int64_t CompletedTransfersDelta(uint64_t current, uint64_t previous)
 {
-    assert(writer < ringSize);
-    assert(reader < ringSize);
-    if (writer >= reader)
-        return writer - reader;
-    else
-        return ringSize - reader + writer;
+    return static_cast<uint16_t>(current - previous);
 }
 
 static constexpr int64_t ts_to_us(int64_t fs, int64_t ts)
@@ -499,7 +497,14 @@ OpStatus TRXLooper::RxSetup()
     assert(mRxArgs.packetsToBatch > 0);
     assert(mRxArgs.samplesInPacket > 0);
 
-    const int packetsInFIFO = 0.25 * mConfig.hintSampleRate / (mRx.samplesInPkt * mRx.packetsToBatch); // buffer 0.25 second of data
+    const uint32_t rxPacketSamples = mRx.samplesInPkt * mRx.packetsToBatch;
+    int packetsInFIFO = 0.25 * mConfig.hintSampleRate / rxPacketSamples; // buffer 0.25 second of data
+    // honor the requested FIFO size (in samples), the pool needs 2 extra packets for staging
+    if (mConfig.bufferSize > 0)
+        packetsInFIFO = (mConfig.bufferSize + rxPacketSamples - 1) / rxPacketSamples + 2;
+    // low (or absent) sample rate hints produce 0..2 packets; the pool needs the 2
+    // staging packets plus a non-empty FIFO, otherwise capacity()-2 underflows size_t
+    packetsInFIFO = std::max(packetsInFIFO, 4);
     mRx.packetsPool = std::make_unique<MTStack<StreamPacket*>>(packetsInFIFO);
     const uint32_t userSampleSize = mConfig.format == DataFormat::F32 ? sizeof(lime::complex32f_t) : sizeof(lime::complex16_t);
     for (uint32_t i = 0; i < mRx.packetsPool->capacity(); ++i)
@@ -527,13 +532,12 @@ OpStatus TRXLooper::RxSetup()
     if (mCallback_logMessage)
         mCallback_logMessage(LogLevel::Verbose, msg);
 
-    // Don't just use REALTIME scheduling, or at least be cautious with it.
-    // if the thread blocks for too long, Linux can trigger RT throttling
-    // which can cause unexpected data packet losses and timing issues.
-    // Also need to set policy to default here, because if host process is running
-    // with REALTIME policy, these threads would inherit it and exhibit mentioned
-    // issues.
-    const auto schedulingPolicy = ThreadPolicy::REALTIME;
+    // REALTIME scheduling is safe only when the worker blocks on DMA interrupts
+    // (usePoll). In the busy wait mode the thread never sleeps, and a spinning
+    // realtime thread can exceed its kernel scheduling slot, triggering RT
+    // throttling, packet loss and timing issues. The policy is set explicitly
+    // in both cases so the workers do not inherit REALTIME from the host process.
+    const auto schedulingPolicy = mConfig.extraConfig.usePoll ? ThreadPolicy::REALTIME : ThreadPolicy::DEFAULT;
     mRx.terminate.store(false, std::memory_order_relaxed);
     mRx.terminateWorker.store(false, std::memory_order_relaxed);
 
@@ -697,7 +701,7 @@ void TRXLooper::ReceivePacketsLoop()
     int32_t Bps = 0;
     StreamPacket* userPkt = nullptr;
 
-    uint32_t lastHwIndex{ 0 };
+    uint64_t lastHwIndex{ 0 };
     DMATransactionCounter counters;
 
     assert(mRx.stagingPacket == nullptr); // should be clean start
@@ -714,7 +718,7 @@ void TRXLooper::ReceivePacketsLoop()
     while (mRx.terminate.load(std::memory_order_relaxed) == false)
     {
         IDMA::State dma{ mRxArgs.dma->GetCounters() };
-        int64_t counterDiff = ReadySlots(dma.transfersCompleted, lastHwIndex, 65536);
+        int64_t counterDiff = CompletedTransfersDelta(dma.transfersCompleted, lastHwIndex);
         lastHwIndex = dma.transfersCompleted;
         counters.completed += counterDiff;
 
@@ -802,13 +806,34 @@ void TRXLooper::ReceivePacketsLoop()
         {
             if (!mRx.packetsPool->pop(&userPkt))
             {
+                // packet pool is exhausted: drop this buffer's data and hand it back to
+                // the hardware, otherwise the loop busy-spins on the same buffer at
+                // realtime priority, starving the consumer that would free the pool
                 ++stats.overrun;
                 overrun.add(1);
-                reportProblems = true;
+                mRxArgs.dma->BufferOwnership(currentBufferIndex, DataTransferDirection::HostToDevice);
+                const bool requestIRQ = (counters.requests % irqPeriod) == 0;
+                ++counters.requests;
+                mRxArgs.dma->SubmitRequest(currentBufferIndex, readSize, DataTransferDirection::DeviceToHost, requestIRQ);
+                if (mConfig.statusCallback)
+                    mConfig.statusCallback(false, &stats, mConfig.userData);
+                std::this_thread::yield();
                 continue;
             }
             userPkt->Reset();
             userPkt->meta.timestamp = ExtractPacketTimestamp(mConfig, firstPkt, ticksPerSample);
+            if (mConfig.timestampType == TimestampType::UNIX_EPOCH)
+                userPkt->meta.timestamp = userPkt->meta.timestamp + Timespec(startUnixTime) - fpgaFrontEndDelay;
+            userPkt->meta.useTimestamp = true;
+            userPkt->meta.flush = false;
+        }
+        else if (userPkt->samples.empty())
+        {
+            // packet is being reused after a failed FIFO push; its Reset() zeroed the
+            // timestamp, so re-initialize the metadata from this buffer's first packet
+            userPkt->meta.timestamp = ExtractPacketTimestamp(mConfig, firstPkt, ticksPerSample);
+            if (mConfig.timestampType == TimestampType::UNIX_EPOCH)
+                userPkt->meta.timestamp = userPkt->meta.timestamp + Timespec(startUnixTime) - fpgaFrontEndDelay;
             userPkt->meta.useTimestamp = true;
             userPkt->meta.flush = false;
         }
@@ -862,17 +887,16 @@ void TRXLooper::ReceivePacketsLoop()
 
             if (mConfig.extraConfig.negateQ)
                 NegateQChannel(userPkt, mConfig.format);
-
-            if (mConfig.timestampType == TimestampType::UNIX_EPOCH)
-            {
-                userPkt->meta.timestamp = userPkt->meta.timestamp + Timespec(startUnixTime);
-                userPkt->meta.timestamp = userPkt->meta.timestamp - fpgaFrontEndDelay;
-            }
         }
 
         assert(userPkt);
         if (fifo->push(userPkt, false))
+        {
             userPkt = nullptr;
+            stats.packets += srcPktCount;
+            stats.timestamp = expectedTimestamp.GetTicks();
+            mRx.lastTimestamp.store(expectedTimestamp.GetTicks(), std::memory_order_relaxed);
+        }
         else
         {
             ++stats.overrun;
@@ -880,10 +904,6 @@ void TRXLooper::ReceivePacketsLoop()
             userPkt->Reset();
             reportProblems = true;
         }
-
-        stats.packets += srcPktCount;
-        stats.timestamp = expectedTimestamp.GetTicks();
-        mRx.lastTimestamp.store(expectedTimestamp.GetTicks(), std::memory_order_relaxed);
 
         mRxArgs.dma->BufferOwnership(currentBufferIndex, DataTransferDirection::HostToDevice);
         bool requestIRQ = (counters.requests % irqPeriod) == 0;
@@ -1036,7 +1056,12 @@ OpStatus TRXLooper::TxSetup()
             lime::debug("Tx samples override %i", mTx.samplesInPkt);
         }
         packetSize = GetPacketSizeForBusSize(mTx.samplesInPkt, sampleSize, chCount, 32);
-        const int headerSize = sizeof(StreamHeader);
+        const uint32_t headerSize = sizeof(StreamHeader);
+        if (packetSize <= headerSize)
+        {
+            lime::error("Tx setup: requested %u samples/packet cannot be framed, using default packet size", mTx.samplesInPkt);
+            packetSize = 4096;
+        }
         mTx.samplesInPkt = (packetSize - headerSize) / (sampleSize * chCount);
     }
     else
@@ -1059,7 +1084,7 @@ OpStatus TRXLooper::TxSetup()
     const auto dmaChunks{ mTxArgs.dma->GetBuffers() };
     const auto dmaBufferSize = dmaChunks.front().size;
 
-    mTx.packetsToBatch = std::clamp<uint8_t>(mTx.packetsToBatch, 1, dmaBufferSize / packetSize);
+    mTx.packetsToBatch = std::clamp<uint32_t>(mTx.packetsToBatch, 1u, dmaBufferSize / packetSize);
 
     std::vector<uint8_t*> dmaBuffers(dmaChunks.size());
     for (uint32_t i = 0; i < dmaChunks.size(); ++i)
@@ -1093,7 +1118,14 @@ OpStatus TRXLooper::TxSetup()
             mCallback_logMessage(LogLevel::Verbose, msg);
     }
 
-    const int packetsInFIFO = 0.25 * mConfig.hintSampleRate / (mTx.packetsToBatch * mTx.samplesInPkt); // buffer 0.25 second of data
+    const uint32_t txPacketSamples = mTx.packetsToBatch * mTx.samplesInPkt;
+    int packetsInFIFO = 0.25 * mConfig.hintSampleRate / txPacketSamples; // buffer 0.25 second of data
+    // honor the requested FIFO size (in samples), the pool needs 2 extra packets for staging
+    if (mConfig.bufferSize > 0)
+        packetsInFIFO = (mConfig.bufferSize + txPacketSamples - 1) / txPacketSamples + 2;
+    // low (or absent) sample rate hints produce 0..2 packets; the pool needs the 2
+    // staging packets plus a non-empty FIFO, otherwise capacity()-2 underflows size_t
+    packetsInFIFO = std::max(packetsInFIFO, 4);
     mTx.packetsPool = std::make_unique<MTStack<StreamPacket*>>(packetsInFIFO);
     const uint32_t userSampleSize = mConfig.format == DataFormat::F32 ? sizeof(lime::complex32f_t) : sizeof(lime::complex16_t);
     for (uint32_t i = 0; i < mTx.packetsPool->capacity(); ++i)
@@ -1104,7 +1136,8 @@ OpStatus TRXLooper::TxSetup()
     mTx.terminateWorker.store(false, std::memory_order_relaxed);
     auto TxLoopFunction = std::bind(&TRXLooper::TxWorkLoop, this);
 
-    const auto schedulingPolicy = ThreadPolicy::REALTIME;
+    // see RxSetup for the reasoning behind the policy selection
+    const auto schedulingPolicy = mConfig.extraConfig.usePoll ? ThreadPolicy::REALTIME : ThreadPolicy::DEFAULT;
     mTx.thread = std::thread(TxLoopFunction);
     SetOSThreadPriority(ThreadPriority::HIGHEST, schedulingPolicy, &mTx.thread);
 #ifdef __linux__
@@ -1254,7 +1287,7 @@ void TRXLooper::TransmitPacketsLoop()
     while (mTx.terminate.load(std::memory_order_relaxed) == false)
     {
         IDMA::State dma{ mTxArgs.dma->GetCounters() };
-        int64_t counterDiff = ReadySlots(dma.transfersCompleted, lastHwIndex, 65536);
+        int64_t counterDiff = CompletedTransfersDelta(dma.transfersCompleted, lastHwIndex);
         lastHwIndex = dma.transfersCompleted;
         counters.completed += counterDiff;
 
@@ -1544,7 +1577,7 @@ uint32_t TRXLooper::StreamTxTemplate(
     const bool useTimestamp = meta ? (meta->hasTimestamp) : false;
     const bool flush = meta ? (meta->flags & StreamTxMeta::EndOfBurst) : false;
 
-    Timespec ts = meta->timestamp;
+    Timespec ts = meta ? meta->timestamp : Timespec();
     ts.SetTickRate(ticksPerSample * mConfig.hintSampleRate);
 
     uint32_t samplesRemaining = count;
@@ -1561,7 +1594,6 @@ uint32_t TRXLooper::StreamTxTemplate(
 
     assert(samples);
     assert(samples[0]);
-
     const T* src[8] = { nullptr };
     for (int c = 0; c < chCount; ++c)
         src[c] = samples[c];
@@ -1629,8 +1661,12 @@ void TRXLooper::StreamStatus(StreamStats* rxStats, StreamStats* txStats)
     if (txStats)
     {
         *txStats = mTx.stats;
+        // FIFO holds sample packets, report the counts in samples
         if (mTx.fifo)
-            txStats->FIFO = { mTx.fifo->max_size(), mTx.fifo->size() };
+        {
+            const std::size_t txPacketSamples = mTx.packetsToBatch * mTx.samplesInPkt;
+            txStats->FIFO = { mTx.fifo->max_size() * txPacketSamples, mTx.fifo->size() * txPacketSamples };
+        }
         else
             txStats->FIFO = { 1, 0 };
     }
@@ -1638,7 +1674,10 @@ void TRXLooper::StreamStatus(StreamStats* rxStats, StreamStats* txStats)
     {
         *rxStats = mRx.stats;
         if (mRx.fifo)
-            rxStats->FIFO = { mRx.fifo->max_size(), mRx.fifo->size() };
+        {
+            const std::size_t rxPacketSamples = mRx.packetsToBatch * mRx.samplesInPkt;
+            rxStats->FIFO = { mRx.fifo->max_size() * rxPacketSamples, mRx.fifo->size() * rxPacketSamples };
+        }
         else
             rxStats->FIFO = { 1, 0 };
     }

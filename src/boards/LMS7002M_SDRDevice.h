@@ -2,6 +2,8 @@
 #define LIME_LMS7002M_SDRDevice_H
 
 #include <cstdint>
+#include <map>
+#include <tuple>
 #include <vector>
 #include <memory>
 
@@ -39,7 +41,7 @@ class LMS7002M_SDRDevice : public SDRDevice
         uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t index, double frequency, double phaseOffset = -1.0) override;
 
     int GetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel) override;
-    OpStatus SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t index, bool downconv) override;
+    OpStatus SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel, int16_t index, bool downconv) override;
 
     double GetNCOOffset(uint8_t moduleIndex, TRXDir trx, uint8_t channel) override;
 
@@ -143,7 +145,8 @@ class LMS7002M_SDRDevice : public SDRDevice
   private:
     OpStatus SetGenericTxGain(LMS7002M& device, LMS7002M::Channel channel, double value);
 
-    std::unordered_map<TRXDir, std::unordered_map<uint8_t, double>> lowPassFilterCache;
+    // keyed by (moduleIndex, direction, channel) so multi-chip boards don't share entries
+    std::map<std::tuple<uint8_t, TRXDir, uint8_t>, double> lowPassFilterCache;
 
     /// @copydoc FPGA::ReadRegister()
     int ReadFPGARegister(uint32_t address);

@@ -1,6 +1,6 @@
 #include "PPSDO_FPGA.h"
 
-#include "comms/ICSR.h"
+#include "limesuiteng/ICSR.h"
 #include "limesuiteng/Logger.h"
 
 #include <cinttypes>

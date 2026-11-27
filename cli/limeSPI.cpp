@@ -116,14 +116,23 @@ static std::string ReadFile(const std::string& fileName)
         exit(EXIT_FAILURE);
     }
     inputFile.seekg(0, std::ios::end);
-    long fileSize = inputFile.tellg();
+    const std::streamoff fileSize = inputFile.tellg();
     inputFile.seekg(0, std::ios::beg);
 
+    if (fileSize <= 0)
+        return {};
+
+    // a directory opens successfully and reports a huge size, don't allocate on it
+    constexpr std::streamoff maxFileSize = 16 << 20;
+    if (fileSize > maxFileSize)
+    {
+        cerr << "Not a readable input file: "sv << fileName << endl;
+        exit(EXIT_FAILURE);
+    }
+
     buffer.resize(fileSize);
-    inputFile.read(&buffer[0], fileSize);
-    inputFile.close();
-    buffer[fileSize] = 0;
-    return buffer.data();
+    inputFile.read(buffer.data(), fileSize);
+    return std::string(buffer.begin(), buffer.begin() + inputFile.gcount());
 }
 
 int main(int argc, char** argv)

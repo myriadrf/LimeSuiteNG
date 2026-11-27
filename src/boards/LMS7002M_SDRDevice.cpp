@@ -196,8 +196,14 @@ int LMS7002M_SDRDevice::GetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t cha
     return GetParameter(moduleIndex, channel, selParameter.address, selParameter.msb, selParameter.lsb);
 }
 
-OpStatus LMS7002M_SDRDevice::SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t index, bool downconv)
+OpStatus LMS7002M_SDRDevice::SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel, int16_t index, bool downconv)
 {
+    if (index >= 16)
+    {
+        lime::error("Invalid NCO index value."s);
+        return OpStatus::OutOfRange;
+    }
+
     auto& cmixBypassParameter = trx == TRXDir::Tx ? CMIX_BYP_TXTSP : CMIX_BYP_RXTSP;
     auto& cmixGainParameter = trx == TRXDir::Tx ? CMIX_GAIN_TXTSP : CMIX_GAIN_RXTSP;
     auto& selectionParameter = trx == TRXDir::Tx ? SEL_TX : SEL_RX;
@@ -212,11 +218,8 @@ OpStatus LMS7002M_SDRDevice::SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_
         status != OpStatus::Success)
         return status;
 
-    if (index >= 16)
-    {
-        lime::error("Invalid NCO index value."s);
-        return OpStatus::OutOfRange;
-    }
+    if (index < 0) // NCO disabled, there is no table entry to select
+        return OpStatus::Success;
 
     if (OpStatus status =
             SetParameter(moduleIndex, channel, selectionParameter.address, selectionParameter.msb, selectionParameter.lsb, index);
@@ -233,7 +236,8 @@ OpStatus LMS7002M_SDRDevice::SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_
 
 double LMS7002M_SDRDevice::GetLowPassFilter(uint8_t moduleIndex, TRXDir trx, uint8_t channel)
 {
-    return lowPassFilterCache[trx][channel]; // Default initializes to 0
+    const auto it = lowPassFilterCache.find({ moduleIndex, trx, channel });
+    return it != lowPassFilterCache.end() ? it->second : 0; // 0 when never set
 }
 
 OpStatus LMS7002M_SDRDevice::SetLowPassFilter(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double lpf)
@@ -249,7 +253,8 @@ OpStatus LMS7002M_SDRDevice::SetLowPassFilter(uint8_t moduleIndex, TRXDir trx, u
 
     if (lpf < 0)
     {
-        lpf = lowPassFilterCache[trx][channel]; // Default initializes to 0
+        const auto it = lowPassFilterCache.find({ moduleIndex, trx, channel });
+        lpf = it != lowPassFilterCache.end() ? it->second : 0; // 0 when never set
     }
 
     double newLPF = std::clamp(lpf, bw_range.min, bw_range.max);
@@ -260,7 +265,7 @@ OpStatus LMS7002M_SDRDevice::SetLowPassFilter(uint8_t moduleIndex, TRXDir trx, u
     }
 
     lpf = newLPF;
-    lowPassFilterCache[trx][channel] = lpf;
+    lowPassFilterCache[{ moduleIndex, trx, channel }] = lpf;
 
     OpStatus status = OpStatus::Success;
     if (tx)
@@ -377,7 +382,7 @@ void LMS7002M_SDRDevice::StreamDestroy(uint8_t moduleIndex)
 
 void LMS7002M_SDRDevice::StreamStatus(uint8_t moduleIndex, StreamStats* rx, StreamStats* tx)
 {
-    if (moduleIndex >= mStreamers.size())
+    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
         return;
 
     mStreamers[moduleIndex]->StreamStatus(rx, tx);
@@ -675,7 +680,7 @@ IRFSOC* LMS7002M_SDRDevice::GetRFSOC(uint8_t moduleIndex)
 
 uint64_t LMS7002M_SDRDevice::GetHardwareTimestamp(uint8_t moduleIndex)
 {
-    if (moduleIndex >= mStreamers.size())
+    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
         return 0;
     return mStreamers.at(moduleIndex)->GetHardwareTimestamp();
 }
@@ -798,11 +803,14 @@ ChannelConfig::Direction::TestSignal LMS7002M_SDRDevice::GetTestSignal(uint8_t m
 std::vector<double> LMS7002M_SDRDevice::GetGFIRCoefficients(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t gfirID)
 {
     auto& lms = mLMSChips.at(moduleIndex);
+    LMS7002M::ChannelScope scope(lms.get(), static_cast<uint8_t>(channel % 2));
 
     const uint8_t count = gfirID == 2 ? 120 : 40;
     std::vector<double> coefficientBuffer(count);
 
-    lms->GetGFIRCoefficients(trx, gfirID, coefficientBuffer.data(), count);
+    // the signature has no status channel, an empty vector signals failure
+    if (lms->GetGFIRCoefficients(trx, gfirID, coefficientBuffer.data(), count) != OpStatus::Success)
+        return {};
 
     return coefficientBuffer;
 }
@@ -810,8 +818,20 @@ std::vector<double> LMS7002M_SDRDevice::GetGFIRCoefficients(uint8_t moduleIndex,
 OpStatus LMS7002M_SDRDevice::SetGFIRCoefficients(
     uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t gfirID, std::vector<double> coefficients)
 {
+    if (gfirID > 2)
+        return ReportError(OpStatus::OutOfRange, "Failed to set GFIR coefficients, invalid filter index %i.", gfirID);
+
+    // the chip interface takes the count as uint8_t, an unchecked size would wrap at 256
+    const std::size_t maxCoefCount = gfirID == 2 ? 120 : 40;
+    if (coefficients.size() > maxCoefCount)
+        return ReportError(OpStatus::OutOfRange,
+            "Failed to set GFIR coefficients, count %i exceeds the filter limit of %i.",
+            static_cast<int>(coefficients.size()),
+            static_cast<int>(maxCoefCount));
+
     auto& lms = mLMSChips.at(moduleIndex);
-    return lms->SetGFIRCoefficients(trx, gfirID, coefficients.data(), coefficients.size());
+    LMS7002M::ChannelScope scope(lms.get(), static_cast<uint8_t>(channel % 2));
+    return lms->SetGFIRCoefficients(trx, gfirID, coefficients.data(), static_cast<uint8_t>(coefficients.size()));
 }
 
 OpStatus LMS7002M_SDRDevice::SetGFIR(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t gfirID, bool enabled)
@@ -1227,6 +1247,7 @@ OpStatus LMS7002M_SDRDevice::LMS7002TestSignalConfigure(LMS7002M& chip, const Ch
 {
     LMS7002M::ChannelScope scope(&chip, channelIndex);
     const ChannelConfig& ch = config;
+    OpStatus rxStatus = OpStatus::Success;
     chip.Modify_SPI_Reg_bits(INSEL_RXTSP, ch.rx.testSignal.enabled ? 1 : 0);
     if (ch.rx.testSignal.enabled)
     {
@@ -1238,9 +1259,10 @@ OpStatus LMS7002M_SDRDevice::LMS7002TestSignalConfigure(LMS7002M& chip, const Ch
         chip.Modify_SPI_Reg_bits(TSGMODE_RXTSP, signal.dcMode ? 1 : 0);
         chip.SPI_write(0x040C, 0x01FF); // DC.. bypasss
         // TSGMODE_RXTSP change resets DC values
-        return chip.LoadDC_REG_IQ(TRXDir::Rx, signal.dcValue.real(), signal.dcValue.imag());
+        rxStatus = chip.LoadDC_REG_IQ(TRXDir::Rx, signal.dcValue.real(), signal.dcValue.imag());
     }
 
+    // the Tx test signal is independent of the Rx one, configure it regardless
     chip.Modify_SPI_Reg_bits(INSEL_TXTSP, ch.tx.testSignal.enabled ? 1 : 0);
     if (ch.tx.testSignal.enabled)
     {
@@ -1252,9 +1274,11 @@ OpStatus LMS7002M_SDRDevice::LMS7002TestSignalConfigure(LMS7002M& chip, const Ch
         chip.Modify_SPI_Reg_bits(TSGMODE_TXTSP, signal.dcMode ? 1 : 0);
         chip.SPI_write(0x040C, 0x01FF); // DC.. bypasss
         // TSGMODE_TXTSP change resets DC values
-        return chip.LoadDC_REG_IQ(TRXDir::Tx, signal.dcValue.real(), signal.dcValue.imag());
+        const OpStatus txStatus = chip.LoadDC_REG_IQ(TRXDir::Tx, signal.dcValue.real(), signal.dcValue.imag());
+        if (txStatus != OpStatus::Success)
+            return txStatus;
     }
-    return OpStatus::Success;
+    return rxStatus;
 }
 
 FPGA* LMS7002M_SDRDevice::GetFPGA()

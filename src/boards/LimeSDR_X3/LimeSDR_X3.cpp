@@ -18,10 +18,12 @@
 #include "CommonFunctions.h"
 #include "streaming/TRXLooper.h"
 
+#include "chips/ADF4002/ADF4002.h"
 #include "chips/LMS7002M/validation.h"
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
 #include "chips/LMS7002M/MCU_BD.h"
 
+#include "protocols/LMS64C/LMS64C_ADF4002_SPI.h"
 #include "protocols/LMS64C/SPI.h"
 
 #include <cmath>
@@ -167,6 +169,7 @@ LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::vector<std
     : LMS7002M_SDRDevice()
     , controlPort(controlPort)
     , mTRXStreamPorts(trxStreams)
+    , mADF(std::make_unique<ADF4002>())
     , mConfigInProgress(false)
 {
     mStreamers.resize(3);
@@ -252,6 +255,10 @@ LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::vector<std
     fpgaNode->children.push_back(std::make_shared<DeviceTreeNode>(mLMSChips.at(2).get(), "LMS7002M"s, "LMS_3"s));
     desc.socTree = std::make_shared<DeviceTreeNode>(this, "SDRDevice"s, "X3"s);
     desc.socTree->children.push_back(fpgaNode);
+
+    auto ADFComms = std::make_shared<LMS64C_ADF4002_SPI>(controlPort, 0);
+    mADF->Initialize(ADFComms, 30.72e6);
+    desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mADF.get(), "ADF4002"s));
 
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mClockGeneratorCDCM.get(), "CDCM6208"s));
     mTrimDAC = std::make_shared<CustomParameterTrimDAC>(
@@ -472,7 +479,12 @@ OpStatus LimeSDR_X3::ConfigureLMS1(const SDRConfig& cfg)
     if (!cfg.skipDefaults)
     {
         const bool skipTune = true;
-        InitLMS1(skipTune);
+        OpStatus status = InitLMS1(skipTune);
+        if (status != OpStatus::Success)
+        {
+            mConfigInProgress = false;
+            return status;
+        }
     }
     chip->Modify_SPI_Reg_bits(PD_TX_AFE1, 0); // enabled DAC is required for FPGA to work
 
@@ -501,7 +513,11 @@ OpStatus LimeSDR_X3::ConfigureLMS1(const SDRConfig& cfg)
         sampleRate = cfg.channel[0].tx.sampleRate;
 
     if (sampleRate > 0)
-        LMS7002M_SDRDevice::LMS7002M_SetSampleRate(sampleRate, cfg.channel[0].rx.oversample, cfg.channel[0].tx.oversample);
+    {
+        status = LMS7002M_SDRDevice::LMS7002M_SetSampleRate(sampleRate, cfg.channel[0].rx.oversample, cfg.channel[0].tx.oversample);
+        if (status != OpStatus::Success)
+            return status;
+    }
 
     for (int c = 0; c < 2; ++c)
     {
@@ -509,10 +525,14 @@ OpStatus LimeSDR_X3::ConfigureLMS1(const SDRConfig& cfg)
         SetLMSPath(TRXDir::Rx, cfg.channel[c].rx, c, socIndex);
         SetNCOFrequency(0, TRXDir::Tx, c, 0, cfg.channel[c].tx.NCOoffset, 0);
         SetNCOFrequency(0, TRXDir::Rx, c, 0, cfg.channel[c].rx.NCOoffset, 0);
-        LMS7002ChannelCalibration(*chip, cfg.channel[c], c);
+        status = LMS7002ChannelCalibration(*chip, cfg.channel[c], c);
+        if (status != OpStatus::Success)
+            return status;
     }
 
-    LMS1_UpdateFPGAInterface(this);
+    status = LMS1_UpdateFPGAInterface(this);
+    if (status != OpStatus::Success)
+        return status;
 
     for (int c = 0; c < 2; ++c)
     {
@@ -1029,7 +1049,7 @@ void LimeSDR_X3::LMS3SetPath(TRXDir dir, uint8_t chan, uint8_t path)
 {
     uint16_t sw_addr = 0x00D1;
     uint16_t sw_val = mFPGA->ReadRegister(sw_addr);
-    auto& lms = mLMSChips.at(0);
+    auto& lms = mLMSChips.at(2);
 
     if (dir == TRXDir::Tx)
         lms->SetBandTRF(path);
@@ -1040,10 +1060,11 @@ void LimeSDR_X3::LMS3SetPath(TRXDir dir, uint8_t chan, uint8_t path)
             lms->SetPathRFE(lime::LMS7002M::PathRFE(path));
             return;
         }
+        // callers pass the per-chip channel (0/1), matching bits 0/1 of the switch register
         else if (path == static_cast<uint8_t>(ePathLMS3_Rx::LNAH))
-            sw_val &= ~(1 << (chan - 4));
+            sw_val &= ~(1u << chan);
         else if (path == 2) // Calibration path
-            sw_val |= 1 << (chan - 4);
+            sw_val |= 1u << chan;
 
         mFPGA->WriteRegister(sw_addr, sw_val);
         lms->SetPathRFE(lime::LMS7002M::PathRFE(ePathLMS3_Rx::LNAH));

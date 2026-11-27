@@ -29,8 +29,10 @@ std::vector<std::string> LimePCIe::GetEndpointsWithPattern(const std::string& de
 
     std::string cmd = "ls -1 "s + devicePath + "/"s + regex + " 2> /dev/null";
     lsPipe = popen(cmd.c_str(), "r");
+    if (lsPipe == nullptr)
+        return devices;
     char tempBuffer[512];
-    while (fscanf(lsPipe, "%s", tempBuffer) == 1)
+    while (fscanf(lsPipe, "%511s", tempBuffer) == 1)
         devices.push_back(tempBuffer);
     pclose(lsPipe);
     return devices;
@@ -41,8 +43,10 @@ std::vector<std::string> LimePCIe::GetPCIeDeviceList()
     std::vector<std::string> devices;
     FILE* lsPipe;
     lsPipe = popen("ls -1 -- /sys/class/limepcie 2> /dev/null", "r");
+    if (lsPipe == nullptr)
+        return devices;
     char tempBuffer[512];
-    while (fscanf(lsPipe, "%s", tempBuffer) == 1)
+    while (fscanf(lsPipe, "%511s", tempBuffer) == 1)
     {
         // Kernel code fakes directories by replacing '/' char with '!'
         // open() can't open that
@@ -76,6 +80,8 @@ OpStatus LimePCIe::RunControlCommand(uint8_t* request, uint8_t* response, size_t
     constexpr int ENOIOCTLCMD = 515; // not a standard Posix error code, but exists in linux kernel headers
 #endif
     limepcie_control_packet pkt;
+    if (length > sizeof(pkt.request))
+        return OpStatus::InvalidValue;
     pkt.timeout_ms = timeout_ms;
     pkt.length = length;
 
@@ -83,32 +89,31 @@ OpStatus LimePCIe::RunControlCommand(uint8_t* request, uint8_t* response, size_t
 
     int ret = ioctl(mFileDescriptor, LIMEPCIE_IOCTL_RUN_CONTROL_COMMAND, &pkt);
 
-    switch (ret)
+    // ioctl reports failure as -1 with errno set, switching on the return value
+    // left the errno cases below unreachable
+    if (ret < 0)
     {
-    case 0:
-        break;
-    case ENOTTY:
-    case -ENOTTY:
-    case ENOIOCTLCMD:
-    case -ENOIOCTLCMD: {
-        // driver does not support ioctl, fallback to write/read
-        ret = WriteControl(request, length, timeout_ms);
-        if (static_cast<size_t>(ret) != length)
-            return OpStatus::IOFailure;
+        switch (errno)
+        {
+        case ENOTTY:
+        case ENOIOCTLCMD: {
+            // driver does not support ioctl, fallback to write/read
+            ret = WriteControl(request, length, timeout_ms);
+            if (static_cast<size_t>(ret) != length)
+                return OpStatus::IOFailure;
 
-        ret = ReadControl(response, length, timeout_ms);
-        if (static_cast<size_t>(ret) != length)
+            ret = ReadControl(response, length, timeout_ms);
+            if (static_cast<size_t>(ret) != length)
+                return OpStatus::IOFailure;
+            return OpStatus::Success;
+        }
+        case EBUSY:
+            return OpStatus::Busy;
+        case ETIMEDOUT:
+            return OpStatus::Timeout;
+        default:
             return OpStatus::IOFailure;
-        return OpStatus::Success;
-    }
-    case EBUSY:
-    case -EBUSY:
-        return OpStatus::Busy;
-    case ETIMEDOUT:
-    case -ETIMEDOUT:
-        return OpStatus::Timeout;
-    default:
-        return OpStatus::IOFailure;
+        }
     }
 
     if (pkt.length != length)

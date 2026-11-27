@@ -98,6 +98,8 @@ OpStatus LMS8001::LoadConfig(const std::string& filename)
         tempSens_T0 = parser.getAs("T0", TEMPSENS_T0);
 
         auto section = parser.sections.find("lms8001_registers");
+        if (section == parser.sections.end())
+            return OpStatus::Error;
 
         for (auto pairs = section->second->begin(); pairs != section->second->end(); pairs++)
         {
@@ -247,7 +249,9 @@ OpStatus LMS8001::SPI_read_batch(const uint16_t* spiAddr, uint16_t* spiData, uin
         dataWr[i] = spiAddr[i];
     }
 
-    controlPort->Transact(dataWr.data(), dataRd.data(), cnt);
+    OpStatus status = controlPort->Transact(dataWr.data(), dataRd.data(), cnt);
+    if (status != OpStatus::Success)
+        return status;
     for (size_t i = 0; i < cnt; ++i)
     {
         spiData[i] = dataRd[i] & 0xffff;

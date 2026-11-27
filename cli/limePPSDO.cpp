@@ -247,13 +247,13 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS;
     } catch (args::ValidationError& e)
     {
-        std::cout << "ERROR: Select atleast one COMMAND from the list!" << endl;
-        cout << parser << endl;
-        return EXIT_SUCCESS;
+        cerr << "ERROR: Select atleast one COMMAND from the list!" << endl;
+        cerr << parser << endl;
+        return EXIT_FAILURE;
     } catch (args::UsageError& e)
     {
-        std::cout << e.what() << endl;
-        return EXIT_SUCCESS;
+        cerr << e.what() << endl;
+        return EXIT_FAILURE;
     } catch (const std::exception& e)
     {
         cerr << parser << endl;
@@ -331,5 +331,5 @@ int main(int argc, char** argv)
         cerr << "Keyboard interrupt Ctrl+C detected! Cleaning up ...\n";
 
     DeviceRegistry::freeDevice(device);
-    return EXIT_SUCCESS;
+    return runStatus == OpStatus::Success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

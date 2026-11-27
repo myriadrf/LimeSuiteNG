@@ -324,6 +324,9 @@ static void TransmitLoop(TransmitLoopArgs* args)
 
     do
     {
+        // rewind for every pass; clear() first, the failbit from hitting EOF is sticky
+        fin->clear();
+        fin->seekg(0, fin->beg);
         std::streamsize samplesRemaining = txSamplesCountTotal;
         while (samplesRemaining > 0 && args->terminate->load(std::memory_order_relaxed) == false)
         {
@@ -483,9 +486,6 @@ int main(int argc, char** argv)
     if (chipIndexes.empty() && device->GetDescriptor().rfSOC.size() == 1)
         chipIndexes.push_back(0);
 
-    // int rx_require = rx ? channelCount : 0;
-    // int tx_require = tx ? channelCount : 0;
-
     // Samples data streaming configuration
     StreamConfig streamCfg;
     streamCfg.format = DataFormat::I16;
@@ -539,7 +539,6 @@ int main(int argc, char** argv)
     //         if (rx_require == 0 && tx_require == 0)
     //             break;
     //     }
-
     //     stream->Add(device->StreamCreate(streamCfg, index));
     // }
 
@@ -586,6 +585,12 @@ int main(int argc, char** argv)
     {
         std::cout << "Rx data to file: "sv << rxFilename << std::endl;
         rxFile.open(rxFilename + ".sigmf-data", std::ofstream::out | std::ofstream::binary);
+        if (!rxFile)
+        {
+            cerr << "Failed to open Rx output file: "sv << rxFilename << ".sigmf-data"sv << endl;
+            DeviceRegistry::freeDevice(device);
+            return EXIT_FAILURE;
+        }
     }
 
     float peakAmplitude = 0;
