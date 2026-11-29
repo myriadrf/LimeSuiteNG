@@ -10,7 +10,6 @@ using namespace std::literals::string_literals;
 
 OpStatus LMS7002M::CalibrateTxGainSetup()
 {
-    OpStatus status;
     int mac = Get_SPI_Reg_bits(LMS7002MCSR::MAC);
 
     uint16_t value = SPI_read(0x0020);
@@ -23,6 +22,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     //RxTSP
     SetDefaults(MemorySection::RxTSP);
     SetDefaults(MemorySection::RxNCO);
+    Modify_SPI_Reg_bits(LMS7002MCSR::EN_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::AGC_MODE_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::AGC_AVG_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, 1);
@@ -32,7 +32,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     //TBB
     Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::LOOPB_TBB, 3);
-    Modify_SPI_Reg_bits(LMS7002MCSR::TSTIN_TBB, 0);
+    // Modify_SPI_Reg_bits(LMS7002MCSR::TSTIN_TBB, 0);
 
     //RFE
     // Modify_SPI_Reg_bits(LMS7002MCSR::EN_G_RFE, 0);
@@ -84,14 +84,14 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     //use configured xbuf settings
 
     //CGEN
-    SetDefaults(MemorySection::CGEN);
+    // SetDefaults(MemorySection::CGEN);
     // Don't trigger FPGA interface update, samples streaming is not required for this calibration, and because it would have to be restored.
     // After calibration, CGEN registers will be restored manually, that won't trigger FPGA update.
-    skipExternalDataInterfaceUpdate = true;
-    status = SetFrequencyCGEN(61.44e6);
-    skipExternalDataInterfaceUpdate = false;
-    if (status != OpStatus::Success)
-        return status;
+    // skipExternalDataInterfaceUpdate = true;
+    // status = SetFrequencyCGEN(61.44e6);
+    // skipExternalDataInterfaceUpdate = false;
+    // if (status != OpStatus::Success)
+    //     return status;
 
     //SXR
     Modify_SPI_Reg_bits(LMS7002MCSR::MAC, 1);
@@ -105,6 +105,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     const int txcmixGainMSB = Get_SPI_Reg_bits(LMS7002MCSR::CMIX_GAIN_TXTSP_R3);
     SetDefaults(MemorySection::TxTSP);
     SetDefaults(MemorySection::TxNCO);
+    Modify_SPI_Reg_bits(LMS7002MCSR::EN_TXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::CMIX_GAIN_TXTSP, txcmixGainLSB);
     Modify_SPI_Reg_bits(LMS7002MCSR::CMIX_GAIN_TXTSP_R3, txcmixGainMSB);
     Modify_SPI_Reg_bits(LMS7002MCSR::ISINC_BYP_TXTSP, isinc);
@@ -135,8 +136,6 @@ static float chip_rssi_to_dbfs(uint32_t rssi)
 
 OpStatus LMS7002M::CalibrateTxGain()
 {
-    return OpStatus::NotSupported; // TODO: LimeSDR-Micro;
-
     if (!controlPort)
     {
         lime::error("No device connected"s);

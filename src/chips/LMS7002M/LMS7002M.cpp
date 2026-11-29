@@ -1017,15 +1017,15 @@ OpStatus LMS7002M::SetTBBIAMP_dB(const float_type gain, const Channel channel)
     OpStatus status;
     ChannelScope scope(this, channel);
 
-    // int ind = GetActiveChannelIndex() % 2;
-    // if (opt_gain_tbb[ind] <= 0)
-    // {
-    //     status = CalibrateTxGain();
-    //     if (status != OpStatus::Success) //set optimal BB gain
-    //         return status;
-    //     if (std::fabs(gain) < 0.2) // optimal gain = ~0dB
-    //         return OpStatus::Success;
-    // }
+    int ind = GetActiveChannelIndex() % 2;
+    if (opt_gain_tbb[ind] <= 0)
+    {
+        status = CalibrateTxGain();
+        if (status != OpStatus::Success) //set optimal BB gain
+            return status;
+        if (std::fabs(gain) < 0.2) // optimal gain = ~0dB
+            return OpStatus::Success;
+    }
 
     // int g_iamp = static_cast<float_type>(opt_gain_tbb[ind]) * pow(10.0, gain / 20.0) + 0.4;
     int g_iamp = gain;
@@ -2232,8 +2232,7 @@ OpStatus LMS7002M::SetTxLPF(double rfBandwidth_Hz, bool adjust_bb_gain)
         return status;
 
     // do not calibrate tx gain if custom config file is loaded to maintain custom values
-    // TODO: Micro
-    //if (customConfigFileIsLoaded)
+    if (customConfigFileIsLoaded)
     {
         lime::warning("Custom .ini configuration file is loaded, SetTxLPF will not calibrate CG_IAMP_TBB");
         return status;
