@@ -99,6 +99,25 @@ static struct uart_driver limeuart_driver = {
 #endif
 };
 
+/*
+ * RX polling interval. The LiteX UART has no RX overflow flag, so characters are
+ * dropped silently when the 16-byte RX FIFO fills up between two polls.
+ * uart_poll_timeout() is not usable here: it adds 20 ms of slop before halving,
+ * which yields ~16 jiffies at 9600 baud with HZ=1000, while the FIFO fills in
+ * 16.7 ms (16 x 1.04 ms). Poll at half the FIFO fill time instead.
+ */
+static unsigned long limeuart_poll_jiffies(struct uart_port *port)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
+    u64 half_fifo_ns = (u64)READ_ONCE(port->frame_time) * port->fifosize / 2;
+
+    return max(nsecs_to_jiffies(half_fifo_ns), 1UL);
+#else
+    /* no uart_port.frame_time: 2 ms covers 9600 baud with margin */
+    return max(msecs_to_jiffies(2), 1UL);
+#endif
+}
+
 static void limeuart_timer(struct timer_list *t)
 {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
@@ -124,7 +143,7 @@ static void limeuart_timer(struct timer_list *t)
         tty_flip_buffer_push(&port->state->port);
     }
 
-    mod_timer(&uart->timer, jiffies + uart_poll_timeout(port));
+    mod_timer(&uart->timer, jiffies + limeuart_poll_jiffies(port));
 }
 
 static void limeuart_putchar(struct uart_port *port, int ch)
@@ -252,7 +271,7 @@ static int limeuart_startup(struct uart_port *port)
 
     // prepare timer for polling
     timer_setup(&uart->timer, limeuart_timer, 0);
-    mod_timer(&uart->timer, jiffies + uart_poll_timeout(port));
+    mod_timer(&uart->timer, jiffies + limeuart_poll_jiffies(port));
 
     return 0;
 }
