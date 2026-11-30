@@ -28,10 +28,17 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
     if(PYTHON_EXECUTABLE)
         set(Python3_EXECUTABLE ${PYTHON_EXECUTABLE})
     endif()
+    # Not REQUIRED: this file is included before it is known whether GNU Radio is available at all,
+    # and unlike FindPythonInterp, FindPython3 rejects an interpreter of another architecture
+    # (e.g. x64 python for a Win32 build). The gr-limesuiteng CMakeLists checks it once GNU Radio is found.
     find_package(
-        Python3 ${GR_PYTHON_MIN_VERSION} REQUIRED
+        Python3 ${GR_PYTHON_MIN_VERSION}
         COMPONENTS Interpreter
         OPTIONAL_COMPONENTS Development)
+    if(NOT Python3_Interpreter_FOUND)
+        set(PYTHONINTERP_FOUND FALSE)
+        return()
+    endif()
 
     set(PYTHONINTERP_FOUND ${Python3_Interpreter_FOUND})
     set(PYTHONLIBS_FOUND ${Python3_Development_FOUND})

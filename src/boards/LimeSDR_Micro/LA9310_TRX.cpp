@@ -177,7 +177,9 @@ class TxTrace
                 fflush(f);
             }
         });
+#ifdef __linux__
         pthread_setname_np(drain.native_handle(), "lime:Trc");
+#endif
         drain.detach();
     }
 };
@@ -1279,7 +1281,9 @@ void LA9310_TRX::TransmitPacketsLoop()
                 std::this_thread::sleep_for(std::chrono::microseconds(pollUs));
             }
         });
+#ifdef __linux__
         pthread_setname_np(monitor.native_handle(), "lime:Mon");
+#endif
     }
 
     while (mTx.terminate.load(std::memory_order_relaxed) == false)

@@ -61,6 +61,9 @@ find_package(Gnuradio "3.10" REQUIRED)
 if(NOT Gnuradio_FOUND)
     return()
 endif()
+if(DEFINED PYTHONINTERP_FOUND AND NOT PYTHONINTERP_FOUND)
+    message(FATAL_ERROR "GNU Radio found, but no suitable Python 3 interpreter (cmake/GrPython.cmake)")
+endif()
 
 # Make sure our local CMake Modules path comes first
 list(INSERT CMAKE_MODULE_PATH 0 ${PROJECT_SOURCE_DIR}/cmake/Modules)
