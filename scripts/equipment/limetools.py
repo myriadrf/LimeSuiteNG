@@ -69,7 +69,8 @@ class LimeTools:
     # --- limeDevice ---
 
     def device_info(self):
-        """Returns the limeDevice -f fields of the selected device as a dict (e.g. 'Serial number')."""
+        """Returns the limeDevice -f fields of the selected device as a dict. "Serial number" is the full
+        UUID when the board has OEM data, otherwise the device serial number."""
         output = self.run("limeDevice", ["-f"], device=False)
         blocks = re.split(r"^(?=\d+: )", output, flags=re.MULTILINE)
         blocks = [b for b in blocks if re.match(r"\d+: ", b)]
@@ -86,6 +87,15 @@ class LimeTools:
             match = re.match(r"\s+([^:]+?)\s*: (.*)$", line)
             if match:
                 info[match.group(1)] = match.group(2).strip()
+        # the tests identify a board by its full UUID when it has OEM data (limeDevice then prints the
+        # UUID instead of the serial number), otherwise by the serial number, which the handle always
+        # has: "<name>, media=..., addr=..., serial=<serial>"
+        if info.get("UUID"):
+            info["Serial number"] = info["UUID"]
+        elif not info.get("Serial number"):
+            match = re.search(r"(?:^|,\s*)serial=([^,\s]+)", info["handle"])
+            if match:
+                info["Serial number"] = match.group(1)
         return info
 
     # --- limeConfig ---

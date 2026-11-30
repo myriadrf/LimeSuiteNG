@@ -2,7 +2,8 @@
 
 | Script | Purpose |
 |---|---|
-| `rf_test.py` | manufacturing RF test: the RF steps of `limeOEM --test` |
+| `rf_test_instruments.py` | manufacturing RF test with a signal generator and a spectrum analyzer: the RF steps of `limeOEM --test` |
+| `rf_test_loopback.py` | RF test without instruments: Tx looped back to each Rx through an attenuator, no instruments |
 | `trimdac_cal.py` | reference oscillator (VCTCXO) trim DAC calibration from the Tx frequency |
 
 It uses the shared tooling in `../../equipment/`. See its README for the instrument drivers,
@@ -10,18 +11,18 @@ the station config and the exit code and output conventions.
 
 ```sh
 # all instruments manual: the operator is told what to set and types in the readings
-scripts/boards/limesdr-micro/rf_test.py -o results.csv
+scripts/boards/limesdr-micro/rf_test_instruments.py -o results.csv
 
 # signal generator over SCPI, spectrum analyzer manual, tools from a build tree
-scripts/boards/limesdr-micro/rf_test.py --bindir build/bin --siggen tcp://192.168.1.20 -o results.csv
+scripts/boards/limesdr-micro/rf_test_instruments.py --bindir build/bin --siggen tcp://192.168.1.20 -o results.csv
 
 # station config file with instruments, fixture and cable losses
-scripts/boards/limesdr-micro/rf_test.py --station station.json -o results.csv --json "sn_$(date +%s).json"
+scripts/boards/limesdr-micro/rf_test_instruments.py --station station.json -o results.csv --json "sn_$(date +%s).json"
 ```
 
 `--captures DIR` keeps the Rx recordings (SigMF). `--tests rx` or `--tests tx` runs one group.
 
-## RF test
+## RF test (instruments)
 
 DUT ports: `RX_A`, `RX_B`, `TX` (the names used for `path_loss_db` in the station config).
 
@@ -46,6 +47,50 @@ To change limits or settings without editing the script, pass `--limits` with a 
 
 Not covered: limeOEM also writes the default VCTCXO DAC value to the EEPROM when it was never
 set. That is not an RF measurement and stays with `limeOEM`.
+
+## RF loopback test
+
+```sh
+# the operator moves the loopback cable from RX_A to RX_B when told to
+scripts/boards/limesdr-micro/rf_test_loopback.py --bindir build/bin -o results.csv
+
+# fixed wiring (e.g. an RF switch, or one port only), cable loss from the station config
+scripts/boards/limesdr-micro/rf_test_loopback.py --station station.json --ports RX_A -o results.csv
+```
+
+Setup: a cable with an attenuator from `TX` to `RX_A`, then to `RX_B` (the fixture asks the
+operator to move it, `--fixture none` or a `command` fixture when it is wired). No instruments.
+
+The board transmits a tone and measures it on each Rx channel. The limits assume the attenuator
+of the reference test setup:
+
+| Test | Rx path | Tx path | Rx LO | Rx gain | Pass, Rx A / Rx B |
+|---|---|---|---|---|---|
+| `LNA_L A/B` | `LNAL` | `Band2` | 1000 MHz | 0 | ±6 dB of -32 / -33 dBFS |
+| `LNA_W A/B` | `LNAW` | `Band2` | 2000 MHz | 14 | ±6 dB of -30 / -28 dBFS |
+| `LNA_H A/B` | `LNAH` | `Band1` | 3500 MHz | 35 | ±6 dB of -24 / -29 dBFS |
+
+Common settings: 61.44 MS/s, Tx LO = Rx LO + 5 MHz, Tx gain 52 (`limeConfig --txgain`), tone at
++1 MHz from the Tx LO with amplitude 0x7000/0x8000, so it is received at +6 MHz. The level is the
+strongest bin within ±50 kHz of +6 MHz, from one 8192-point FFT with no window, like limeOEM.
+It is not the strongest peak of the spectrum: the Tx LO leakage, received at +5 MHz, can be about
+as strong as the tone. The JSON details also have the strongest peak (`strongest_offset_hz`,
+`strongest_dbfs`).
+
+The LimeSDR-Micro has one Tx channel, so it feeds both Rx channels. The tone comes from the VSPA
+tone generator (`limeConfig --txtone`): the LMS7002M test signal generator does not reach the RF
+ports, and the baseband path does not pass DC, so the tone cannot be at the Tx LO. `tx_lo_offset`
+and `tone_offset` can be changed with `--limits`.
+
+The limits have not been verified on LimeSDR-Micro boards yet. Adjust them with `--limits` (keys:
+`all`, `RX_A`, `RX_B` or a test name):
+
+```json
+{ "all": { "tolerance_db": 5.0 }, "RX_B": { "rx_gain": 20 }, "LNA_H A": { "expected_dbfs": -26.0 } }
+```
+
+In the station config, `path_loss_db` for `RX_A` and `RX_B` is the loss of the loopback cabling
+beyond the reference attenuator. It is added to the measured level.
 
 ## Trim DAC calibration
 

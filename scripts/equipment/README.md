@@ -16,7 +16,7 @@ LimeSuiteNG CLI tool wrappers, capture analysis and result reporting.
 | `report.py` | results, console summary, CSV row per board, JSON details |
 
 A board script puts the parent directory on `sys.path` and imports `equipment.*` (see
-`../boards/limesdr-micro/rf_test.py`).
+`../boards/limesdr-micro/rf_test_instruments.py`).
 
 ## Instruments and the operator
 
