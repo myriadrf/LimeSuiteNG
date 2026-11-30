@@ -68,7 +68,7 @@ void GainStagesPanel::Initialize(const std::vector<lime::IGainStage*>& stages)
         const double increment = GetIncrement(range);
         const wxString units = UnitsToString(stage->GetUnits());
 
-        grid->Add(new wxStaticText(box, wxID_ANY, wxString::FromUTF8(stage->GetName()) + wxT(":")), 0, textFlags, 0);
+        grid->Add(new wxStaticText(box, wxID_ANY, wxString::FromUTF8(stage->GetName().c_str()) + wxT(":")), 0, textFlags, 0);
 
         wxSpinCtrlDouble* value = new wxSpinCtrlDouble(box,
             wxID_ANY,
@@ -117,7 +117,7 @@ void GainStagesPanel::OnValueChanged(size_t index)
 
     IGainStage* stage = gainStages[index];
     if (stage->SetValue(values[index]->GetValue()) != OpStatus::Success)
-        wxMessageBox(wxString::Format(wxT("Failed to set %s gain."), wxString::FromUTF8(stage->GetName())), _("Error"));
+        wxMessageBox(wxString::Format(wxT("Failed to set %s gain."), wxString::FromUTF8(stage->GetName().c_str())), _("Error"));
 
     // Show the values the hardware actually uses, setting one stage can change the others
     UpdateGUI();

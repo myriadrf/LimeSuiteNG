@@ -31,6 +31,7 @@
 #ifdef _MSC_VER
     #define strncasecmp _strnicmp
     #define strcasecmp _stricmp
+    #define setenv(name, value, overwrite) _putenv_s(name, value)
 #endif
 
 using namespace lime;

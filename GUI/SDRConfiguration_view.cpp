@@ -196,8 +196,8 @@ wxSizer* SOCConfig_view::CreateSharedSection(wxWindow* parent)
     wxStaticBoxSizer* box = new wxStaticBoxSizer(wxVERTICAL, parent, "Shared (all channels)");
     wxWindow* base = box->GetStaticBox();
 
-    const wxSizerFlags labelFlags = wxSizerFlags().CenterVertical().Right();
-    const wxSizerFlags ctrlFlags = wxSizerFlags().CenterVertical().Expand();
+    const wxSizerFlags labelFlags = wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
+    const wxSizerFlags ctrlFlags = wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL).Expand();
 
     wxFlexGridSizer* grid = new wxFlexGridSizer(4, 4, 8);
 
@@ -600,7 +600,10 @@ void SOCConfig_view::SetCellEditable(TRXDir dir, int row, int col, bool editable
     wxGrid* table = Direction(dir).table;
     table->SetReadOnly(row, col, !editable);
     table->SetCellBackgroundColour(row, col, wxSystemSettings::GetColour(editable ? wxSYS_COLOUR_WINDOW : wxSYS_COLOUR_BTNFACE));
-    table->RefreshBlock(row, col, row, col);
+    // wxGrid::RefreshBlock() needs wxWidgets 3.1.3+, refresh the cell's area of the grid window instead
+    wxRect rect = table->CellToRect(row, col);
+    table->CalcScrolledPosition(rect.x, rect.y, &rect.x, &rect.y);
+    table->GetGridWindow()->RefreshRect(rect);
 }
 
 wxString SOCConfig_view::GetCellTooltip(TRXDir dir, int row, int col) const
@@ -922,7 +925,7 @@ SDRConfiguration_view::SDRConfiguration_view(wxWindow* parent, wxWindowID id, co
     , socSizer(new wxBoxSizer(wxVERTICAL))
 {
     wxBoxSizer* modeSizer = new wxBoxSizer(wxHORIZONTAL);
-    const wxSizerFlags flags = wxSizerFlags().CenterVertical().Border(wxALL, 4);
+    const wxSizerFlags flags = wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL).Border(wxALL, 4);
 
     const wxString modes[] = { "Immediate", "Aggregate" };
     modeSelect = new wxRadioBox(

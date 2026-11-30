@@ -25,6 +25,9 @@
 
 #define _USE_MATH_DEFINES
 #include <math.h>
+#ifndef M_PI // <math.h> may already be included without _USE_MATH_DEFINES (MSVC)
+    #define M_PI 3.14159265358979323846
+#endif
 
 #define USE_GNU_PLOT 1
 #ifdef USE_GNU_PLOT

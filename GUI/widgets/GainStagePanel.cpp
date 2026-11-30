@@ -67,7 +67,7 @@ void GainStagePanel::Initialize(lime::IGainStage* dev)
     }
 
     if (title.empty())
-        box->SetLabel(wxString::FromUTF8(device->GetName()));
+        box->SetLabel(wxString::FromUTF8(device->GetName().c_str()));
 
     const Range<double> range = device->GetRange();
     const double increment = GetIncrement(range);
@@ -107,7 +107,7 @@ void GainStagePanel::OnValueChanged(wxCommandEvent& event)
         return;
 
     if (device->SetValue(value->GetValue()) != OpStatus::Success)
-        wxMessageBox(wxString::Format(wxT("Failed to set %s gain."), wxString::FromUTF8(device->GetName())), _("Error"));
+        wxMessageBox(wxString::Format(wxT("Failed to set %s gain."), wxString::FromUTF8(device->GetName().c_str())), _("Error"));
 
     // Show the value the hardware actually uses
     UpdateGUI();
