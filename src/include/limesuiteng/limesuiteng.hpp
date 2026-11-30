@@ -4,7 +4,6 @@
 #include "limesuiteng/DeviceRegistry.h"
 #include "limesuiteng/DeviceHandle.h"
 #include "limesuiteng/Logger.h"
-#include "limesuiteng/ITrimDAC.h"
 #include "limesuiteng/OEMData.h"
 #include "limesuiteng/OEMDataStorage.h"
 #include "limesuiteng/PPSDO.h"
