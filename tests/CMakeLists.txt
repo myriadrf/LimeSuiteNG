@@ -83,10 +83,12 @@ if(NOT MSVC)
 endif()
 
 target_compile_definitions(gtest-runner-hardware PRIVATE GTEST_LINKED_AS_SHARED_LIBRARY=0)
-target_link_libraries(
-    gtest-runner-hardware
-    PRIVATE limesuiteng limesuiteng-legacyapi taywee-args cli-shared
-    PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
+target_link_libraries(gtest-runner-hardware PRIVATE limesuiteng limesuiteng-legacyapi taywee-args cli-shared)
+# With shared libs GTest is already embedded in (and exported from) the limesuiteng library, linking a second
+# copy duplicates its global state, which is then destroyed twice at exit (pthread_key_delete fails)
+if(NOT BUILD_SHARED_LIBS)
+    target_link_libraries(gtest-runner-hardware PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
+endif()
 if(CMAKE_BINARY_DIR)
     set_target_properties(gtest-runner-hardware PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()

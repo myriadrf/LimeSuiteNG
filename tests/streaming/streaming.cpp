@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "limesuiteng/limesuiteng.hpp"
+#include "limesuiteng/StreamMeta.h"
 
 #include "tests/externalData.h"
 
@@ -72,8 +73,9 @@ TEST_F(SDRDevice_streaming, SetSampleRateIsAccurate)
 
     complex16_t* rxSamples[2] = { samplesA, samplesB };
 
-    ASSERT_EQ(device->StreamSetup(stream, moduleIndex), OpStatus::Success);
-    device->StreamStart(moduleIndex);
+    auto rfstream = device->StreamCreate(stream, moduleIndex);
+    ASSERT_TRUE(rfstream);
+    ASSERT_EQ(rfstream->Start(), OpStatus::Success);
 
     auto t1 = chrono::high_resolution_clock::now();
 
@@ -84,8 +86,8 @@ TEST_F(SDRDevice_streaming, SetSampleRateIsAccurate)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = device->StreamRx(moduleIndex, rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = rfstream->Receive(rxSamples, toRead, &rxMeta);
 
         ASSERT_EQ(samplesGot, toRead);
 
@@ -102,8 +104,8 @@ TEST_F(SDRDevice_streaming, SetSampleRateIsAccurate)
     ASSERT_TRUE(timeCorrect);
 
     //Stop streaming
-    device->StreamStop(moduleIndex);
-    device->StreamDestroy(moduleIndex);
+    rfstream->Stop();
+    rfstream.reset();
 }
 
 TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
@@ -119,8 +121,9 @@ TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
 
     complex16_t* rxSamples[2] = { samplesA, samplesB };
 
-    ASSERT_EQ(device->StreamSetup(stream, moduleIndex), OpStatus::Success);
-    device->StreamStart(moduleIndex);
+    auto rfstream = device->StreamCreate(stream, moduleIndex);
+    ASSERT_TRUE(rfstream);
+    ASSERT_EQ(rfstream->Start(), OpStatus::Success);
 
     int samplesReceived = 0;
     int samplesRemaining = samplesBatchSize;
@@ -131,11 +134,11 @@ TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = device->StreamRx(moduleIndex, rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = rfstream->Receive(rxSamples, toRead, &rxMeta);
         if (firstRead)
         {
-            EXPECT_EQ(rxMeta.timestamp, 0);
+            EXPECT_EQ(rxMeta.timestamp.GetTicks(), 0u);
             firstRead = false;
         }
 
@@ -145,13 +148,13 @@ TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
             break;
         samplesReceived += samplesGot;
         samplesRemaining -= toRead;
-        EXPECT_GE(rxMeta.timestamp, lastTimestamp);
-        lastTimestamp = rxMeta.timestamp;
+        EXPECT_GE(rxMeta.timestamp.GetTicks(), lastTimestamp);
+        lastTimestamp = rxMeta.timestamp.GetTicks();
     }
 
-    device->StreamStop(moduleIndex);
+    rfstream->Stop();
 
-    device->StreamStart(moduleIndex);
+    ASSERT_EQ(rfstream->Start(), OpStatus::Success);
 
     samplesReceived = 0;
     samplesRemaining = samplesBatchSize;
@@ -162,11 +165,11 @@ TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = device->StreamRx(moduleIndex, rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = rfstream->Receive(rxSamples, toRead, &rxMeta);
         if (firstRead)
         {
-            EXPECT_EQ(rxMeta.timestamp, 0);
+            EXPECT_EQ(rxMeta.timestamp.GetTicks(), 0u);
             firstRead = false;
         }
 
@@ -176,15 +179,15 @@ TEST_F(SDRDevice_streaming, RepeatedStartStopWorks)
             break;
         samplesReceived += samplesGot;
         samplesRemaining -= toRead;
-        EXPECT_GE(rxMeta.timestamp, lastTimestamp);
-        lastTimestamp = rxMeta.timestamp;
+        EXPECT_GE(rxMeta.timestamp.GetTicks(), lastTimestamp);
+        lastTimestamp = rxMeta.timestamp.GetTicks();
     }
     ASSERT_EQ(samplesRemaining, 0);
     ASSERT_EQ(samplesReceived, samplesBatchSize);
 
     //Stop streaming
-    device->StreamStop(moduleIndex);
-    device->StreamDestroy(moduleIndex);
+    rfstream->Stop();
+    rfstream.reset();
 }
 
 TEST_F(SDRDevice_streaming, RepeatedSetupDestroyWorks)
@@ -200,13 +203,15 @@ TEST_F(SDRDevice_streaming, RepeatedSetupDestroyWorks)
 
     complex16_t* rxSamples[2] = { samplesA, samplesB };
 
-    ASSERT_EQ(device->StreamSetup(stream, moduleIndex), OpStatus::Success);
-    device->StreamStart(moduleIndex);
-    device->StreamStop(moduleIndex);
-    device->StreamDestroy(moduleIndex);
+    auto rfstream = device->StreamCreate(stream, moduleIndex);
+    ASSERT_TRUE(rfstream);
+    ASSERT_EQ(rfstream->Start(), OpStatus::Success);
+    rfstream->Stop();
+    rfstream.reset();
 
-    ASSERT_EQ(device->StreamSetup(stream, moduleIndex), OpStatus::Success);
-    device->StreamStart(moduleIndex);
+    rfstream = device->StreamCreate(stream, moduleIndex);
+    ASSERT_TRUE(rfstream);
+    ASSERT_EQ(rfstream->Start(), OpStatus::Success);
 
     auto t1 = chrono::high_resolution_clock::now();
 
@@ -217,8 +222,8 @@ TEST_F(SDRDevice_streaming, RepeatedSetupDestroyWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = device->StreamRx(moduleIndex, rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = rfstream->Receive(rxSamples, toRead, &rxMeta);
 
         ASSERT_EQ(samplesGot, toRead);
 
@@ -235,8 +240,8 @@ TEST_F(SDRDevice_streaming, RepeatedSetupDestroyWorks)
     ASSERT_TRUE(timeCorrect);
 
     //Stop streaming
-    device->StreamStop(moduleIndex);
-    device->StreamDestroy(moduleIndex);
+    rfstream->Stop();
+    rfstream.reset();
 }
 
 } // namespace lime::testing
