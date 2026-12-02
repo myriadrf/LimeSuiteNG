@@ -16,6 +16,21 @@ FPGA_Mini::FPGA_Mini(std::shared_ptr<ISPI> fpgaSPI, std::shared_ptr<ISPI> lms700
 {
 }
 
+/// @brief Clears both direct clocking bits (TX: bit 0, RX: bit 1) of register 0x0005.
+///
+/// The Mini uses a single shared PLL (index 0), so SetPllFrequency() only clears bit 0,
+OpStatus FPGA_Mini::DisableDirectClocking()
+{
+    const int drct_clk_ctrl_0005 = ReadRegister(0x0005);
+    if (drct_clk_ctrl_0005 < 0)
+        return ReportError(OpStatus::IOFailure, "FPGA_Mini: failed to read register 0x0005"s);
+    if ((drct_clk_ctrl_0005 & 0x3) == 0)
+        return OpStatus::Success;
+    if (WriteRegister(0x0005, drct_clk_ctrl_0005 & ~0x3) != OpStatus::Success)
+        return ReportError(OpStatus::IOFailure, "FPGA_Mini: failed to write register 0x0005"s);
+    return OpStatus::Success;
+}
+
 OpStatus FPGA_Mini::SetInterfaceFreq(double txRate_Hz, double rxRate_Hz, double txPhase, double rxPhase, int chipIndex)
 {
     OpStatus status = OpStatus::Success;
@@ -54,6 +69,10 @@ OpStatus FPGA_Mini::SetInterfaceFreq(double txRate_Hz, double rxRate_Hz, double 
     clocks[3].findPhase = false;
     clocks[3].phaseShift_deg = rxPhase;
 
+    status = DisableDirectClocking();
+    if (status != OpStatus::Success)
+        return status;
+
     status = SetPllFrequency(0, rxRate_Hz, clocks);
     return status;
 }
@@ -81,6 +100,10 @@ OpStatus FPGA_Mini::SetInterfaceFreq(double txRate_Hz, double rxRate_Hz, int cha
     {
         return SetInterfaceFreq(txRate_Hz, rxRate_Hz, txPhC1 + txPhC2 * txRate_Hz, rxPhC1 + rxPhC2 * rxRate_Hz);
     }
+
+    OpStatus status = DisableDirectClocking();
+    if (status != OpStatus::Success)
+        return status;
 
     std::vector<uint32_t> dataRd;
     std::vector<uint32_t> dataWr;
