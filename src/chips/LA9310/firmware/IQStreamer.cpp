@@ -615,12 +615,7 @@ class VSPA_TxRFTiming : public IRFTiming
         return {
             { "dac"s, "DAC DMA allowed (CH5_TX_ALLOWED)"s, lime::Range<int32_t>(INT16_MIN, INT16_MAX), true, false, {} },
             { "pa"s, "PA enable (RFCTL_5)"s, lime::Range<int32_t>(INT8_MIN, INT8_MAX), false, true, paTriggers },
-            { "rf_switch"s,
-                "Tx band RF switch (RFCTL_0)"s,
-                lime::Range<int32_t>(INT8_MIN, INT8_MAX),
-                false,
-                true,
-                rfSwitchTriggers },
+            { "tx_en"s, "LMS7002M TX_EN (RFCTL_4)"s, lime::Range<int32_t>(INT8_MIN, INT8_MAX), false, true, rfSwitchTriggers },
         };
     }
 
@@ -640,7 +635,7 @@ class VSPA_TxRFTiming : public IRFTiming
             control.start = { tdd->pa_on, ToTrigger(paTriggerNames, tdd->pa_on_comparator_out) };
             control.end = { tdd->pa_off, ToTrigger(paTriggerNames, tdd->pa_off_comparator_out) };
         }
-        else if (name == "rf_switch"s)
+        else if (name == "tx_en"s)
         {
             control.start = { tdd->rf_sw_on, ToTrigger(rfSwitchTriggerNames, tdd->rf_sw_on_comparator_out) };
             control.end = { tdd->rf_sw_off, ToTrigger(rfSwitchTriggerNames, tdd->rf_sw_off_comparator_out) };
@@ -664,7 +659,7 @@ class VSPA_TxRFTiming : public IRFTiming
             return OpStatus::Success;
         }
 
-        if (name != "pa"s && name != "rf_switch"s)
+        if (name != "pa"s && name != "tx_en"s)
             return OpStatus::InvalidValue;
         if (!InRange(control.start.offset, INT8_MIN, INT8_MAX) || !InRange(control.end.offset, INT8_MIN, INT8_MAX))
             return OpStatus::OutOfRange;
@@ -697,7 +692,7 @@ class VSPA_TxRFTiming : public IRFTiming
     using TriggerNames = const char* const[4];
     static constexpr TriggerNames paTriggerNames = { "nochange", "low", "high", "toggle" };
     // RFCTL_0 drives the Tx band switch: output 1 selects Band1, output 0 selects Band2
-    static constexpr TriggerNames rfSwitchTriggerNames = { "nochange", "band2", "band1", "toggle" };
+    static constexpr TriggerNames rfSwitchTriggerNames = { "nochange", "low", "high", "toggle" };
 
     static bool ParseTrigger(const TriggerNames& triggerNames, const std::string& text, uint16_t& comparatorOut)
     {
