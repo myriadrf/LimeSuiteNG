@@ -40,11 +40,15 @@ const uint16_t busyAddr = 0x0021;
 static const std::chrono::milliseconds busyPollPeriod(10); // time between checking "done" bit
 
 // Does the FPGA have the "done" bit to indicate PLLCFG_START, PHCFG_START, PLLRST_START completion?
-static constexpr bool HasWaitForDone(uint8_t targetDevice)
+static constexpr bool HasWaitForDone(uint8_t targetDevice, uint8_t version, uint8_t revision)
 {
+    const uint16_t ver_rev = version << 8 | revision;
     // TODO: list devices that don't have it, as it's most likely that future devices will support this
     switch (static_cast<eLMS_DEV>(targetDevice))
     {
+    case LMS_DEV_LIMESDRMINI:
+    case LMS_DEV_LIMESDRMINI_V2:
+        return ver_rev >= 0x030D; //3.13
     case LMS_DEV_LIMESDR_QPCIE:
     case LMS_DEV_LIMESDR_X3:
     case LMS_DEV_LIMESDR_XTRX:
@@ -309,19 +313,18 @@ OpStatus FPGA::SetPllClock(uint8_t clockIndex, int nSteps, bool waitLock, bool d
     const uint16_t doneMask = doPhaseSearch ? 0x4 : 0x1;
     const uint16_t errorMask = doPhaseSearch ? 0x8 : (0xFF << 7);
 
+    OpStatus status = OpStatus::Success;
     if (waitLock)
     {
         const std::string title = "PLL Clock["s + std::to_string(clockIndex) + "] PHCFG_START"s;
-        OpStatus status = WaitTillDone(busyAddr, doneMask, errorMask, title);
-        if (status != OpStatus::Success)
-            return status;
+        status = WaitTillDone(busyAddr, doneMask, errorMask, title);
     }
     else
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
     if (WriteRegister(0x0023, reg23val & ~PHCFG_START) != OpStatus::Success) // redundant clear
         return ReportError(OpStatus::IOFailure, "FPGA SetPllClock: failed to write registers"s);
-    return OpStatus::Success;
+    return status;
 }
 
 /** @brief Configures board FPGA clocks.
@@ -338,10 +341,11 @@ OpStatus FPGA::SetPllFrequency(const uint8_t pllIndex, const double inputFreq, s
     if (!fpgaPort)
         return ReportError(OpStatus::IOFailure, "ConfigureFPGA_PLL: connection port is NULL"s);
 
-    const int targetDevice = ReadRegister(0); // read targetDevice
-    if (targetDevice < 0)
+    uint32_t gwAddr[3] = { 0, 1, 2 }; // TargetDevice, version, revision
+    uint32_t gwVals[3];
+    if (ReadRegisters(gwAddr, gwVals, 3) != OpStatus::Success)
         return ReportError(OpStatus::IOFailure, "FPGA SetPllFrequency: failed to read registers"s);
-    const bool waitForDone = HasWaitForDone(targetDevice);
+    const bool waitForDone = HasWaitForDone(gwVals[0], gwVals[1], gwVals[2]);
     bool willDoPhaseSearch = false;
 
     if (pllIndex > 15)
@@ -539,6 +543,8 @@ OpStatus FPGA::SetPllFrequency(const uint8_t pllIndex, const double inputFreq, s
         status = SetPllClock(clocks[i].index, nSteps, waitForDone, clocks[i].findPhase, reg23val);
         if (status != OpStatus::Success)
             return status;
+        if (clocks[i].findPhase && waitForDone)
+            return OpStatus::Success;
     }
     return OpStatus::Success;
 }
