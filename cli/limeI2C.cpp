@@ -72,9 +72,9 @@ int main(int argc, char** argv)
     args::ValueFlag<std::string>            busFlag(arguments, "bus", "I2C bus index", {'b', "bus"}, "");
     args::ValueFlag<std::string>            i2cAddressHexFlag(arguments, "soc address", "I2C device address", {'a', "address"}, "");
     args::ValueFlag<std::string>            registerOffsetHexFlag(arguments, "register offset", "device register offset", {'o', "offset"}, "");
-    args::ValueFlag<std::string>            dataHexFlag(arguments, "data", "data payload", {'d', "data"}, "");
+    args::ValueFlag<std::string>            dataHexFlag(arguments, "data", "data payload, hex", {'x', "data"}, "");
     args::ValueFlag<int>                    readLength(arguments, "length", "data payload length", {'l', "length"}, 0);
-    args::ValueFlag<std::string>            logFlag(parser, "", "Log verbosity: info, warning, error, verbose, debug", {'l', "log"}, "error", args::Options{});
+    args::ValueFlag<std::string>            logFlag(arguments, "level", "Log verbosity: info, warning, error, verbose, debug", {"log"}, "error");
 
     // clang-format on
 
