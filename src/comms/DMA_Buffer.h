@@ -18,8 +18,9 @@ class DMA_Buffer
     {
     }
 
+    /// @param host_bus Bus address of the memory, 64-bit also in 32-bit user space (the host may address more than 4 GiB).
     /// @param coherent The memory is uncached, the CPU and the device see the same contents without cache maintenance.
-    DMA_Buffer(void* host_va, size_t host_bus, size_t ep_pa, size_t size, bool coherent = false)
+    DMA_Buffer(void* host_va, uint64_t host_bus, size_t ep_pa, size_t size, bool coherent = false)
         : host_va(host_va)
         , host_bus(host_bus)
         , ep_pa(ep_pa)
@@ -39,7 +40,7 @@ class DMA_Buffer
 
     template<typename T> T* va() const { return reinterpret_cast<T*>(host_va); }
 
-    size_t bus() const { return host_bus; }
+    uint64_t bus() const { return host_bus; }
 
     size_t endpoint_pa() const { return ep_pa; }
 
@@ -49,7 +50,7 @@ class DMA_Buffer
 
   private:
     void* host_va;
-    size_t host_bus;
+    uint64_t host_bus;
     size_t ep_pa;
     size_t mem_size;
     bool is_coherent;

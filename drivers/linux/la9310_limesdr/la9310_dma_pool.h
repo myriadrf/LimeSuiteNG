@@ -19,9 +19,11 @@ struct gen_pool;
  */
 
 /* mmap offsets at or above this page offset select a pool buffer, below it they are a la9310_window_t */
-#define LA9310_DMA_BUF_PGOFF_BASE 0x10000UL
-/* page offset range of each pool, it limits the pool size */
-#define LA9310_DMA_POOL_PGOFF_SPAN 0x10000UL
+#define LA9310_DMA_BUF_PGOFF_BASE 0x100UL
+/* page offset range of each pool, it limits the pool size. The ranges are sized in bytes, so whatever the page size the
+ * mmap offsets of all pools stay below 2 GiB, where 32-bit user space without _FILE_OFFSET_BITS=64 (signed 32-bit
+ * off_t) can still reach them. */
+#define LA9310_DMA_POOL_PGOFF_SPAN DIV_ROUND_UP(LA9310_EP_DMA_POOL_MAX_SIZE, PAGE_SIZE)
 
 struct la9310_dma_pool {
     /* The device holds one reference and each buffer holds one, the memory is freed when the last one is dropped.
@@ -59,7 +61,7 @@ void la9310_dma_file_release(struct la9310_file* file_ctx);
 
 /* On input atu->size and atu->flags select the buffer, on success all of the fields describe the new buffer */
 int la9310_dma_buf_alloc(struct la9310_file* file_ctx, struct la9310_atu* atu);
-int la9310_dma_buf_free(struct la9310_file* file_ctx, size_t host_bus);
+int la9310_dma_buf_free(struct la9310_file* file_ctx, u64 host_bus);
 /* Checks that the range is within a buffer owned by this file, and does the cache maintenance if it's needed */
 int la9310_dma_buf_sync(struct la9310_file* file_ctx, const struct la9310_atu* atu, bool for_cpu);
 int la9310_dma_buf_mmap(struct la9310_file* file_ctx, struct vm_area_struct* vma);

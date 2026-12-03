@@ -101,6 +101,10 @@ int la9310_dma_pool_create(struct la9310_dev* la9310_dev, enum la9310_dma_pool_i
     struct la9310_dma_pool* pool;
     int rc;
 
+    BUILD_BUG_ON(LA9310_DMA_BUF_PGOFF_BASE < LA9310_WINDOW_COUNT);
+    BUILD_BUG_ON(
+        (u64)(LA9310_DMA_BUF_PGOFF_BASE + LA9310_DMA_POOL_COUNT * LA9310_DMA_POOL_PGOFF_SPAN) << PAGE_SHIFT > 0x80000000ULL);
+
     size = PAGE_ALIGN(size);
     if (size == 0 || size > LA9310_EP_DMA_POOL_MAX_SIZE || (size >> PAGE_SHIFT) > LA9310_DMA_POOL_PGOFF_SPAN)
     {
@@ -238,7 +242,7 @@ int la9310_dma_buf_alloc(struct la9310_file* file_ctx, struct la9310_atu* atu)
     struct la9310_dma_pool* pool = la9310_dev->dma_pools[id];
     struct la9310_dma_buf* buf;
 
-    if (atu->flags & ~(size_t)(LA9310_DMA_FLAG_UNCACHED | LA9310_DMA_FLAG_COHERENT))
+    if (atu->flags & ~(u64)(LA9310_DMA_FLAG_UNCACHED | LA9310_DMA_FLAG_COHERENT))
         return -EINVAL;
     if (!pool)
         return -ENODEV;
@@ -281,7 +285,7 @@ int la9310_dma_buf_alloc(struct la9310_file* file_ctx, struct la9310_atu* atu)
 }
 
 /* If the buffer is still mapped its memory returns to the pool when the last mapping goes away */
-int la9310_dma_buf_free(struct la9310_file* file_ctx, size_t host_bus)
+int la9310_dma_buf_free(struct la9310_file* file_ctx, u64 host_bus)
 {
     struct la9310_dma_buf* buf;
     int rc = -EINVAL;
@@ -303,7 +307,7 @@ int la9310_dma_buf_free(struct la9310_file* file_ctx, size_t host_bus)
 
 int la9310_dma_buf_sync(struct la9310_file* file_ctx, const struct la9310_atu* atu, bool for_cpu)
 {
-    const size_t end = atu->host_bus + atu->size;
+    const u64 end = atu->host_bus + atu->size;
     const struct la9310_dma_buf* buf;
     int rc = -EINVAL;
 
@@ -314,7 +318,7 @@ int la9310_dma_buf_sync(struct la9310_file* file_ctx, const struct la9310_atu* a
     mutex_lock(&file_ctx->dma_lock);
     list_for_each_entry(buf, &file_ctx->dma_bufs, node)
     {
-        const size_t buf_bus = la9310_dma_buf_bus(buf);
+        const u64 buf_bus = la9310_dma_buf_bus(buf);
 
         if (atu->host_bus < buf_bus || end > buf_bus + buf->size)
             continue;

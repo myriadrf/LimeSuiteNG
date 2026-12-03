@@ -1,6 +1,24 @@
 #ifndef _LINUX_LA9310_IOCTL_H
 #define _LINUX_LA9310_IOCTL_H
 
+#if defined(__KERNEL__) || defined(__linux__)
+    #include <linux/types.h>
+#else
+    // user space is also compiled on other systems (macOS), where the device isn't available
+    #include <stdint.h>
+typedef uint8_t __u8;
+typedef uint32_t __u32;
+typedef uint64_t __u64;
+#endif
+
+/*
+ * The ioctl structures use only fixed-width types with explicit padding, so they have the same layout for 32-bit and
+ * 64-bit user space (i386 aligns __u64 to 4 bytes, hence the padding), and 32-bit user space can use the driver of a
+ * 64-bit kernel without translation (compat_ptr_ioctl). The layout is the same as that of the original size_t/enum/bool
+ * structures on 64-bit architectures, so 64-bit binaries built against them still work.
+ * Window ids are la9310_window_t values.
+ */
+
 typedef enum {
     LA9310_WINDOW_BAR0,
     LA9310_WINDOW_BAR1,
@@ -21,47 +39,50 @@ typedef enum {
 
 // offsets within mmap'ed regions
 struct la9310_vm_layout {
-    la9310_window_t window_id; // which memory window
-    size_t start_offset;
-    size_t size;
+    __u32 window_id; // which memory window, la9310_window_t
+    __u32 reserved; // padding, 0
+    __u64 start_offset;
+    __u64 size;
 };
 
 struct LA9310_IOCTL_memory_layout {
-    size_t window_size[LA9310_WINDOW_COUNT];
+    __u64 window_size[LA9310_WINDOW_COUNT];
     struct la9310_vm_layout host_interface; // struct la9310_legacy_hif, for older user space
 };
 
 struct LA9310_IOCTL_CSR_op {
-    la9310_window_t window_id; // which memory window
-    size_t offset;
-    uint32_t value;
-    bool write;
+    __u32 window_id; // which memory window, la9310_window_t
+    __u32 reserved; // padding, 0
+    __u64 offset;
+    __u32 value;
+    __u8 write; // 1: write value, 0: read into value
+    __u8 reserved2[3]; // padding, 0
 };
 
 // LA9310_IOCTL_EVENT_WAIT: waits for an event that the M4 firmware signals, the file must have enabled it with
 // LA9310_IOCTL_EVENT_ENABLE. The meaning of the event index is agreed between the M4 firmware and user space.
 // Fails with EINVAL if the event isn't enabled, ECANCELED if the file disables it during the wait.
 struct LA9310_IOCTL_EVENT {
-    uint32_t event;
-    uint32_t timeout_ms;
+    __u32 event;
+    __u32 timeout_ms;
 };
 
 // LA9310_IOCTL_EVENT_CLEAR: discards pending events (clear_bits & clear_mask), enable_bits/enable_mask are ignored, use
 // LA9310_IOCTL_EVENT_ENABLE
 struct LA9310_IOCTL_EVENT_CTRL {
-    uint32_t enable_bits;
-    uint32_t enable_mask;
-    uint32_t clear_bits;
-    uint32_t clear_mask;
+    __u32 enable_bits;
+    __u32 enable_mask;
+    __u32 clear_bits;
+    __u32 clear_mask;
 };
 
 // LA9310_IOCTL_EVENT_ENABLE: enables (bit set in enable_bits) or disables (bit clear) the events selected by enable_mask
 // for this file, bit i is event i (< the driver's max_events). The M4 signals an event only while some file (or kernel user)
 // has it enabled. Closing the file disables its events. Returns the events that the file has enabled in enabled.
 struct LA9310_IOCTL_EVENT_MASK {
-    uint32_t enable_bits;
-    uint32_t enable_mask;
-    uint32_t enabled; // output
+    __u32 enable_bits;
+    __u32 enable_mask;
+    __u32 enabled; // output
 };
 
 // LA9310_IOCTL_EVENT_REINIT: looks up the events interface of the running M4 firmware, call it after the firmware has been
@@ -70,17 +91,29 @@ struct LA9310_IOCTL_EVENT_MASK {
 
 // A DMA buffer, as seen by the host (host_bus) and by the LA9310 (ep_pa)
 struct la9310_atu {
-    size_t host_bus;
-    size_t ep_pa;
-    size_t size;
-    size_t flags; // LA9310_DMA_FLAG_*
-    size_t mmap_offset;
+    __u64 host_bus;
+    __u64 ep_pa;
+    __u64 size;
+    __u64 flags; // LA9310_DMA_FLAG_*
+    __u64 mmap_offset;
 };
 
 // LA9310_IOCTL_DMA_ALLOC input: allocate from the uncached pool instead of the cached one
 #define LA9310_DMA_FLAG_UNCACHED (1 << 0)
 // LA9310_IOCTL_DMA_ALLOC output: the buffer is coherent, it needs no LA9310_IOCTL_CACHE_SYNC_* calls
 #define LA9310_DMA_FLAG_COHERENT (1 << 1)
+
+// The sizes are part of the ioctl numbers, they must not change
+#ifdef __cplusplus
+    #define LA9310_IOCTL_STATIC_ASSERT static_assert
+#else
+    #define LA9310_IOCTL_STATIC_ASSERT _Static_assert
+#endif
+LA9310_IOCTL_STATIC_ASSERT(sizeof(struct la9310_vm_layout) == 24, "ioctl ABI");
+LA9310_IOCTL_STATIC_ASSERT(sizeof(struct LA9310_IOCTL_memory_layout) == 80, "ioctl ABI");
+LA9310_IOCTL_STATIC_ASSERT(sizeof(struct LA9310_IOCTL_CSR_op) == 24, "ioctl ABI");
+LA9310_IOCTL_STATIC_ASSERT(sizeof(struct la9310_atu) == 40, "ioctl ABI");
+#undef LA9310_IOCTL_STATIC_ASSERT
 
 #define LA9310_IOCTL 'S'
 

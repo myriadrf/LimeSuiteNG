@@ -72,12 +72,14 @@ long la9310_ioctl(struct file* file, unsigned int cmd, unsigned long arg)
             if (op.window_id == LA9310_WINDOW_BAR2 && la9310_bar2_overlaps_vspa(op.offset, sizeof(u32)) &&
                 !la9310_rcw_completed(la9310_dev))
             {
-                dev_err(la9310_dev->dev, "BAR2 VSPA memory access at 0x%08lX refused: RCW not completed\n", op.offset);
+                dev_err(la9310_dev->dev,
+                    "BAR2 VSPA memory access at 0x%08llX refused: RCW not completed\n",
+                    (unsigned long long)op.offset);
                 return -EAGAIN;
             }
             if (ccsr_region->size < sizeof(u32) || op.offset > ccsr_region->size - sizeof(u32))
             {
-                dev_err(la9310_dev->dev, "CSR offset %08lX out of bounds\n", op.offset);
+                dev_err(la9310_dev->dev, "CSR offset %08llX out of bounds\n", (unsigned long long)op.offset);
                 return -EINVAL;
             }
 

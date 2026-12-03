@@ -2,6 +2,7 @@
 
 // #define DEBUG
 
+#include <linux/compat.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -230,6 +231,9 @@ static int la9310_limesdr_release(struct inode* inode, struct file* file)
 static const struct file_operations limepcie_fops_control = {
     .owner = THIS_MODULE,
     .unlocked_ioctl = la9310_ioctl,
+    // The ioctl structures have the same layout for 32-bit and 64-bit user space (la9310_ioctl.h), only the pointer
+    // argument has to be converted
+    .compat_ioctl = compat_ptr_ioctl,
     .open = la9310_limesdr_open,
     .release = la9310_limesdr_release,
     // .read = limepcie_ctrl_read,
