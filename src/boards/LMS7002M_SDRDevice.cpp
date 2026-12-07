@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include "LMS7002M_SDRDevice.h"
+#include "LMS7002M_MIMOPhaseAlignment.h"
 
 #include "FPGA/FPGA_common.h"
 #include "limesuiteng/LMS7002M.h"
@@ -324,6 +325,65 @@ OpStatus LMS7002M_SDRDevice::Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t 
     }
     lms->SPI_write(0x20, reg20);
     return ret;
+}
+
+OpStatus LMS7002M_SDRDevice::AlignRxChannelsPhase(uint8_t moduleIndex)
+{
+    if (moduleIndex >= mLMSChips.size())
+        return ReportError(OpStatus::OutOfRange, "AlignRxChannelsPhase: invalid module index %i", moduleIndex);
+    if (GetDescriptor().rfSOC.at(moduleIndex).channelCount < 2)
+        return ReportError(OpStatus::NotSupported, "AlignRxChannelsPhase: the module has less than 2 channels");
+
+    LMS7002M_MIMOPhaseAlignment alignment(this, moduleIndex);
+    if (!alignment.IsMIMOStreamSupported())
+        return ReportError(OpStatus::NotSupported, "AlignRxChannelsPhase: the device can not stream both Rx channels");
+    // the quadrature generators can flip when the path changes, they have to be aligned on the path that is used
+    if (alignment.GetRxPathRFE() == 0)
+        return ReportError(OpStatus::InvalidValue, "AlignRxChannelsPhase: no Rx path selected");
+
+    // clock cycle offsets between the channels' ADCs, RxTSPs and LML
+    const LMS7002M_MIMOPhaseAlignment::RxRFResult rf = alignment.AlignRxRF(true);
+    if (!rf.found)
+    {
+        return ReportError(OpStatus::Error,
+            "Rx channels alignment failed, no aligned clock state found in %i attempts (offsets %.1f and %.1f deg, "
+            "expected difference %.2f +-%.2f deg)",
+            rf.attempts,
+            rf.offset1,
+            rf.offset2,
+            rf.expectedDifference,
+            rf.tolerance);
+    }
+    lime::debug("Rx channels clocks aligned after %i attempts", rf.attempts);
+
+    // restoring the configuration can flip the Rx quadrature generators, so this goes last
+    const LMS7002M_MIMOPhaseAlignment::QuadratureResult quadrature = alignment.AlignQuadrature(true);
+    if (quadrature.noSignal)
+    {
+        return ReportError(OpStatus::Error,
+            "Rx channels quadrature alignment failed, the test tone is too weak (%.1f dB SNR). The Rx path has no internal "
+            "loopback (only LNAL and LNAW have one) or too little leakage: connect antennas, or a cable, for an over the "
+            "air loopback from Tx channel A with the Tx path selected",
+            quadrature.toneSNR);
+    }
+    if (!quadrature.found)
+    {
+        return ReportError(OpStatus::Error,
+            "Rx channels quadrature alignment failed, channels are %.1f deg apart after %i attempts",
+            quadrature.offset,
+            quadrature.attempts);
+    }
+    lime::debug("Rx channels quadrature aligned after %i attempts (%i SXR VCO power cycles), %.1f deg apart, %.1f dB SNR",
+        quadrature.attempts,
+        quadrature.vcoToggles,
+        quadrature.offset,
+        quadrature.toneSNR);
+    // the same state can be selected only if the two are clearly on the opposite sides of 90 degrees
+    if (std::abs(quadrature.offset) > 75.0)
+        lime::warning("Rx channels quadrature alignment is marginal, channels are %.1f deg apart, the next alignment can "
+                      "select the other state",
+            quadrature.offset);
+    return OpStatus::Success;
 }
 
 OpStatus LMS7002M_SDRDevice::ConfigureGFIR(

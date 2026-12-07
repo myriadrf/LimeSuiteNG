@@ -62,6 +62,7 @@ int main(int argc, char** argv)
     args::ValueFlag<bool>           rxtestsignalFlag(parser, "", "Enables receiver test signal if available", {"rxtestsignal"});
     args::ValueFlag<double>         rxGainFlag(parser, "", "Rx gain", {"rxgain"});
     args::Flag                      rxCalibrateFlag(parser, "", "Calibrates Rx DC and IQ imbalance", {"rxcalibrate"});
+    args::Flag                      rxAlignFlag(parser, "", "Aligns the phases of the chip's Rx channels for MIMO, after all the other parameters are applied. Uses internal loopbacks, the device must not be streaming", {"rxalign"});
 
     args::Group                     txGroup(parser, "Transmitter"); // NOLINT(cppcoreguidelines-slicing)
     args::ValueFlag<bool>           txenFlag(parser, "tx enable", "Enable transmitter", {"txen"});
@@ -104,7 +105,7 @@ int main(int argc, char** argv)
     const bool doConfigure = refclkFlag || refclkSourceFlag || samplerateFlag || rxenFlag || rxloFlag || rxpathFlag || rxlpfFlag ||
                              rxgfirFlag || rxoversampleFlag || rxtestsignalFlag || rxGainFlag || rxCalibrateFlag || txenFlag ||
                              txloFlag || txpathFlag || txlpfFlag || txgfirFlag || txoversampleFlag || txtestsignalFlag ||
-                             txGainFlag || txCalibrateFlag;
+                             txGainFlag || txCalibrateFlag || rxAlignFlag;
     const bool doTone = txToneFlag;
 
     const std::string devName = args::get(deviceFlag);
@@ -310,6 +311,13 @@ int main(int argc, char** argv)
         }
     };
 
+    // The Rx channels are aligned after everything that resets the clocks, LOs or Rx paths, and before the tone,
+    // the alignment uses the Tx paths
+    auto applyRxAlign = [&](int moduleId) {
+        if (rxAlignFlag)
+            check(device->AlignRxChannelsPhase(moduleId), "align Rx channels phase"s);
+    };
+
     // The trim DAC is set after the chips are configured, initializing the board can reload its default value
     auto applyTrimDac = [&]() {
         if (!trimDacFlag && !storeTrimDacFlag)
@@ -425,6 +433,7 @@ int main(int argc, char** argv)
 
                 if (device->Configure(config, moduleId) != OpStatus::Success)
                     throw std::runtime_error("failed to configure device (chip "s + std::to_string(moduleId) + ")"s);
+                applyRxAlign(moduleId);
                 applyTone(moduleId, channels);
                 continue;
             }
@@ -491,6 +500,7 @@ int main(int argc, char** argv)
                         ch);
             }
 
+            applyRxAlign(moduleId);
             applyTone(moduleId, channels);
         }
         applyTrimDac();

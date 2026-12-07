@@ -742,6 +742,19 @@ class LIME_API SDRDevice
     /// @brief Creates CSR interface to manage SDR specific Configuration Space Registers.
     /// @return Address to SDR CSR interface if supported by device, else nullptr.
     virtual ICSR* getICSR();
+
+    /// @brief Aligns the phases of the module's Rx channels, so that a signal received by both of them has the same
+    /// phase offset between the channels every time the device is configured.
+    ///
+    /// Resetting the RF SoC's clocks, digital logic or LO generators can leave its Rx channels a few clock cycles or
+    /// 180 degrees apart, at random. This finds and sets the state in which they are aligned. Call it after the
+    /// device is configured, and again after any change that resets those blocks (sample rate, Rx LO frequency, Rx
+    /// path). The device must not be streaming, the alignment streams by itself. It uses the RF SoC's internal
+    /// loopbacks and restores the configuration when done,
+    /// @param moduleIndex The @ref Device_index "device index" whose Rx channels to align.
+    /// @return The @ref lime::OpStatus "status" of the operation, OpStatus::NotSupported if the module does not have
+    /// two Rx channels, OpStatus::NotImplemented if the device does not support the alignment.
+    virtual OpStatus AlignRxChannelsPhase(uint8_t moduleIndex);
 };
 
 } // namespace lime

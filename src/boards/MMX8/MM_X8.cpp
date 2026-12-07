@@ -484,6 +484,14 @@ OpStatus LimeSDR_MMX8::Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channe
     return mSubDevices[moduleIndex]->Calibrate(0, trx, channel, bandwidth);
 }
 
+OpStatus LimeSDR_MMX8::AlignRxChannelsPhase(uint8_t moduleIndex)
+{
+    if (moduleIndex >= mSubDevices.size())
+        return OpStatus::OutOfRange;
+
+    return mSubDevices[moduleIndex]->AlignRxChannelsPhase(0);
+}
+
 OpStatus LimeSDR_MMX8::ConfigureGFIR(
     uint8_t moduleIndex, TRXDir trx, uint8_t channel, ChannelConfig::Direction::GFIRFilter settings)
 {

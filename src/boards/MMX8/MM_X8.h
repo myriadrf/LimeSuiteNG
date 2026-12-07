@@ -101,6 +101,7 @@ class LimeSDR_MMX8 : public SDRDevice
     void EnableCache(bool enable) override;
 
     OpStatus Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth) override;
+    OpStatus AlignRxChannelsPhase(uint8_t moduleIndex) override;
     OpStatus ConfigureGFIR(
         uint8_t moduleIndex, TRXDir trx, uint8_t channel, ChannelConfig::Direction::GFIRFilter settings) override;
 

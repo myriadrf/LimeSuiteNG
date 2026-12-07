@@ -92,6 +92,7 @@ class LMS7002M_SDRDevice : public SDRDevice
         uint8_t moduleIndex, uint8_t channel, uint16_t address, uint8_t msb, uint8_t lsb, uint16_t value) override;
 
     OpStatus Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth) override;
+    OpStatus AlignRxChannelsPhase(uint8_t moduleIndex) override;
     OpStatus ConfigureGFIR(
         uint8_t moduleIndex, TRXDir trx, uint8_t channel, ChannelConfig::Direction::GFIRFilter settings) override;
 

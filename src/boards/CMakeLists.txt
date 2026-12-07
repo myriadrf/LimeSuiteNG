@@ -6,6 +6,7 @@ target_sources(
     PRIVATE DeviceRegistry.cpp
             DeviceHandle.cpp
             LMS7002M_SDRDevice.cpp
+            LMS7002M_MIMOPhaseAlignment.cpp
             GPIO.cpp
             OEMData.cpp
             CustomParameterTrimDAC.cpp)

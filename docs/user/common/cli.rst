@@ -94,6 +94,10 @@ Full table of limeConfig utility configuration flags:
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxcalibrate                     | Calibrates RX DC and IQ imbalance.                                                     |
 +-------------------------------------+----------------------------------------------------------------------------------------+
+| \-\-rxalign                         | Aligns the phases of the chip's RX channels for MIMO, after all the other parameters   |
+|                                     | are applied. Uses internal loopbacks, the device must not be streaming. LMS7002M LNAH  |
+|                                     | has no internal loopback, it needs an over the air signal from TX channel A.           |
++-------------------------------------+----------------------------------------------------------------------------------------+
 | **Transmitter configuration flags**                                                                                          |
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-txen=[tx enable]                | Enable transmitter.                                                                    |

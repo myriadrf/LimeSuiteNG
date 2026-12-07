@@ -58,6 +58,7 @@ target_sources(
             protocols/BufferInterleavingTest.cpp
             protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
             boards/LMS7002M_SDRDevice_GFIR_tests.cpp
+            boards/LMS7002M_MIMOPhaseDifference_tests.cpp
             embedded/gfir_tests.cpp)
 
 if(UNIX)
@@ -79,7 +80,13 @@ target_sources(
             LimeSuite_wrapper/device.cpp
             streaming/streaming.cpp
             streaming/RFStream_tests.cpp
-            boards/LMS7002M_SDRDevice_Fixture.cpp)
+            boards/LMS7002M_SDRDevice_Fixture.cpp
+            boards/LMS7002M_MIMOPhaseAlignment_tests.cpp)
+# The tests use the alignment steps directly, they are not exported from the shared library. It only uses the public
+# SDRDevice API, so the runner can have its own copy.
+if(BUILD_SHARED_LIBS)
+    target_sources(gtest-runner-hardware PRIVATE ${PROJECT_SOURCE_DIR}/src/boards/LMS7002M_MIMOPhaseAlignment.cpp)
+endif()
 
 if(NOT MSVC)
     set_source_files_properties(streaming/streaming.cpp PROPERTIES COMPILE_FLAGS -Wno-deprecated-declarations)
