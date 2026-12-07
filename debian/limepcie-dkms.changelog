@@ -1,4 +1,4 @@
-limepcie-dkms (0.3.0) UNRELEASED; urgency=low
+limesuiteng (0.3.0) UNRELEASED; urgency=low
 
   * Add generic interface for userspace allocation of DMA buffers, interface claim, events/irq signaling
   * Include support for LA9310 based devices
