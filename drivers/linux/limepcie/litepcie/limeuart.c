@@ -154,7 +154,7 @@ static void limeuart_start_tx(struct uart_port *port)
     struct circ_buf *xmit = &port->state->xmit;
     if (unlikely(port->x_char))
     {
-        litex_write8(port->membase + OFF_RXTX, port->x_char);
+        iowrite8(port->x_char, port->membase + OFF_RXTX);
         port->icount.tx++;
         port->x_char = 0;
     }
