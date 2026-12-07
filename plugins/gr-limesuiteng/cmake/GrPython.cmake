@@ -28,6 +28,14 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
     if(PYTHON_EXECUTABLE)
         set(Python3_EXECUTABLE ${PYTHON_EXECUTABLE})
     endif()
+    # Like FindPythonInterp, prefer the python found in PATH (e.g. the active conda env) over the
+    # Windows registry and macOS frameworks, which FindPython3 searches first by default.
+    if(NOT DEFINED Python3_FIND_REGISTRY)
+        set(Python3_FIND_REGISTRY LAST)
+    endif()
+    if(NOT DEFINED Python3_FIND_FRAMEWORK)
+        set(Python3_FIND_FRAMEWORK LAST)
+    endif()
     # Not REQUIRED: this file is included before it is known whether GNU Radio is available at all,
     # and unlike FindPythonInterp, FindPython3 rejects an interpreter of another architecture
     # (e.g. x64 python for a Win32 build). The gr-limesuiteng CMakeLists checks it once GNU Radio is found.
