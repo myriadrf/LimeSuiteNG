@@ -153,8 +153,9 @@ int limepcie_cdev_region_init(void);
 void limepcie_cdev_region_exit(void);
 extern struct class *limepcie_class;
 
-/* Sets the widest DMA mask from the list that works */
-int limepcie_set_dma_mask(struct device *dev, const unsigned int *bit_counts, int count);
+/* Sets the widest DMA mask from the list that works. With map_check a test buffer is mapped and unmapped to check
+ * that its bus address fits the mask; pass false when unmapping must be avoided (see limepcie_device.dma_leak). */
+int limepcie_set_dma_mask(struct device *dev, const unsigned int *bit_counts, int count, bool map_check);
 
 extern const struct limepcie_backend litepcie_backend;
 extern const struct limepcie_backend la9310_backend;

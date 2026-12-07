@@ -80,7 +80,7 @@ static int pcidev_tune_caps(struct pci_dev* pdev)
     return 0;
 }
 
-static int la9310_configure_pci(struct pci_dev* pciContext)
+static int la9310_configure_pci(struct pci_dev* pciContext, bool dma_leak)
 {
     WARN_ON(pciContext == NULL);
     struct device* sysDev = &pciContext->dev;
@@ -99,8 +99,9 @@ static int la9310_configure_pci(struct pci_dev* pciContext)
         return ret;
     }
 
+    // Without the test mapping when ATS is broken: unmapping it would already cause an IOTLB invalidation timeout
     const unsigned int bitCountOrder[] = { 64, 32 };
-    if ((ret = limepcie_set_dma_mask(sysDev, bitCountOrder, ARRAY_SIZE(bitCountOrder))))
+    if ((ret = limepcie_set_dma_mask(sysDev, bitCountOrder, ARRAY_SIZE(bitCountOrder), !dma_leak)))
         return ret;
 
     pcidev_tune_caps(pciContext);
@@ -142,7 +143,8 @@ static int la9310_probe(struct limepcie_device* ldev, const struct pci_device_id
     mutex_init(&la9310_dev->atu_lock);
     ldev->priv = la9310_dev;
 
-    if ((ret = la9310_configure_pci(pdev)))
+    ldev->dma_leak = la9310_ats_check(la9310_dev);
+    if ((ret = la9310_configure_pci(pdev, ldev->dma_leak)))
         return ret;
 
     if ((ret = pci_request_regions(pdev, LIMEPCIE_DRIVER_NAME)))

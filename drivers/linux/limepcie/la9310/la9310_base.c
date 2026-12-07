@@ -389,7 +389,7 @@ void la9310_outbound_file_release(struct la9310_dev* la9310_dev, struct limepcie
  * when they are detached they stay referenced and their memory is leaked until the host reboots.
  * Without an IOMMU, or with an identity (passthrough) domain, unmapping touches no IOVAs and no invalidations are sent.
  */
-static bool la9310_ats_check(struct la9310_dev* la9310_dev)
+bool la9310_ats_check(struct la9310_dev* la9310_dev)
 {
     struct pci_dev* pdev = la9310_dev->pdev;
     const int pos = pci_find_ext_capability(pdev, PCI_EXT_CAP_ID_ATS);
@@ -474,8 +474,6 @@ int la9310_uart_enable(struct la9310_dev* la9310, bool enable)
 int la9310_base_probe(struct la9310_dev* la9310_dev)
 {
     int rc = 0;
-
-    la9310_dev->ldev->dma_leak = la9310_ats_check(la9310_dev);
 
     la9310_outbound_init(la9310_dev);
 

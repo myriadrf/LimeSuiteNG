@@ -88,8 +88,8 @@ void limepcie_device_put(struct limepcie_device *ldev)
     kref_put(&ldev->ref, limepcie_device_release);
 }
 
-/* Checks that buffers can be mapped within the mask */
-static int limepcie_try_dma_mask(struct device *dev, unsigned int bit_count)
+/* Sets the mask and, if map_check, checks that buffers can be mapped within it */
+static int limepcie_try_dma_mask(struct device *dev, unsigned int bit_count, bool map_check)
 {
     const u64 mask = DMA_BIT_MASK(bit_count);
     dma_addr_t bus;
@@ -102,6 +102,8 @@ static int limepcie_try_dma_mask(struct device *dev, unsigned int bit_count)
         dev_warn(dev, "Failed dma_set_mask_and_coherent %ubit\n", bit_count);
         return rc;
     }
+    if (!map_check)
+        return 0;
 
     buffer = kmalloc(PAGE_SIZE, GFP_KERNEL);
     if (!buffer)
@@ -121,12 +123,12 @@ static int limepcie_try_dma_mask(struct device *dev, unsigned int bit_count)
     return rc;
 }
 
-int limepcie_set_dma_mask(struct device *dev, const unsigned int *bit_counts, int count)
+int limepcie_set_dma_mask(struct device *dev, const unsigned int *bit_counts, int count, bool map_check)
 {
     dev_dbg(dev, "dma_get_required_mask: %llx\n", dma_get_required_mask(dev));
     for (int i = 0; i < count; ++i)
     {
-        if (limepcie_try_dma_mask(dev, bit_counts[i]) == 0)
+        if (limepcie_try_dma_mask(dev, bit_counts[i], map_check) == 0)
         {
             dev_info(dev, "using %ubit DMA mask\n", bit_counts[i]);
             return 0;

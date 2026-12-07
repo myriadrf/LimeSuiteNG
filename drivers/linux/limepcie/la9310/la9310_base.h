@@ -103,6 +103,8 @@ static inline struct la9310_dev* to_la9310(struct limepcie_device* ldev)
 
 int la9310_map_mem_resources(struct la9310_dev* la9310_dev);
 void la9310_unmap_mem_resources(struct la9310_dev* la9310_dev);
+/* True if the IOMMU sends ATS invalidations that the LA9310 doesn't answer: its DMA memory must not be unmapped */
+bool la9310_ats_check(struct la9310_dev* la9310_dev);
 int la9310_base_probe(struct la9310_dev* la9310_dev);
 void la9310_base_remove(struct la9310_dev* la9310_dev);
 

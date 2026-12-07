@@ -965,7 +965,7 @@ static int litepcie_probe(struct limepcie_device *ldev, const struct pci_device_
         bitCountOrder[0] = 32;
         bitCountOrder[1] = 64;
     }
-    if ((ret = limepcie_set_dma_mask(sysDev, bitCountOrder, ARRAY_SIZE(bitCountOrder))))
+    if ((ret = limepcie_set_dma_mask(sysDev, bitCountOrder, ARRAY_SIZE(bitCountOrder), true)))
         goto fail;
 
     // DMA won't work without IRQs, skip DMA channel creation so that device could still be enumerated and controls accessed.
