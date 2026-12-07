@@ -1,5 +1,7 @@
 # Setup target for local build and install of kernel module
 
+set(KMOD_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
 function(add_kernel_module)
     set(oneValueArgs NAME VERSION GITHASH KERNEL_RELEASE ARCH)
     set(multiValueArgs SOURCES INCLUDES CONFIGURED_FILES)
@@ -281,6 +283,16 @@ function(install_kernel_module_dkms)
         CODE "
         message(STATUS \"install module.\")
         execute_process(COMMAND sudo dkms install --force -m ${KMOD_INSTALL_NAME} -v ${MODULE_VERSION})")
+endfunction()
+
+# Unload and uninstall, at install time, kernel modules that the installed module replaces (see
+# remove_kernel_modules.cmake). Call it before install_kernel_module(), install steps run in order.
+function(install_remove_kernel_modules)
+    set(multiValueArgs NAMES)
+    cmake_parse_arguments("KMOD_REMOVE" "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    install(CODE "set(REMOVE_KMOD_NAMES \"${KMOD_REMOVE_NAMES}\")")
+    install(SCRIPT "${KMOD_CMAKE_DIR}/remove_kernel_modules.cmake")
 endfunction()
 
 function(install_kernel_module)

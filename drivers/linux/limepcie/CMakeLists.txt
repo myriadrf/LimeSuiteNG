@@ -109,4 +109,6 @@ add_feature_info("LIMEPCIE_DKMS" LIMEPCIE_DKMS "Use DKMS system to build/install
 
 option(LIMEPCIE_RELOAD_ON_INSTALL "After install reload kernel driver modules" ON)
 add_feature_info("LIMEPCIE_RELOAD_ON_INSTALL" LIMEPCIE_RELOAD_ON_INSTALL "Reload limepcie kernel module after install")
+# limepcie replaces the la9310_limesdr module (LimeSDR-Micro), which would otherwise keep the device bound
+install_remove_kernel_modules(NAMES la9310_limesdr)
 install_kernel_module(NAME limepcie DKMS ${LIMEPCIE_DKMS} RELOAD_MODULE ${LIMEPCIE_RELOAD_ON_INSTALL})
