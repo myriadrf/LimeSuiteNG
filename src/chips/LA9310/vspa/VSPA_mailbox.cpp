@@ -20,7 +20,7 @@ enum VSPA_MBox_direction { Send = 0, Receive = 1 };
 
 VSPA_mailbox::VSPA_mailbox(std::shared_ptr<LA9310_PCIe> port)
     : port(port)
-    , vspa_ccsr_base(port->GetCSRAccess(LA9310_WINDOW_BAR0, 0x1000000))
+    , vspa_ccsr_base(port->GetCSRAccess(LA9310_BAR0, 0x1000000))
 {
 }
 

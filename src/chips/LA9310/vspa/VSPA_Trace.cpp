@@ -20,7 +20,7 @@ VSPA_Trace::VSPA_Trace(std::shared_ptr<LA9310_PCIe> port, volatile l1_trace_hif_
 {
     buffer_size = 1024 * 1024;
     // Uncached, the events are read while the firmware writes them
-    if (port->AllocDMABuffer(buffer_size, events_mem, LA9310_DMAPool::Uncached) != OpStatus::Success)
+    if (port->AllocDMABuffer(buffer_size, events_mem, DMAPool::Uncached, DMADirection::FromDevice) != OpStatus::Success)
     {
         lime::error("VSPA trace: no DMA memory for the trace buffer");
         buffer_size = 0;

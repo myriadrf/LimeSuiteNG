@@ -23,7 +23,7 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
 {
   public:
     LimeSDR_X3() = delete;
-    LimeSDR_X3(std::shared_ptr<ISerialPort> control, std::vector<std::shared_ptr<LimePCIe>> trxStreams);
+    LimeSDR_X3(std::shared_ptr<ISerialPort> control, std::shared_ptr<LimePCIe> port);
     ~LimeSDR_X3();
 
     OpStatus Configure(const SDRConfig& config, uint8_t socIndex) override;
@@ -78,7 +78,8 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
     std::shared_ptr<ISerialPort> controlPort;
     std::unique_ptr<CDCM_Dev> mClockGeneratorCDCM;
     std::shared_ptr<ITrimDAC> mTrimDAC;
-    std::vector<std::shared_ptr<LimePCIe>> mTRXStreamPorts;
+    std::shared_ptr<LimePCIe> mPort; ///< the device, module i streams through its DMA channel i
+    uint32_t mDMAChannelCount; ///< read from the gateware, 0 if the device can't stream
     std::unique_ptr<CrestFactorReduction> mEqualizer;
 
     std::array<std::shared_ptr<ISPI>, 3> mLMS7002Mcomms;

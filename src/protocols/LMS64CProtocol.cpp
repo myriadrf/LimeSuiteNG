@@ -1139,9 +1139,8 @@ OpStatus WriteSerialNumber(ISerialPort& port, const std::vector<uint8_t>& serial
         // OTP, has to be done in two packets:
         // 1. Send the correct key
         // 2. Send the serial number
-        if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-            return OpStatus::IOFailure;
-        if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+        // one transaction, so that it isn't mixed up with another program's (PCIe devices are shared)
+        if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
             return OpStatus::IOFailure;
         if (packet.status != CommandStatus::Completed)
             return ReportError(OpStatus::Error, "Failed to send one time programming key");
@@ -1165,9 +1164,7 @@ OpStatus WriteSerialNumber(ISerialPort& port, const std::vector<uint8_t>& serial
     }
     payloadView.SetSerial(bytes);
 
-    if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-        return OpStatus::IOFailure;
-    if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+    if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
         return OpStatus::IOFailure;
     if (packet.status != CommandStatus::Completed)
         return OpStatus::Error;
@@ -1202,9 +1199,7 @@ OpStatus ReadSerialNumber(ISerialPort& port, std::vector<uint8_t>& serialBytes)
 
     LMS64CPacketSerialCommandView payloadView(&packet);
 
-    if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-        return OpStatus::IOFailure;
-    if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+    if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
         return OpStatus::IOFailure;
 
     if (packet.status != CommandStatus::Completed)

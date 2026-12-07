@@ -5,8 +5,8 @@ namespace lime {
 
 LA9310_CSR::LA9310_CSR(std::shared_ptr<LA9310_PCIe> port)
     : port(port)
-    , base_addr(reinterpret_cast<volatile uint32_t*>(port->GetBar(LA9310_WINDOW_BAR0).vaddr))
-    , region_size(port->GetBar(LA9310_WINDOW_BAR0).size)
+    , base_addr(reinterpret_cast<volatile uint32_t*>(port->GetBar(LA9310_BAR0).vaddr))
+    , region_size(port->GetBar(LA9310_BAR0).size)
 {
 }
 

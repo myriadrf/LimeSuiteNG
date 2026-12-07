@@ -5,7 +5,7 @@
 #include <memory>
 
 #include "comms/II2C.h"
-#include "comms/PCIe/PCIE_CSR_Pipe.h"
+#include "comms/PCIe/LA9310_ControlCommandsPipe.h"
 namespace lime {
 
 class LA9310_PCIe;
@@ -21,7 +21,7 @@ class LA9310_I2C : public II2C
     OpStatus I2CRead(uint16_t address, uint32_t offset, uint8_t offset_len, uint8_t* data, uint32_t data_length) override;
 
   private:
-    PCIE_CSR_Pipe serialPort;
+    LA9310_ControlCommandsPipe serialPort;
 };
 
 } // namespace lime

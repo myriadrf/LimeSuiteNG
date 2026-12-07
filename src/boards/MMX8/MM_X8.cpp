@@ -36,12 +36,11 @@ static double X8ReferenceClock = 30.72e6;
 ///
 /// @param spiLMS7002M The communications ports to the LMS7002M chips.
 /// @param spiFPGA The communications ports to the device's FPGA chips.
-/// @param trxStreams The communications ports to send and receive sample data.
+/// @param port The device, sub device i streams its sample data through DMA channel i.
 /// @param control The serial port communication of the device.
 /// @param adfComms The communications port to the device's ADF4002 chip.
-LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::vector<std::shared_ptr<LimePCIe>> trxStreams)
+LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::shared_ptr<LimePCIe> port)
     : controlPort(controlPort)
-    , mTRXStreamPorts(trxStreams)
     , mADF(std::make_unique<ADF4002>())
 {
     mStreamers.resize(8);
@@ -85,12 +84,10 @@ LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::vector
             controlPort, LMS64CProtocol::Command::LMS7002_WR, LMS64CProtocol::Command::LMS7002_RD, subDeviceId, 0);
         auto fpga_spi = std::make_shared<LMS64C_SPI>(
             controlPort, LMS64CProtocol::Command::BRDSPI_WR, LMS64CProtocol::Command::BRDSPI_RD, subDeviceId, 0);
-        // the endpoint list is built from whatever trx* nodes the driver exposed and is
-        // not guaranteed to hold 8. A sub device without a stream port still works for
-        // control, its StreamCreate reports that no stream is available
-        std::shared_ptr<LimePCIe> streamPort = i < trxStreams.size() ? trxStreams[i] : nullptr;
+        // Sub device i streams through DMA channel i. The gateware doesn't necessarily have 8 of them, a sub device
+        // without one still works for control, its StreamCreate reports that no stream is available
         std::unique_ptr<LimeSDR_XTRX> xtrx =
-            std::make_unique<LimeSDR_XTRX>(lms_spi, fpga_spi, streamPort, controlPort, limemmx8::X8ReferenceClock);
+            std::make_unique<LimeSDR_XTRX>(lms_spi, fpga_spi, port, controlPort, limemmx8::X8ReferenceClock, i);
         xtrx->SetSubDeviceIndex(subDeviceId);
         const SDRDescriptor& subdeviceDescriptor = xtrx->GetDescriptor();
 

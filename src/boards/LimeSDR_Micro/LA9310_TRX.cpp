@@ -205,18 +205,20 @@ LA9310_TRX::LA9310_TRX(std::shared_ptr<LA9310_IQStreamer> iqstreamer, std::share
     mTimestampOffset = 0;
 
     // The firmware posts its counters there, the CPU polls them without syncing
-    if (pcie->AllocDMABuffer(sizeof(proxy_data_t), proxy_mem, LA9310_DMAPool::Uncached) == OpStatus::Success)
+    if (pcie->AllocDMABuffer(sizeof(proxy_data_t), proxy_mem, DMAPool::Uncached, DMADirection::FromDevice) == OpStatus::Success)
         iqstreamer->SetProxyDataBuffer(proxy_mem);
 
+    // Separate buffers for each direction, so that their syncs do only the cache maintenance that's needed
     constexpr uint32_t slice_size = 1024 * 1024;
-    if (pcie->AllocDMABuffer(2 * slice_size, iqflood_mem, LA9310_DMAPool::Cached) == OpStatus::Success)
+    if (pcie->AllocDMABuffer(slice_size, rxiqflood_mem, DMAPool::Cached, DMADirection::FromDevice) != OpStatus::Success ||
+        pcie->AllocDMABuffer(slice_size, txiqflood_mem, DMAPool::Cached, DMADirection::ToDevice) != OpStatus::Success)
     {
-        rxiqflood_mem = iqflood_mem.subspan(0, slice_size);
-        memset(rxiqflood_mem.va<void*>(), 0x55, rxiqflood_mem.size());
-        txiqflood_mem = iqflood_mem.subspan(slice_size, slice_size);
-        memset(txiqflood_mem.va<void*>(), 0x55, txiqflood_mem.size());
-        pcie->DMA_SyncForDevice(iqflood_mem);
+        pcie->FreeDMABuffer(rxiqflood_mem);
+        rxiqflood_mem = DMA_Buffer();
+        return;
     }
+    memset(txiqflood_mem.va<void*>(), 0x55, txiqflood_mem.size());
+    pcie->DMA_SyncForDevice(txiqflood_mem);
 }
 
 LA9310_TRX::~LA9310_TRX()
@@ -225,7 +227,8 @@ LA9310_TRX::~LA9310_TRX()
     Teardown();
     // The firmware has no command to forget the proxy address, but it posts there only while streaming
     pcie->FreeDMABuffer(proxy_mem);
-    pcie->FreeDMABuffer(iqflood_mem);
+    pcie->FreeDMABuffer(rxiqflood_mem);
+    pcie->FreeDMABuffer(txiqflood_mem);
 }
 
 /// @brief Gets the current timestamp of the hardware.
@@ -252,7 +255,7 @@ OpStatus LA9310_TRX::Setup(const StreamConfig& cfg)
     if (mStreamEnabled)
         return ReportError(OpStatus::Busy, "Samples streaming already running"s);
 
-    if (iqflood_mem.size() == 0 || proxy_mem.size() == 0)
+    if (rxiqflood_mem.size() == 0 || txiqflood_mem.size() == 0 || proxy_mem.size() == 0)
         return ReportError(OpStatus::NoMemory, "No DMA memory, device might be in use by another stream"s);
 
     OpStatus status;

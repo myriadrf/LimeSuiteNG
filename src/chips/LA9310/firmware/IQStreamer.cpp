@@ -14,7 +14,7 @@
 #include "comms/PCIe/LA9310_PCIe.h"
 #include "utilities/OversampleRatio.h"
 
-#include "drivers/linux/la9310_limesdr/common_headers/la9310_host_if.h"
+#include "chips/LA9310/firmware/la9310_host_if.h"
 
 #include "iqstream_signals.h"
 
@@ -84,7 +84,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
 
     vspa_mailbox = fw->mailbox;
 
-    vspa_ccsr = reinterpret_cast<volatile vspa_regs*>(uint64_t(fw->pcie->GetBar(LA9310_WINDOW_BAR0).vaddr) + VSPA_CCSR);
+    vspa_ccsr = reinterpret_cast<volatile vspa_regs*>(uint64_t(fw->pcie->GetBar(LA9310_BAR0).vaddr) + VSPA_CCSR);
     // optional, older firmware does not provide its configuration
     const volatile uint32_t* fw_info_word = reinterpret_cast<const volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_FW_INFO));
     if (fw_info_word)
@@ -738,7 +738,7 @@ const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
         return nullptr;
 
     const uint32_t data_addr = (response >> 32);
-    uint8_t* vspa_base_addr = reinterpret_cast<uint8_t*>(fw->pcie->GetBar(LA9310_WINDOW_BAR2).vaddr) + 0x400000;
+    uint8_t* vspa_base_addr = reinterpret_cast<uint8_t*>(fw->pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000;
     return reinterpret_cast<complex32f_t*>(vspa_base_addr + data_addr);
 }
 

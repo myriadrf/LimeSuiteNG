@@ -11,8 +11,8 @@
 #include "limesuiteng/Logger.h"
 #include "protocols/LMSBoards.h"
 #include "comms/PCIe/LA9310_PCIe.h"
-#include "drivers/linux/la9310_limesdr/common_headers/la9310_host_if.h"
-#include "drivers/linux/la9310_limesdr/common_headers/la9310_pci_def.h"
+#include "chips/LA9310/firmware/la9310_host_if.h"
+#include "chips/LA9310/la9310_pci_def.h"
 
 namespace lime {
 
@@ -43,7 +43,7 @@ OpStatus InvalidImage(const char* reason)
     return OpStatus::InvalidValue;
 }
 
-template<typename T> volatile T* Register(const mmaped_region& bar, size_t offset)
+template<typename T> volatile T* Register(const mmaped_resource& bar, size_t offset)
 {
     if (!bar.vaddr || offset + sizeof(T) > bar.size)
         return nullptr;
@@ -283,8 +283,8 @@ OpStatus ParseM4BootImage(std::span<const char> image, size_t maxSize, M4_BootHe
 M4_loader::M4_loader(std::shared_ptr<LA9310_PCIe> port)
     : port(port)
 {
-    const mmaped_region ccsr = port->GetBar(LA9310_WINDOW_BAR0);
-    const mmaped_region tcmu = port->GetBar(LA9310_WINDOW_BAR2);
+    const mmaped_resource ccsr = port->GetBar(LA9310_BAR0);
+    const mmaped_resource tcmu = port->GetBar(LA9310_BAR2);
 
     bootStage = Register<uint32_t>(ccsr, BOOT_STAGE_offset);
     ambaErrorResponse = Register<uint32_t>(ccsr, AMBA_ERROR_RESPONSE_offset);
@@ -335,7 +335,7 @@ OpStatus M4_loader::Load(std::span<const char> image)
     // The boot code copies the image into TCML, so it's needed only until the firmware has started.
     // Uncached, so the image needs no cache maintenance on its way to the device.
     DMA_Buffer staging;
-    status = port->AllocDMABuffer(image.size(), staging, LA9310_DMAPool::Uncached);
+    status = port->AllocDMABuffer(image.size(), staging, DMAPool::Uncached, DMADirection::ToDevice);
     if (status != OpStatus::Success)
     {
         lime::error("Arm M4 firmware: no DMA memory to stage the image in");

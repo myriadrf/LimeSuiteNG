@@ -109,12 +109,13 @@ endif()
 # endif()
 
 ########################################################################
-# la9310_limesdr driver test, it only needs the device and the kernel module loaded
+# limepcie driver dma-buf heap and outbound region test on an LA9310 device, it only needs the device and the limepcie
+# kernel module loaded
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(gtest-la9310-dmapool comms/LA9310_DMAPool_tests.cpp)
-    target_include_directories(gtest-la9310-dmapool PRIVATE ${PROJECT_SOURCE_DIR})
-    target_link_libraries(gtest-la9310-dmapool PRIVATE $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gtest_main>)
+    add_executable(gtest-la9310-dmaheap comms/LA9310_DMAHeap_tests.cpp)
+    target_include_directories(gtest-la9310-dmaheap PRIVATE ${PROJECT_SOURCE_DIR})
+    target_link_libraries(gtest-la9310-dmaheap PRIVATE $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gtest_main>)
     if(CMAKE_BINARY_DIR)
-        set_target_properties(gtest-la9310-dmapool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        set_target_properties(gtest-la9310-dmaheap PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     endif()
 endif()

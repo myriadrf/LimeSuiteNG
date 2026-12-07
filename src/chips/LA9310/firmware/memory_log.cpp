@@ -1,7 +1,7 @@
 #include "memory_log.h"
 
 #include "comms/PCIe/LA9310_PCIe.h"
-#include "drivers/linux/la9310_limesdr/common_headers/la9310_host_if.h"
+#include "chips/LA9310/firmware/la9310_host_if.h"
 #include "limesuiteng/Logger.h"
 
 namespace lime {

@@ -117,7 +117,7 @@ static void print_dma_bits(uint32_t bits)
 #define DMA_DMEM_PRAM_ADDR 0xB0
 static void la9310_hexdump_dma(std::shared_ptr<LA9310_PCIe> pcie)
 {
-    auto bar0 = pcie->GetBar(LA9310_WINDOW_BAR0);
+    auto bar0 = pcie->GetBar(LA9310_BAR0);
     if (bar0.vaddr == nullptr)
         return;
 
@@ -160,7 +160,7 @@ static uint32_t GetValue32AtOffset(volatile void* base, uint32_t offset)
 
 static void la9310_hexdump_control(std::shared_ptr<LA9310_PCIe> pcie)
 {
-    auto bar0 = pcie->GetBar(LA9310_WINDOW_BAR0);
+    auto bar0 = pcie->GetBar(LA9310_BAR0);
     if (bar0.vaddr == nullptr)
         return;
 
@@ -185,7 +185,7 @@ static void la9310_dump_vspa_gp(std::shared_ptr<LA9310_PCIe> pcie)
     const uint32_t GP_IN0 = 0x500;
     const uint32_t GP_OUT0 = 0x580;
 
-    auto bar0 = pcie->GetBar(LA9310_WINDOW_BAR0);
+    auto bar0 = pcie->GetBar(LA9310_BAR0);
     if (bar0.vaddr == nullptr)
         return;
 
@@ -228,7 +228,7 @@ static void la9310_dump_vspa_gp(std::shared_ptr<LA9310_PCIe> pcie)
 
 static void la9310_dump_dma(std::shared_ptr<LA9310_PCIe> pcie)
 {
-    // uint8_t* BAR2_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_WINDOW_BAR2).vaddr);
+    // uint8_t* BAR2_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_BAR2).vaddr);
     // auto vspa_dmem_proxy_wo = reinterpret_cast<volatile vspa_state_t*>(BAR2_addr + 0x400000);
 
     // vspa_state_t* vspa_interface = const_cast<vspa_state_t*>(vspa_dmem_proxy_wo);
@@ -258,7 +258,7 @@ typedef struct {
 
 void* vspa_memorymap_find(std::shared_ptr<LA9310_PCIe> pcie, uint32_t f)
 {
-    uint8_t* base_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_WINDOW_BAR2).vaddr) + 0x400000;
+    uint8_t* base_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000;
     const vspa_feature_t* row = reinterpret_cast<const vspa_feature_t*>(base_addr);
 
     for (int i = 0; i < 8; ++i)

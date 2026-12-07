@@ -23,7 +23,7 @@ class LimeSDR_MMX8 : public SDRDevice
 {
   public:
     LimeSDR_MMX8() = delete;
-    LimeSDR_MMX8(std::shared_ptr<ISerialPort> control, std::vector<std::shared_ptr<LimePCIe>> trxStreams);
+    LimeSDR_MMX8(std::shared_ptr<ISerialPort> control, std::shared_ptr<LimePCIe> port);
     ~LimeSDR_MMX8();
 
     OpStatus Configure(const SDRConfig& config, uint8_t socIndex) override;
@@ -149,7 +149,6 @@ class LimeSDR_MMX8 : public SDRDevice
     std::shared_ptr<ISerialPort> controlPort;
     std::shared_ptr<ISPI> mainFPGAspi;
     SDRDescriptor mDeviceDescriptor;
-    std::vector<std::shared_ptr<LimePCIe>> mTRXStreamPorts;
     std::vector<std::unique_ptr<LimeSDR_XTRX>> mSubDevices;
     std::vector<std::unique_ptr<RFStream_X8>> mStreamers;
     std::map<uint32_t, LimeSDR_XTRX*> chipSelectToDevice;

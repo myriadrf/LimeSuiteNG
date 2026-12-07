@@ -2,7 +2,6 @@
 
 #include "protocols/LMS64CProtocol.h"
 #include "comms/PCIe/LA9310_PCIe.h"
-#include "comms/PCIe/PCIE_CSR_Pipe.h"
 
 #include <memory>
 

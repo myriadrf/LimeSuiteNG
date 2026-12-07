@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* The limepcie driver's backend for FPGA based boards with the LitePCIe core */
+#ifndef LITEPCIE_BACKEND_H
+#define LITEPCIE_BACKEND_H
+
+#include <linux/pci.h>
+
+#include "core/limepcie_device.h"
+
+#define LIMEMICROSYSTEMS_VENDOR_ID 0x2058
+#define XILINX_FPGA_VENDOR_ID 0x10EE
+#define XILINX_FPGA_DEVICE_ID 0x7022
+#define XTRX_FPGA_DEVICE_ID 0x7023
+#define ALTERA_FPGA_VENDOR_ID 0x1172
+#define ALTERA_FPGA_DEVICE_ID 0xe001
+
+// clang-format off
+#define LITEPCIE_PCI_DEVICE(vendor, device) { PCI_DEVICE(vendor, device), .driver_data = (kernel_ulong_t)&litepcie_backend }
+
+#define LITEPCIE_PCI_DEVICE_IDS \
+    LITEPCIE_PCI_DEVICE(XILINX_FPGA_VENDOR_ID, XILINX_FPGA_DEVICE_ID), \
+    LITEPCIE_PCI_DEVICE(XILINX_FPGA_VENDOR_ID, XTRX_FPGA_DEVICE_ID), \
+    LITEPCIE_PCI_DEVICE(ALTERA_FPGA_VENDOR_ID, ALTERA_FPGA_DEVICE_ID), \
+    LITEPCIE_PCI_DEVICE(LIMEMICROSYSTEMS_VENDOR_ID, 26), /* X3 */ \
+    LITEPCIE_PCI_DEVICE(LIMEMICROSYSTEMS_VENDOR_ID, 27), /* XTRX */ \
+    LITEPCIE_PCI_DEVICE(LIMEMICROSYSTEMS_VENDOR_ID, 28), /* X8 */ \
+    LITEPCIE_PCI_DEVICE(LIMEMICROSYSTEMS_VENDOR_ID, 32) /* sSDR */
+// clang-format on
+
+#endif /* LITEPCIE_BACKEND_H */

@@ -42,7 +42,6 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
 {
   public:
     LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
-        std::shared_ptr<LimePCIe> sampleStream,
         std::shared_ptr<ISerialPort> control,
         std::shared_ptr<LA9310_PCIe> streamingPort,
         double refClk);
@@ -187,8 +186,6 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     OpStatus CalibrateTx();
     // SDRDescriptor mDeviceDescriptor;
     // LogCallbackType mCallback_logMessage;
-
-    std::vector<std::shared_ptr<LimePCIe>> trxStreams;
 
     OpStatus LMSSetPath(TRXDir dir, uint8_t chan, uint8_t path);
     OpStatus LMS1_SetSampleRate(double f_Hz, uint8_t rxDecimation, uint8_t txInterpolation);

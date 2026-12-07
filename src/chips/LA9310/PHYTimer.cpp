@@ -44,7 +44,7 @@ static constexpr size_t la9310_phytimer_base_addr = 0x1020000;
 
 PHYTimer::PHYTimer(std::shared_ptr<LA9310_PCIe> port)
     : port(port)
-    , phytimer_ccsr_base(port->GetCSRAccess(LA9310_WINDOW_BAR0, la9310_phytimer_base_addr))
+    , phytimer_ccsr_base(port->GetCSRAccess(LA9310_BAR0, la9310_phytimer_base_addr))
 {
 }
 
@@ -107,7 +107,7 @@ PHYTimerControl PHYTimer::GetTimerControl(uint8_t id) const
         name << phytimer_names.at(id);
     else
         name << "T" << int(id);
-    return PHYTimerControl(port->GetCSRAccess(LA9310_WINDOW_BAR0, la9310_phytimer_base_addr + 4 + id * 8), name.str());
+    return PHYTimerControl(port->GetCSRAccess(LA9310_BAR0, la9310_phytimer_base_addr + 4 + id * 8), name.str());
 }
 
 PHYTimerControl::PHYTimerControl(std::shared_ptr<PCIe_CSR_Access> status_control_csr, const std::string& name)

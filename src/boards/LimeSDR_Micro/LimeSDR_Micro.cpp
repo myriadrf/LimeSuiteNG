@@ -24,7 +24,6 @@
 #include "chips/LA9310/firmware/PPSDO_LA9310.h"
 #include "chips/LA9310/firmware/memory_log.h"
 #include "comms/PCIe/LimePCIe.h"
-#include "comms/PCIe/LimePCIeDMA.h"
 #include "comms/IDMA.h"
 #include "boards/CustomParameterTrimDAC.h"
 #include "DeviceTreeNode.h"
@@ -188,12 +187,10 @@ static OpStatus ReadFileIntoVector(const std::string& filepath, std::vector<char
 /// @brief Constructs a new LimeSDR_Micro object
 ///
 /// @param spiRFsoc The communications port to the LMS7002M chip.
-/// @param spiFPGA The communications port to the device's FPGA.
-/// @param sampleStream The communications port to send and receive sample data.
 /// @param control The serial port communication of the device.
+/// @param streamingPort The device, the samples are streamed through it (LA9310_TRX).
 /// @param refClk The reference clock of the device.
 LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
-    std::shared_ptr<LimePCIe> sampleStream,
     std::shared_ptr<ISerialPort> control,
     std::shared_ptr<LA9310_PCIe> streamingPort,
     //std::shared_ptr<I2C_bus> i2c_bus,

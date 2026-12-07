@@ -11,7 +11,7 @@
 #include "comms/PCIe/LA9310_PCIe.h"
 #include "chips/LA9310/firmware/m4_events.h"
 #include "chips/LA9310/firmware/IQStreamer_DMA.h"
-#include "drivers/linux/la9310_limesdr/common_headers/la9310_host_if.h"
+#include "chips/LA9310/firmware/la9310_host_if.h"
 
 #include "limesuiteng/Logger.h"
 
@@ -97,6 +97,10 @@ OpStatus LA9310_FW_Impl::WaitForResponse()
 bool LA9310_FW_Impl::CheckFirmwareAlive()
 {
     // also works with firmware that predates the host interface table, so that it can be replaced
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return false;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor(true);
     if (!desc)
         return false;
@@ -127,6 +131,10 @@ bool LA9310_FW_Impl::CheckFirmwareAlive()
 OpStatus LA9310_FW_Impl::EnterFirmwareReloadMode()
 {
     // also works with firmware that predates the host interface table, so that it can be replaced
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor(true);
     if (!desc)
         return OpStatus::NotConnected;
@@ -157,6 +165,10 @@ OpStatus LA9310_FW_Impl::EnterFirmwareReloadMode()
 
 OpStatus LA9310_FW_Impl::SetSystemClock(double clk_hz, uint8_t adc_rate_mask, uint8_t dac_rate_mask)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -175,6 +187,10 @@ OpStatus LA9310_FW_Impl::SetSystemClock(double clk_hz, uint8_t adc_rate_mask, ui
 
 uint32_t LA9310_FW_Impl::GetReferenceClock()
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return 0;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return 0;
@@ -204,6 +220,10 @@ uint32_t LA9310_FW_Impl::GetReferenceClock()
 
 OpStatus LA9310_FW_Impl::SetReferenceClock(uint32_t clk_hz, bool external)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -219,6 +239,10 @@ OpStatus LA9310_FW_Impl::SetReferenceClock(uint32_t clk_hz, bool external)
 
 OpStatus LA9310_FW_Impl::ResetHardwareTime()
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -230,6 +254,10 @@ OpStatus LA9310_FW_Impl::ResetHardwareTime()
 
 uint64_t LA9310_FW_Impl::GetHardwareTime()
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return 0;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return 0;
@@ -263,7 +291,7 @@ void* LA9310_FW_Impl::GetVSPAHIF(uint32_t f)
         uint32_t address;
     } vspa_feature_t;
 
-    uint8_t* base_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_WINDOW_BAR2).vaddr) + 0x400000;
+    uint8_t* base_addr = reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000;
     const vspa_feature_t* row = reinterpret_cast<const vspa_feature_t*>(base_addr);
 
     for (int i = 0; i < 256; ++i)
@@ -279,6 +307,10 @@ void* LA9310_FW_Impl::GetVSPAHIF(uint32_t f)
 
 OpStatus LA9310_FW_Impl::DigitalLoopback(bool enable)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -292,6 +324,10 @@ OpStatus LA9310_FW_Impl::DigitalLoopback(bool enable)
 
 OpStatus LA9310_FW_Impl::EnablePPSDO(bool enable)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -315,6 +351,10 @@ OpStatus LA9310_FW_Impl::EnablePPSDO(bool enable)
 
 OpStatus LA9310_FW_Impl::GetPPSDOStatus(ppsdo_status_payload& status)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -331,6 +371,10 @@ OpStatus LA9310_FW_Impl::GetPPSDOStatus(ppsdo_status_payload& status)
 
 OpStatus LA9310_FW_Impl::ConfigurePPSDO(uint32_t tolerance_ppb)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -357,6 +401,10 @@ OpStatus LA9310_FW_Impl::ConfigurePPSDO(uint32_t tolerance_ppb)
 
 OpStatus LA9310_FW_Impl::GetGPSStatus(gps_status_payload& status)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -373,6 +421,10 @@ OpStatus LA9310_FW_Impl::GetGPSStatus(gps_status_payload& status)
 
 OpStatus LA9310_FW_Impl::SendGPSSentence(const std::string& body)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;
@@ -402,6 +454,10 @@ OpStatus LA9310_FW_Impl::SendGPSSentence(const std::string& body)
 
 OpStatus LA9310_FW_Impl::GetOTPLockStatus(bool& locked)
 {
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
     volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
     if (!desc)
         return OpStatus::NotConnected;

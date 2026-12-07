@@ -1,5 +1,6 @@
-limesuiteng (0.1.12) UNRELEASED; urgency=low
+limepcie-dkms (0.3.0) UNRELEASED; urgency=low
 
-  * Fix UART on Linux Kernel 6.8
+  * Add generic interface for userspace allocation of DMA buffers, interface claim, events/irq signaling
+  * Include support for LA9310 based devices
 
- -- Lime Microsystems <apps@limemicro.com>  Sun, 26 Jan 2025 01:21:06 +0200
+ -- Lime Microsystems <apps@limemicro.com>  Wed, 25 Nov 2026 12:00:00 +0200

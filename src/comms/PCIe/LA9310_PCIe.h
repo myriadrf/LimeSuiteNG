@@ -13,39 +13,22 @@
 #include "comms/PCIe/LimePCIe.h"
 #include "comms/DMA_Buffer.h"
 
-#include "drivers/linux/la9310_limesdr/la9310_ioctl.h"
+#include "drivers/linux/limepcie/la9310/la9310_ioctl.h"
 
 struct la9310_sw_cmd_desc;
 
+/// @brief The LA9310's BARs, the driver's memory resources LA9310_RESOURCE_BAR0..2 ("bar0".."bar2").
+enum LA9310_Bar : uint8_t {
+    LA9310_BAR0, ///< CCSR
+    LA9310_BAR1, ///< M4 TCML
+    LA9310_BAR2, ///< M4 TCMU, VSPA DMEM
+    LA9310_BAR_COUNT
+};
+
 namespace lime {
 
-struct mmaped_region {
-    void* vaddr{ 0 };
-    size_t size{ 0 };
-};
-
-class LA9310_PCIe;
-
-/// @brief The la9310_limesdr driver's host DMA memory pools.
-enum class LA9310_DMAPool : uint8_t {
-    Cached, ///< Bulk data that the CPU processes, such as samples. Sync it with DMA_SyncForCPU() and DMA_SyncForDevice().
-    Uncached, ///< Data that the device posts and the CPU polls, firmware staging. Needs no syncing.
-};
-
-class PCIe_CSR_Access
-{
-  public:
-    PCIe_CSR_Access(LA9310_PCIe* port, uint32_t window_id, size_t base_offset);
-    OpStatus iowrite32(uint32_t value, size_t offset);
-    uint32_t ioread32(size_t offset);
-
-  private:
-    LA9310_PCIe* port;
-    uint32_t window_id;
-    size_t base_offset;
-};
-
-/// @brief Class for communicating with a PCIe device.
+/// @brief Class for communicating with an LA9310 based device (the limepcie driver's la9310 backend).
+/// The DMA buffers are allocated with LimePCIe::AllocDMABuffer().
 class LIME_API LA9310_PCIe : public LimePCIe
 {
   public:
@@ -61,51 +44,16 @@ class LIME_API LA9310_PCIe : public LimePCIe
     /// @brief Closes this PCIe device.
     void Close() override;
 
-    // Write/Read for communicating to control end points (SPI, I2C...)
-
-    /// @brief Sends the given data buffer to the control port of the device.
-    /// @param buffer The data to send to the device.
-    /// @param length The length of data to send to the device.
-    /// @param timeout_ms The communications timeout in ms to wait for the operation.
-    /// @return The amount of bytes transferred (or -1 on error).
-    virtual int WriteControl(const uint8_t* buffer, int length, int timeout_ms = 100);
-
-    /// @brief Reads data from the device's control port.
-    /// @param buffer The buffer to read the data to.
-    /// @param length The maximum length of the data to read.
-    /// @param timeout_ms The timeout to wait for for the operation to succeed.
-    /// @return The amount of bytes read (or -1 on error).
-    virtual int ReadControl(uint8_t* buffer, int length, int timeout_ms = 100);
-    virtual OpStatus RunControlCommand(uint8_t* data, size_t length, int timeout_ms = 100);
-    virtual OpStatus RunControlCommand(uint8_t* request, uint8_t* response, size_t length, int timeout_ms = 100);
-
-    mmaped_region GetBar(uint8_t i);
-    std::shared_ptr<PCIe_CSR_Access> GetCSRAccess(uint32_t window_id, size_t base_offset = 0)
+    /// @brief The mapping of one of the BARs.
+    mmaped_resource GetBar(LA9310_Bar bar) const;
+    /// @brief Register accesses by the driver (LIMEPCIE_IOCTL_RESOURCE_RW) in one of the BARs, relative to base_offset.
+    /// The driver refuses VSPA DMEM accesses before RCW completion.
+    std::shared_ptr<PCIe_CSR_Access> GetCSRAccess(LA9310_Bar bar, size_t base_offset = 0)
     {
-        return std::make_shared<PCIe_CSR_Access>(this, window_id, base_offset);
+        return LimePCIe::GetCSRAccess(resourceIndex.at(bar), base_offset);
     }
 
-    /// @brief Allocates and maps a buffer from one of the driver's DMA memory pools.
-    /// The buffer belongs to this port's file descriptor, the driver frees it when the descriptor is closed.
-    /// @param size The requested size, rounded up to whole pages.
-    /// @param buffer The allocated buffer.
-    /// @param pool The pool to allocate from.
-    /// @return NoMemory if the pool doesn't have enough free memory.
-    OpStatus AllocDMABuffer(size_t size, DMA_Buffer& buffer, LA9310_DMAPool pool = LA9310_DMAPool::Cached);
-    /// @brief Unmaps and frees a buffer returned by AllocDMABuffer().
-    OpStatus FreeDMABuffer(const DMA_Buffer& buffer);
-
-    OpStatus iowrite32(uint32_t window_id, uint32_t value, uint64_t address);
-    uint32_t ioread32(uint32_t window_id, uint64_t address);
-
     OpStatus SendSignal(uint32_t bit);
-    /// @brief Enables (bit set in enableBits) or disables (bit clear) the events selected by mask, bit i is event i.
-    /// The device signals an event only while it's enabled, WaitEvent() needs it enabled.
-    OpStatus EnableEvents(uint32_t enableBits, uint32_t mask);
-    OpStatus WaitEvent(uint32_t event, std::chrono::milliseconds timeout);
-    /// @brief Makes the driver look up the events of the running M4 firmware, needed after the firmware is (re)loaded.
-    OpStatus ReinitEvents();
-    OpStatus ClearEvents(uint32_t bits);
 
     /// @brief Looks up an entry of the running M4 firmware's host interface table.
     /// @param type The entry's type (enum la9310_hif_type).
@@ -123,23 +71,15 @@ class LIME_API LA9310_PCIe : public LimePCIe
     /// Unlike GetCommandDescriptor(), it's also found for firmware that predates the host interface table.
     volatile la9310_sw_cmd_desc* GetReloadCommandDescriptor() const { return reloadCommandDescriptor; }
 
-    /// @brief Makes the device's writes to the buffer visible to the CPU. Nothing to do for coherent buffers.
-    OpStatus DMA_SyncForCPU(const DMA_Buffer& buffer);
-    /// @brief Makes the CPU's writes to the buffer visible to the device. Nothing to do for coherent buffers.
-    OpStatus DMA_SyncForDevice(const DMA_Buffer& buffer);
-
   private:
-    int mFileDescriptor;
-    std::filesystem::path mFilePath;
-
     /// @brief The command descriptor of firmware that predates the host interface table (struct la9310_legacy_hif).
     volatile la9310_sw_cmd_desc* FindLegacyCommandDescriptor();
 
     volatile la9310_sw_cmd_desc* commandDescriptor;
     volatile la9310_sw_cmd_desc* reloadCommandDescriptor;
-    LA9310_IOCTL_memory_layout memoryLayout;
 
-    std::array<mmaped_region, LA9310_WINDOW_COUNT> mapped_ranges;
+    std::array<mmaped_resource, LA9310_BAR_COUNT> mapped_ranges;
+    std::array<uint32_t, LA9310_BAR_COUNT> resourceIndex; ///< the driver's resource index of each BAR
 };
 
 } // namespace lime
