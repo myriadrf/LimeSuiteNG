@@ -15,6 +15,9 @@ class FPGA_Mini : public FPGA
 
     OpStatus SetInterfaceFreq(double txRate_Hz, double rxRate_Hz, double txPhase, double rxPhase, int chipIndex = 0) override;
     OpStatus SetInterfaceFreq(double txRate_Hz, double rxRate_Hz, int chipIndex = 0) override;
+
+  private:
+    OpStatus DisableDirectClocking();
 };
 
 } // namespace lime
