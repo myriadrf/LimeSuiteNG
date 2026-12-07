@@ -9,8 +9,7 @@ set(LA9310_SOURCES
     # vspa/VSPA_iqplayer.cpp
     PHYTimer.cpp
     I2C.cpp
-    CSR.cpp
-)
+    CSR.cpp)
 
 add_subdirectory(firmware)
 add_subdirectory(vspa)

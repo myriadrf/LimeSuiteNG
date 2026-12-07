@@ -10,6 +10,6 @@ target_sources(
             pnlGPIO_Interface.cpp
             pnlsSDR.cpp)
 
-if (UNIX)
+if(UNIX)
     target_sources(limeGUI PRIVATE pnlMicro.cpp)
 endif()

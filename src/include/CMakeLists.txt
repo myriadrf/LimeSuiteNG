@@ -11,7 +11,8 @@ target_include_directories(limesuiteng PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_
 
 target_sources(
     limesuiteng
-    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng/VersionInfo.h ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng/VersionInfo.cpp)
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng/VersionInfo.h
+            ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng/VersionInfo.cpp)
 
 if(INSTALL_DEVELOPMENT)
     file(

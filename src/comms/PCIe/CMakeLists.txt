@@ -13,9 +13,16 @@ if(UNIX)
 endif()
 
 if(LIMESUITENG_PCIE)
-    target_sources(limesuiteng PRIVATE LimePCIe.cpp LimePCIeDMA.cpp LimePCIe_ControlCommandsPipe.cpp)
+    target_sources(
+        limesuiteng
+        PRIVATE LimePCIe.cpp
+                LimePCIeDMA.cpp
+                LimePCIe_ControlCommandsPipe.cpp)
 endif()
 
 if(LIMESUITENG_LA9310)
-    target_sources(limesuiteng PRIVATE LA9310_PCIe.cpp LA9310_ControlCommandsPipe.cpp)
+    target_sources(
+        limesuiteng
+        PRIVATE LA9310_PCIe.cpp
+                LA9310_ControlCommandsPipe.cpp)
 endif()

@@ -91,10 +91,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             OUTPUT_VARIABLE MY_CXX_VERSION
             OUTPUT_STRIP_TRAILING_WHITESPACE)
         string(REGEX REPLACE "\n.*" "" MY_CXX_VERSION_LINE "${MY_CXX_VERSION}")
-        message(WARNING
-            " GNURadio was built by: ${GNURADIO_CXX_VERSION_LINE}\n"
-            " You are using: ${MY_CXX_VERSION_LINE}\n"
-            " Compiler major versions differ (${GNURADIO_CXX_VERSION_MAJOR} vs ${MY_CXX_VERSION_MAJOR}), gnuradio-companion Python bindings might fail to import symbols."
+        message(
+            WARNING
+                " GNURadio was built by: ${GNURADIO_CXX_VERSION_LINE}\n"
+                " You are using: ${MY_CXX_VERSION_LINE}\n"
+                " Compiler major versions differ (${GNURADIO_CXX_VERSION_MAJOR} vs ${MY_CXX_VERSION_MAJOR}), gnuradio-companion Python bindings might fail to import symbols."
         )
     endif()
 endif()
