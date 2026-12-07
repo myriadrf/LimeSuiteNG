@@ -18,8 +18,8 @@
 
 static bool rom_boot_reenumerate = true;
 module_param(rom_boot_reenumerate, bool, 0644);
-MODULE_PARM_DESC(rom_boot_reenumerate,
-    "LA9310 booted from ROM: apply PCI descriptor fixes (class, no ATS) and re-enumerate it (default: true)");
+MODULE_PARM_DESC(
+    rom_boot_reenumerate, "LA9310 booted from ROM: apply PCI descriptor fixes (class, no ATS) and re-enumerate it (default: true)");
 
 static int FixBARResources(struct pci_dev* pciContext)
 {

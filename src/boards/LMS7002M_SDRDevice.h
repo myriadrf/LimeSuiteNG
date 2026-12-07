@@ -118,8 +118,12 @@ class LMS7002M_SDRDevice : public SDRDevice
     void* GetInternalChip(uint32_t index) override;
     IRFSOC* GetRFSOC(uint8_t moduleIndex) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options = {}) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
 
     FPGA* GetFPGA();
 

@@ -696,8 +696,12 @@ OpStatus LimeSDR_MMX8::CustomParameterRead(std::vector<CustomParameterIO>& param
     return status;
 }
 
-OpStatus LimeSDR_MMX8::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
+OpStatus LimeSDR_MMX8::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     if (device == eMemoryDevice::FPGA_FLASH && moduleIndex == 0)
     {

@@ -436,7 +436,8 @@ int main(int argc, char** argv)
             }
 
             if (refclkFlag)
-                check(device->SetClockFreq(static_cast<uint8_t>(LMS7002M::ClockID::CLK_REFERENCE), args::get(refclkFlag), moduleId * 2),
+                check(device->SetClockFreq(
+                          static_cast<uint8_t>(LMS7002M::ClockID::CLK_REFERENCE), args::get(refclkFlag), moduleId * 2),
                     "set reference clock"s);
 
             for (uint8_t ch : channels)

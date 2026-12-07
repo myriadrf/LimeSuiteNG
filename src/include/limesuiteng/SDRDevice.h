@@ -694,8 +694,12 @@ class LIME_API SDRDevice
     /// @param callback The callback to call for status updates.
     /// @param options Options for the upload, devices ignore the ones they don't support.
     /// @return The @ref lime::OpStatus "status" of operation.
-    virtual OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options = {});
+    virtual OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {});
 
     /// @brief Writes given data into a given memory address in EEPROM memory.
     /// @param storage The storage device to write to.

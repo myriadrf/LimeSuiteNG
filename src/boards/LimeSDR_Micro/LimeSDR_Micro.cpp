@@ -452,7 +452,10 @@ static OpStatus SetLA9310SamplingRate(
     const double adc_clock = sampleRate * oversample;
     if (adc_clock < adc_spec_min_freq)
     {
-        lime::log(LogLevel::Warning, "ADC clock (%f) below spec (%f), can operate but data reliabilty not guaranteed.", adc_clock, adc_spec_min_freq);
+        lime::log(LogLevel::Warning,
+            "ADC clock (%f) below spec (%f), can operate but data reliabilty not guaranteed.",
+            adc_clock,
+            adc_spec_min_freq);
     }
 
     const bool halfRate = isHalfRate(sampleRate * oversample);
@@ -632,8 +635,8 @@ OpStatus LimeSDR_Micro::SetDCOffset(uint8_t moduleIndex, TRXDir trx, uint8_t cha
     // are the DAC codes for I and Q (Rx about +-63, Tx about +-1023, see LMS7002M_DC::GetRange()).
     auto& lms = mLMSChips.at(moduleIndex);
     LMS7002M_DC dc(lms->mC_impl, trx, channel);
-    OpStatus status = dc.SetDCOffset(complex16_t(static_cast<int16_t>(std::lround(offset.real())),
-        static_cast<int16_t>(std::lround(offset.imag()))));
+    OpStatus status = dc.SetDCOffset(
+        complex16_t(static_cast<int16_t>(std::lround(offset.real())), static_cast<int16_t>(std::lround(offset.imag()))));
     if (status != OpStatus::Success)
         return status;
     return dc.Enabled(true);
@@ -1034,8 +1037,12 @@ OpStatus LimeSDR_Micro::LMSSetPath(TRXDir dir, uint8_t chan, uint8_t pathId)
     return status;
 }
 
-OpStatus LimeSDR_Micro::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
+OpStatus LimeSDR_Micro::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     OpStatus status;
 

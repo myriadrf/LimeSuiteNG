@@ -209,37 +209,37 @@ int main(int argc, char** argv)
 {
     signal(SIGINT, keyBoardInt);
     // clang-format off
-   args::ArgumentParser                    parser("limePPSDO - PPS Disciplined Oscilator control and monitoring. Currently supported PPS sources - GPS", "");
-   args::HelpFlag                          help(parser, "help", "This help", {'h', "help"});
+    args::ArgumentParser                    parser("limePPSDO - PPS Disciplined Oscilator control and monitoring. Currently supported PPS sources - GPS", "");
+    args::HelpFlag                          help(parser, "help", "This help", {'h', "help"});
 
-   args::Group                             commands(parser, "COMMANDS", args::Group::Validators::AtLeastOne); // NOLINT(cppcoreguidelines-slicing)
-   args::Flag                              check(commands, "check", "Run monitoring mode", {"check"} );
-   args::Flag                              dump(commands, "dump", "Dump registers", {"dump"});
-   args::Flag                              reset(commands, "reset", "Reset PPSDO", {"reset"});
-   args::Flag                              enable(commands, "enable", "Configure and enable PPSDO", {"enable"});
-   args::Flag                              disable(commands, "disable", "Disable PPSDO", {"disable"});
+    args::Group                             commands(parser, "COMMANDS", args::Group::Validators::AtLeastOne); // NOLINT(cppcoreguidelines-slicing)
+    args::Flag                              check(commands, "check", "Run monitoring mode", {"check"} );
+    args::Flag                              dump(commands, "dump", "Dump registers", {"dump"});
+    args::Flag                              reset(commands, "reset", "Reset PPSDO", {"reset"});
+    args::Flag                              enable(commands, "enable", "Configure and enable PPSDO", {"enable"});
+    args::Flag                              disable(commands, "disable", "Disable PPSDO", {"disable"});
 
-   args::Group                             arguments(parser, "ARGUMENTS", args::Group::Validators::DontCare, args::Options::Global); // NOLINT(cppcoreguidelines-slicing)
-   args::ValueFlag<std::string>            logFlag(arguments, "", "Enable additional device, API and limePPSDO app log output. Log verbosity: info, warning, error, verbose, debug. Log level \'info\' prints intermediate calculations. Log level \'debug\' prints detailed CSR register R/W operations.", {'l', "log"}, "error");
-   args::ValueFlag<std::string>            deviceFlag(arguments, "name", "Specifies which device to use", {"device"}, "");
-   args::ValueFlag<uint32_t>               num(arguments, "iter", "Number of iterations (for --check: 0 for infinite; for --dump: default 1 if not specified)", {'n', "num"}, 0);
-   args::ValueFlag<double>                 delay(arguments, "time", "Delay between iterations (seconds, for --check and --dump)", {'d', "delay"}, 1.0);
-   args::ValueFlag<int>                    banner(arguments, "interval", "Banner repeat interval (for --check)", {'b', "banner"}, 10);
-   args::ValueFlag<double>                 reset_delay(arguments, "time", "Delay after disable before re-enable (seconds, for --reset)", {'r', "reset-delay"}, 2.0);
-   args::ValueFlag<double>                 clk_freq(arguments, "MHz", "Clock frequency in MHz (for --enable, not needed by devices that know the clock they measure, e.g. LimeSDR Micro)", {'c', "clk-freq"}, 0);
-   args::ValueFlag<double>                 ppm(arguments, "ppm", "Tolerance in ppm (for --enable, 0 selects the device default if it has one)", {'p', "ppm"}, 0);
-   // clang-format on
+    args::Group                             arguments(parser, "ARGUMENTS", args::Group::Validators::DontCare, args::Options::Global); // NOLINT(cppcoreguidelines-slicing)
+    args::ValueFlag<std::string>            logFlag(arguments, "", "Enable additional device, API and limePPSDO app log output. Log verbosity: info, warning, error, verbose, debug. Log level \'info\' prints intermediate calculations. Log level \'debug\' prints detailed CSR register R/W operations.", {'l', "log"}, "error");
+    args::ValueFlag<std::string>            deviceFlag(arguments, "name", "Specifies which device to use", {"device"}, "");
+    args::ValueFlag<uint32_t>               num(arguments, "iter", "Number of iterations (for --check: 0 for infinite; for --dump: default 1 if not specified)", {'n', "num"}, 0);
+    args::ValueFlag<double>                 delay(arguments, "time", "Delay between iterations (seconds, for --check and --dump)", {'d', "delay"}, 1.0);
+    args::ValueFlag<int>                    banner(arguments, "interval", "Banner repeat interval (for --check)", {'b', "banner"}, 10);
+    args::ValueFlag<double>                 reset_delay(arguments, "time", "Delay after disable before re-enable (seconds, for --reset)", {'r', "reset-delay"}, 2.0);
+    args::ValueFlag<double>                 clk_freq(arguments, "MHz", "Clock frequency in MHz (for --enable, not needed by devices that know the clock they measure, e.g. LimeSDR Micro)", {'c', "clk-freq"}, 0);
+    args::ValueFlag<double>                 ppm(arguments, "ppm", "Tolerance in ppm (for --enable, 0 selects the device default if it has one)", {'p', "ppm"}, 0);
+    // clang-format on
 
-   try
-   {
-       parser.ParseCLI(argc, argv);
+    try
+    {
+        parser.ParseCLI(argc, argv);
 
-       if (check)
-       {
-           int mbanner = args::get(banner);
-           if (mbanner == 0)
-               throw args::UsageError("ERROR: Check command --banner flag cannot be set to 0!");
-       }
+        if (check)
+        {
+            int mbanner = args::get(banner);
+            if (mbanner == 0)
+                throw args::UsageError("ERROR: Check command --banner flag cannot be set to 0!");
+        }
 
     } catch (args::Help&)
     {

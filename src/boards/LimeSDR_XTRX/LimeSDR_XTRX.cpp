@@ -476,8 +476,12 @@ OpStatus LimeSDR_XTRX::CustomParameterRead(std::vector<CustomParameterIO>& param
     return LMS64CProtocol::CustomParameterRead(*mSerialPort, parameters, mSubDeviceIndex);
 }
 
-OpStatus LimeSDR_XTRX::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
+OpStatus LimeSDR_XTRX::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;

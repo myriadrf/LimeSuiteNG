@@ -715,10 +715,10 @@ static void GatherFixedCorrections(LimeSettingsProvider* settings, int devIndex)
     std::string unused;
     if (GetSetting(settings, &unused, "dev%i_calibration", devIndex))
         Log(LogLevel::Warning,
-        "dev%i_calibration is not a valid key and is ignored; use dev%i_rx_calibration / dev%i_tx_calibration",
-        devIndex,
-        devIndex,
-        devIndex);
+            "dev%i_calibration is not a valid key and is ignored; use dev%i_rx_calibration / dev%i_tx_calibration",
+            devIndex,
+            devIndex,
+            devIndex);
 }
 
 static void FindRFTimingNodes(const std::shared_ptr<DeviceTreeNode>& node, std::vector<IRFTiming*>& timings)
@@ -1370,15 +1370,23 @@ int LimePlugin_Setup(LimePluginContext* context, const LimeRuntimeParameters* pa
                         {
                             OpStatus st = node.device->SetDCOffset(node.chipIndex, dir, 0, complex64f_t(c.dcI, c.dcQ));
                             Log(st == OpStatus::Success ? LogLevel::Info : LogLevel::Error,
-                                "dev%" PRIuPTR " %s DC correction I=%g Q=%g: %s", i, dname, c.dcI, c.dcQ, st == OpStatus::Success ? "ok" : "failed");
+                                "dev%" PRIuPTR " %s DC correction I=%g Q=%g: %s",
+                                i,
+                                dname,
+                                c.dcI,
+                                c.dcQ,
+                                st == OpStatus::Success ? "ok" : "failed");
                         }
                         if (c.iqSet)
                         {
-                            OpStatus st =
-                                node.device->SetIQBalance(node.chipIndex, dir, 0, complex64f_t(c.gainDb, c.phaseDeg));
+                            OpStatus st = node.device->SetIQBalance(node.chipIndex, dir, 0, complex64f_t(c.gainDb, c.phaseDeg));
                             Log(st == OpStatus::Success ? LogLevel::Info : LogLevel::Error,
                                 "dev%" PRIuPTR " %s IQ correction gain=%g dB phase=%g deg: %s",
-                                i, dname, c.gainDb, c.phaseDeg, st == OpStatus::Success ? "ok" : "failed");
+                                i,
+                                dname,
+                                c.gainDb,
+                                c.phaseDeg,
+                                st == OpStatus::Success ? "ok" : "failed");
                         }
                     }
                 }

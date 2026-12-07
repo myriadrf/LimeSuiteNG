@@ -1117,8 +1117,12 @@ OpStatus LimeSDR_X3::CustomParameterRead(std::vector<CustomParameterIO>& paramet
     return LMS64CProtocol::CustomParameterRead(*controlPort, parameters, 0);
 }
 
-OpStatus LimeSDR_X3::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback, const UploadMemoryOptions& options)
+OpStatus LimeSDR_X3::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;
