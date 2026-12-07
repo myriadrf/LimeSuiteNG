@@ -37,7 +37,7 @@ jobs:
 
       - name: Building limesuiteng conda package
         run: |
-          conda-build .conda\recipe\
+          conda-build .conda\recipe\ -m .conda\build_config.yaml
 
       - name: Detect full name of built limesuiteng package
         shell: cmd
@@ -54,4 +54,4 @@ jobs:
       - name: Building gnuradio-limesuiteng conda package
         run: |
           cd plugins\gr-limesuiteng
-          conda-build .conda\recipe\ -m %CONDA_PREFIX%\conda_build_config.yaml
+          conda-build .conda\recipe\ -m %CONDA_PREFIX%\conda_build_config.yaml -m .conda\build_config.yaml
