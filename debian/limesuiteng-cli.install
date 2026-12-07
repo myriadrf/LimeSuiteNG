@@ -6,3 +6,4 @@ usr/bin/limeFLASH
 usr/bin/limeOEM
 usr/bin/limeCSR
 usr/bin/limePPSDO
+usr/bin/limeI2C

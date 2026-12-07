@@ -525,15 +525,57 @@ OpStatus ADF4002_SPI(ISerialPort& port, const uint32_t* MOSI, size_t count, uint
     return OpStatus::Success;
 }
 
+template<class T> void InsertBigEndian(uint8_t* dest, const T variable, uint8_t byteCount)
+{
+    for (uint8_t i = 0; i < byteCount; ++i)
+    {
+        *dest = (variable >> 8 * (byteCount - 1 - i)) & 0xFF;
+        ++dest;
+    }
+}
+
 /// @brief The function for reading data via Inter-Integrated Circuit.
 /// @param port The communications port to use.
 /// @param address The address to which to write the data.
 /// @param data The data to write to the chip.
 /// @param count Input data count.
 /// @return The operation status.
-OpStatus I2C_Write(ISerialPort& port, uint32_t address, const uint8_t* data, size_t count)
+OpStatus I2C_Write(
+    ISerialPort& port, uint32_t soc_address, uint16_t register_offset, uint8_t offset_len, const uint8_t* data, uint32_t length)
 {
-    return OpStatus::NotImplemented;
+    LMS64CPacket pkt;
+    pkt.cmd = Command::I2C_WR;
+    pkt.status = CommandStatus::Undefined;
+    pkt.periphID = 0;
+    pkt.subDevice = 0;
+    OpStatus status = OpStatus::Success;
+
+    // I2C configuration
+    uint8_t addr_length = 1;
+    uint8_t register_offset_length = offset_len;
+    pkt.payload[0] = addr_length; // IC address length
+    pkt.payload[1] = register_offset_length; // register offset length
+    pkt.payload[2] = length; // data length
+    pkt.payload[3] = 0; // reserved
+
+    int payloadOffset = 4;
+    InsertBigEndian(&pkt.payload[payloadOffset], soc_address, addr_length);
+    payloadOffset += addr_length;
+    InsertBigEndian(&pkt.payload[payloadOffset], register_offset, register_offset_length);
+    payloadOffset += register_offset_length;
+
+    for (uint32_t i = 0; i < length; ++i)
+    {
+        pkt.payload[payloadOffset] = data[i];
+        ++payloadOffset;
+    }
+
+    pkt.blockCount = payloadOffset; // just for verification of the total payload length
+
+    status = RunControlCommand(port, reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt), 1100);
+    if (status != OpStatus::Success)
+        return status;
+    return status;
 }
 
 /// @brief The function for reading data via Inter-Integrated Circuit.
@@ -542,9 +584,39 @@ OpStatus I2C_Write(ISerialPort& port, uint32_t address, const uint8_t* data, siz
 /// @param data The data buffer to read to from the chip.
 /// @param count Output buffer size.
 /// @return The operation status.
-OpStatus I2C_Read(ISerialPort& port, uint32_t address, uint8_t* data, size_t count)
+OpStatus I2C_Read(
+    ISerialPort& port, uint32_t soc_address, uint16_t register_offset, uint8_t offset_len, uint8_t* data, uint32_t length)
 {
-    return OpStatus::NotImplemented;
+    LMS64CPacket pkt;
+    pkt.cmd = Command::I2C_RD;
+    pkt.status = CommandStatus::Undefined;
+    pkt.periphID = 0;
+    pkt.subDevice = 0;
+    pkt.blockCount = 0;
+    OpStatus status = OpStatus::Success;
+
+    // I2C configuration
+    uint8_t addr_length = 1;
+    uint8_t register_offset_length = offset_len;
+    pkt.payload[0] = addr_length; // IC address length
+    pkt.payload[1] = register_offset_length; // register offset length
+    pkt.payload[2] = length; // data length
+    pkt.payload[3] = 0; // reserved
+    int payloadOffset = 4;
+    InsertBigEndian(&pkt.payload[payloadOffset], soc_address, addr_length);
+    payloadOffset += addr_length;
+    InsertBigEndian(&pkt.payload[payloadOffset], register_offset, register_offset_length);
+    payloadOffset += register_offset_length;
+
+    pkt.blockCount = payloadOffset;
+
+    status = RunControlCommand(port, reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt), 1100);
+    if (status != OpStatus::Success)
+        return status;
+
+    for (uint32_t i = 0; i < length; ++i)
+        data[i] = pkt.payload[payloadOffset + i];
+    return status;
 }
 
 /// @brief Writes the given custom parameters to the chip.
@@ -1067,9 +1139,8 @@ OpStatus WriteSerialNumber(ISerialPort& port, const std::vector<uint8_t>& serial
         // OTP, has to be done in two packets:
         // 1. Send the correct key
         // 2. Send the serial number
-        if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-            return OpStatus::IOFailure;
-        if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+        // one transaction, so that it isn't mixed up with another program's (PCIe devices are shared)
+        if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
             return OpStatus::IOFailure;
         if (packet.status != CommandStatus::Completed)
             return ReportError(OpStatus::Error, "Failed to send one time programming key");
@@ -1093,9 +1164,7 @@ OpStatus WriteSerialNumber(ISerialPort& port, const std::vector<uint8_t>& serial
     }
     payloadView.SetSerial(bytes);
 
-    if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-        return OpStatus::IOFailure;
-    if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+    if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
         return OpStatus::IOFailure;
     if (packet.status != CommandStatus::Completed)
         return OpStatus::Error;
@@ -1130,9 +1199,7 @@ OpStatus ReadSerialNumber(ISerialPort& port, std::vector<uint8_t>& serialBytes)
 
     LMS64CPacketSerialCommandView payloadView(&packet);
 
-    if (port.Write(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
-        return OpStatus::IOFailure;
-    if (port.Read(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != sizeof(packet))
+    if (port.RunControlCommand(reinterpret_cast<uint8_t*>(&packet), sizeof(packet), timeout_ms) != OpStatus::Success)
         return OpStatus::IOFailure;
 
     if (packet.status != CommandStatus::Completed)

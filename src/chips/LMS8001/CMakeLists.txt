@@ -1,4 +1,7 @@
-set(LMS8001_SOURCES LMS8001.cpp LMS8001_parameters.cpp LMS8001_RegistersMap.cpp)
+set(LMS8001_SOURCES
+    LMS8001.cpp
+    LMS8001_parameters.cpp
+    LMS8001_RegistersMap.cpp)
 
 target_sources(limesuiteng PRIVATE ${LMS8001_SOURCES})
 

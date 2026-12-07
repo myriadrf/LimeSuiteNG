@@ -2,9 +2,15 @@
 
 #include "limesuiteng/SDRDescriptor.h"
 #include "limesuiteng/LMS7002M.h"
+#include "limesuiteng/IRFSOC.h"
+#include "limesuiteng/IToneGenerator.h"
+#include "limesuiteng/ITrimDAC.h"
+#include "DeviceTreeNode.h"
 #include "limesuiteng/Logger.h"
 
 #include <cassert>
+#include <cmath>
+#include <limits>
 #include <cstring>
 #include <string_view>
 #include "args.hxx"
@@ -15,6 +21,22 @@ using namespace lime::cli;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
+/// Finds the first trim DAC in the device tree.
+static ITrimDAC* FindTrimDAC(const std::shared_ptr<DeviceTreeNode>& node)
+{
+    if (!node)
+        return nullptr;
+    if (node->moduleClass == ITrimDAC::DeviceTreeClass)
+        return static_cast<ITrimDAC*>(node->module);
+    for (const auto& child : node->children)
+    {
+        ITrimDAC* dac = FindTrimDAC(child);
+        if (dac)
+            return dac;
+    }
+    return nullptr;
+}
+
 int main(int argc, char** argv)
 {
     // clang-format off
@@ -23,9 +45,11 @@ int main(int argc, char** argv)
     args::ValueFlag<std::string>    deviceFlag(parser, "device", "Specifies which device to use", {'d', "device"}, "");
     args::NargsValueFlag<int>       chipFlag(parser, "chip", "Selects destination chip/chips", {'c', "chips"}, {1, static_cast<size_t>(-1)});
     args::ValueFlag<std::string>    logFlag(parser, "log level", "Log verbosity: info, warning, error, verbose, debug", {'l', "log"}, "error");
-    args::Flag                      initializeFlag(parser, "", "Reset and initialize entire device", {'i', "initialize"});
+    args::Flag                      initializeFlag(parser, "", "Reset and fully configure device using default values and the provided parameters. Without this flag only the provided parameters are changed", {'i', "initialize"});
+    args::ValueFlag<std::string>    chMaskFlag(parser, "mask", "Bitmask of channels to apply the parameters to (e.g. 0x3). Default: all channels", {"chmask"});
 
     args::ValueFlag<double>         refclkFlag(parser, "reference clock", "Reference clock in Hz", {"refclk"});
+    args::ValueFlag<std::string>    refclkSourceFlag(parser, "reference clock source", "Reference clock input source (internal/external)", {"refclk_source"});
     args::ValueFlag<double>         samplerateFlag(parser, "sample rate", "Sampling rate in Hz", {"samplerate"});
 
     args::Group                     rxGroup(parser, "Receiver"); // NOLINT(cppcoreguidelines-slicing)
@@ -49,6 +73,11 @@ int main(int argc, char** argv)
     args::ValueFlag<bool>           txtestsignalFlag(parser, "", "Enables transmitter test signal if available", {"txtestsignal"});
     args::ValueFlag<double>         txGainFlag(parser, "", "Tx gain", {"txgain"});
     args::Flag                      txCalibrateFlag(parser, "", "Calibrates Tx DC and IQ imbalance", {"txcalibrate"});
+    args::ValueFlag<std::string>    txToneFlag(parser, "Hz|off", "Transmits a tone from the Tx tone generator at the given frequency offset from the Tx LO in Hz (0 for DC, use --txtone=-1e6 for negative offsets), \"off\" stops it. The tone keeps running after the program exits", {"txtone"});
+    args::ValueFlag<double>         txToneAmplitudeFlag(parser, "0-1", "Tx tone generator amplitude relative to full scale. Default when starting the tone: 0.9", {"txtoneamplitude"});
+
+    args::ValueFlag<std::string>    trimDacFlag(parser, "value|get|stored", "Sets the reference oscillator (VCTCXO) trim DAC to the given value, without storing it to the non-volatile memory. \"get\" prints the current value, \"stored\" prints the value stored in the non-volatile memory", {"trimdac"});
+    args::Flag                      storeTrimDacFlag(parser, "", "Stores the trim DAC value to the non-volatile memory, where the device loads it from at power up: the value given with --trimdac, or the current one", {"storetrimdac"});
 
     args::ValueFlag<std::string>    iniFlag(parser, "", "Path to LMS7002M .ini configuration file to use as a base", {"ini"}, "");
     // clang-format on
@@ -72,57 +101,141 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS;
     }
 
-    bool doConfigure = refclkFlag || samplerateFlag || rxenFlag || rxloFlag || rxpathFlag || rxlpfFlag || rxoversampleFlag ||
-                       rxtestsignalFlag || rxGainFlag || rxCalibrateFlag || rxgfirFlag || txenFlag || txloFlag || txpathFlag ||
-                       txlpfFlag || txoversampleFlag || txtestsignalFlag || txGainFlag || txCalibrateFlag || txgfirFlag;
+    const bool doConfigure = refclkFlag || refclkSourceFlag || samplerateFlag || rxenFlag || rxloFlag || rxpathFlag || rxlpfFlag ||
+                             rxgfirFlag || rxoversampleFlag || rxtestsignalFlag || rxGainFlag || rxCalibrateFlag || txenFlag ||
+                             txloFlag || txpathFlag || txlpfFlag || txgfirFlag || txoversampleFlag || txtestsignalFlag ||
+                             txGainFlag || txCalibrateFlag;
+    const bool doTone = txToneFlag;
 
     const std::string devName = args::get(deviceFlag);
     const bool initializeBoard = initializeFlag;
     const std::string iniFilename = args::get(iniFlag);
     const std::string rxAntennaName = args::get(rxpathFlag);
-    ;
     const std::string txAntennaName = args::get(txpathFlag);
 
     logVerbosity = strToLogLevel(args::get(logFlag));
     std::vector<int> chipIndexes = ParseIntArray(chipFlag);
 
-    SDRConfig config;
-    config.channel[0].rx.oversample = 2;
-    config.channel[0].tx.oversample = 2;
+    uint32_t channelMask = std::numeric_limits<uint32_t>::max();
+    if (chMaskFlag)
+    {
+        try
+        {
+            channelMask = std::stoul(args::get(chMaskFlag), nullptr, 0);
+        } catch (const std::exception&)
+        {
+            cerr << "Invalid channels mask: "sv << args::get(chMaskFlag) << endl;
+            return EXIT_FAILURE;
+        }
+    }
 
+    // Tx tone generator: frequency offset, or disabled
+    bool txToneEnable = false;
+    double txToneFrequency = 0;
+    if (txToneFlag)
+    {
+        const std::string value = args::get(txToneFlag);
+        if (value != "off"sv)
+        {
+            try
+            {
+                size_t parsed = 0;
+                txToneFrequency = std::stod(value, &parsed);
+                if (parsed != value.size())
+                    throw std::invalid_argument(value);
+            } catch (const std::exception&)
+            {
+                cerr << "Invalid Tx tone frequency: "sv << value << endl;
+                return EXIT_FAILURE;
+            }
+            txToneEnable = true;
+        }
+    }
+    const double txToneAmplitude = txToneAmplitudeFlag ? args::get(txToneAmplitudeFlag) : 0.9;
+    if (txToneAmplitude < 0 || txToneAmplitude > 1)
+    {
+        cerr << "Tx tone amplitude must be in range [0, 1]"sv << endl;
+        return EXIT_FAILURE;
+    }
+    if (txToneAmplitudeFlag && !txToneFlag)
+    {
+        cerr << "--txtoneamplitude requires --txtone"sv << endl;
+        return EXIT_FAILURE;
+    }
+
+    // Reference oscillator trim DAC: value to set, or read the current one
+    const bool trimDacGet = trimDacFlag && args::get(trimDacFlag) == "get"sv;
+    const bool trimDacGetStored = trimDacFlag && args::get(trimDacFlag) == "stored"sv;
+    int64_t trimDacValue = -1;
+    if (trimDacFlag && !trimDacGet && !trimDacGetStored)
+    {
+        const std::string value = args::get(trimDacFlag);
+        try
+        {
+            size_t parsed = 0;
+            trimDacValue = std::stoll(value, &parsed, 0);
+            if (parsed != value.size() || trimDacValue < 0)
+                throw std::invalid_argument(value);
+        } catch (const std::exception&)
+        {
+            cerr << "Invalid trim DAC value: "sv << value << endl;
+            return EXIT_FAILURE;
+        }
+    }
+
+    int32_t referenceClockSource = 0;
+    if (refclkSourceFlag)
+    {
+        const std::string clksrc = args::get(refclkSourceFlag);
+        if (clksrc == "internal")
+            referenceClockSource = 0;
+        else if (clksrc == "external")
+            referenceClockSource = 1;
+        else
+        {
+            cerr << "Invalid reference clock source"sv << endl;
+            return EXIT_FAILURE;
+        }
+        if (!initializeBoard)
+        {
+            cerr << "Reference clock source can only be changed together with --initialize"sv << endl;
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Channel configuration with defaults and the values provided in the arguments, used for full initialization
+    ChannelConfig chConfig;
+    // clang-format off
     if (samplerateFlag)
     {
-        double sampleRate = args::get(samplerateFlag);
-        config.channel[0].rx.sampleRate = sampleRate;
-        config.channel[0].tx.sampleRate = sampleRate;
+        chConfig.rx.sampleRate = args::get(samplerateFlag);
+        chConfig.tx.sampleRate = args::get(samplerateFlag);
     }
-    // clang-format off
-    if (refclkFlag)         config.referenceClockFreq = args::get(refclkFlag);
-    if (rxenFlag)           config.channel[0].rx.enabled = args::get(rxenFlag);
-    if (rxloFlag)           config.channel[0].rx.centerFrequency = args::get(rxloFlag);
-    if (rxlpfFlag)          config.channel[0].rx.lpf = args::get(rxlpfFlag);
+    if (rxenFlag)           chConfig.rx.enabled = args::get(rxenFlag);
+    if (rxloFlag)           chConfig.rx.centerFrequency = args::get(rxloFlag);
+    if (rxlpfFlag)          chConfig.rx.lpf = args::get(rxlpfFlag);
     if (rxgfirFlag)
     {
-        config.channel[0].rx.gfir.bandwidth = args::get(rxgfirFlag);
-        config.channel[0].rx.gfir.enabled = true;
+        chConfig.rx.gfir.bandwidth = args::get(rxgfirFlag);
+        chConfig.rx.gfir.enabled = true;
     }
-    if (rxoversampleFlag)   config.channel[0].rx.oversample = args::get(rxoversampleFlag);
-    if (rxtestsignalFlag)   config.channel[0].rx.testSignal.enabled = args::get(rxtestsignalFlag);
-    if (rxGainFlag)         config.channel[0].rx.gain[eGainTypes::GENERIC] = args::get(rxGainFlag);
-    if (rxCalibrateFlag)    config.channel[0].rx.calibrate = CalibrationFlag::DCIQ;
+    if (rxoversampleFlag)   chConfig.rx.oversample = args::get(rxoversampleFlag);
+    if (rxtestsignalFlag)   chConfig.rx.testSignal.enabled = args::get(rxtestsignalFlag);
+    if (rxGainFlag)         chConfig.rx.gain[eGainTypes::GENERIC] = args::get(rxGainFlag);
+    if (rxCalibrateFlag)    chConfig.rx.calibrate = CalibrationFlag::DCIQ;
 
-    if (txenFlag)           config.channel[0].tx.enabled = args::get(txenFlag);
-    if (txloFlag)           config.channel[0].tx.centerFrequency = args::get(txloFlag);
-    if (txlpfFlag)          config.channel[0].tx.lpf = args::get(txlpfFlag);
+    if (txenFlag)           chConfig.tx.enabled = args::get(txenFlag);
+    if (txloFlag)           chConfig.tx.centerFrequency = args::get(txloFlag);
+    if (txlpfFlag)          chConfig.tx.lpf = args::get(txlpfFlag);
     if (txgfirFlag)
     {
-        config.channel[0].tx.gfir.bandwidth = args::get(txgfirFlag);
-        config.channel[0].tx.gfir.enabled = true;
+        chConfig.tx.gfir.bandwidth = args::get(txgfirFlag);
+        chConfig.tx.gfir.enabled = true;
     }
-    if (txoversampleFlag)   config.channel[0].tx.oversample = args::get(txoversampleFlag);
-    if (txtestsignalFlag)   config.channel[0].tx.testSignal.enabled = args::get(txtestsignalFlag);
-    if (txGainFlag)         config.channel[0].tx.gain[eGainTypes::GENERIC] = args::get(txGainFlag);
-    if (txCalibrateFlag)    config.channel[0].tx.calibrate = CalibrationFlag::DCIQ;
+    if (txoversampleFlag)   chConfig.tx.oversample = args::get(txoversampleFlag);
+    if (txtestsignalFlag)   chConfig.tx.testSignal.enabled = args::get(txtestsignalFlag);
+    if (txGainFlag)         chConfig.tx.gain[eGainTypes::GENERIC] = args::get(txGainFlag);
+    if (txCalibrateFlag)    chConfig.tx.calibrate = CalibrationFlag::DCIQ;
     // clang-format on
 
     auto handles = DeviceRegistry::enumerate();
@@ -153,74 +266,234 @@ int main(int argc, char** argv)
     device->SetMessageLogCallback(lime::cli::LogCallback);
     lime::registerLogHandler(lime::cli::LogCallback);
 
+    // throws on failure, unsupported parameters are reported but do not stop the rest of the configuration
+    auto check = [](OpStatus status, const std::string& what, int channel = -1) {
+        if (status == OpStatus::Success)
+            return;
+        const std::string target = channel >= 0 ? " (channel "s + std::to_string(channel) + ")"s : ""s;
+        if (status == OpStatus::NotImplemented || status == OpStatus::NotSupported)
+        {
+            cerr << "Warning: "sv << what << target << " is not supported by the device"sv << endl;
+            return;
+        }
+        throw std::runtime_error("failed to "s + what + target);
+    };
+
+    // The tone generator is set last, configuring and calibrating the channels can use and stop it
+    auto applyTone = [&](int moduleId, const std::vector<uint8_t>& channels) {
+        if (!doTone)
+            return;
+        for (uint8_t ch : channels)
+        {
+            double clockRate = 0;
+            IToneGenerator* tone = device->GetToneGenerator(moduleId, TRXDir::Tx, ch, &clockRate);
+            if (!tone)
+            {
+                cerr << "Warning: Tx tone generator (channel "sv << static_cast<int>(ch) << ") is not supported by the device"sv
+                     << endl;
+                continue;
+            }
+            if (!txToneEnable)
+            {
+                check(tone->Enabled(false), "stop Tx tone"s, ch);
+                continue;
+            }
+            if (clockRate <= 0)
+                throw std::runtime_error("unknown Tx tone generator sample rate (channel "s + std::to_string(ch) + ")"s);
+            const double weight = txToneFrequency / clockRate;
+            if (std::fabs(weight) > 0.5)
+                throw std::runtime_error(
+                    "Tx tone frequency is outside of the +/-"s + std::to_string(std::lround(clockRate / 2)) + " Hz Nyquist range"s);
+            check(tone->SetAmplitude(txToneAmplitude), "set Tx tone amplitude"s, ch);
+            check(tone->SetFrequency(weight), "set Tx tone frequency"s, ch);
+            check(tone->Enabled(true), "start Tx tone"s, ch);
+        }
+    };
+
+    // The trim DAC is set after the chips are configured, initializing the board can reload its default value
+    auto applyTrimDac = [&]() {
+        if (!trimDacFlag && !storeTrimDacFlag)
+            return;
+        ITrimDAC* dac = FindTrimDAC(device->GetDescriptor().socTree);
+        if (!dac)
+            throw std::runtime_error("the device does not have a trim DAC"s);
+
+        auto read = [&](bool nonVolatile) {
+            uint32_t value = 0;
+            const OpStatus status = nonVolatile ? dac->GetNonVolatileValue(value) : dac->GetValue(value);
+            if (status == OpStatus::NotSupported)
+                throw std::runtime_error("the device does not store the trim DAC value"s);
+            if (status != OpStatus::Success)
+                throw std::runtime_error(
+                    nonVolatile ? "failed to read the stored trim DAC value"s : "failed to read the trim DAC"s);
+            return value;
+        };
+
+        if (trimDacGet)
+            cout << read(false) << endl;
+        if (trimDacGetStored)
+            cout << read(true) << endl;
+
+        const Range<uint32_t> range = dac->GetRange();
+        if (trimDacValue >= 0)
+        {
+            if (trimDacValue < range.min || trimDacValue > range.max)
+                throw std::runtime_error(
+                    "trim DAC value is outside of range ["s + std::to_string(range.min) + ", "s + std::to_string(range.max) + "]"s);
+            if (dac->SetValue(static_cast<uint32_t>(trimDacValue)) != OpStatus::Success)
+                throw std::runtime_error("failed to set the trim DAC"s);
+        }
+
+        if (storeTrimDacFlag)
+        {
+            const uint32_t value = trimDacValue >= 0 ? static_cast<uint32_t>(trimDacValue) : read(false);
+            const OpStatus status = dac->SetNonVolatileValue(value);
+            if (status == OpStatus::NotSupported)
+                throw std::runtime_error("the device does not store the trim DAC value"s);
+            if (status == OpStatus::OutOfRange)
+                throw std::runtime_error("trim DAC value "s + std::to_string(value) + " can not be stored"s);
+            if (status != OpStatus::Success)
+                throw std::runtime_error("failed to store the trim DAC value"s);
+        }
+    };
+
     try
     {
-        if (initializeBoard)
-            device->Init();
-
         std::string configFilepath = ""s;
         if (!iniFilename.empty())
         {
-            config.skipDefaults = true;
             // resolve a relative path against the working directory, the standard CLI
             // behavior; keying it off argv[0] broke PATH invocation and pointed at the
             // installed binary's directory
             configFilepath = iniFilename;
+
+            // .ini file replaces the defaults, so reset the chips before loading it
+            if (initializeBoard && device->Init() != OpStatus::Success)
+                throw std::runtime_error("failed to initialize device"s);
         }
 
         for (int moduleId : chipIndexes)
         {
-            LMS7002M* chip = static_cast<LMS7002M*>(device->GetInternalChip(moduleId));
+            IRFSOC* chip = device->GetRFSOC(moduleId);
             if (!chip)
-            {
-                DeviceRegistry::freeDevice(device);
-                cerr << "Failed to get internal chip: "sv << moduleId << endl;
-                return EXIT_FAILURE;
-            }
+                throw std::runtime_error("failed to get RF SoC "s + std::to_string(moduleId));
             if (!configFilepath.empty() && chip->LoadConfig(configFilepath) != OpStatus::Success)
-            {
-                cerr << "Error loading file: "sv << configFilepath << endl;
-                DeviceRegistry::freeDevice(device);
-                return EXIT_FAILURE;
-            }
-
-            if (!doConfigure)
-                continue;
+                throw std::runtime_error("error loading file: "s + configFilepath);
 
             const auto& chipDescriptor = device->GetDescriptor().rfSOC[moduleId];
 
+            int rxPathIndex = -1;
+            int txPathIndex = -1;
             if (!rxAntennaName.empty())
             {
-                int rxPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Rx), rxAntennaName);
+                rxPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Rx), rxAntennaName);
                 if (rxPathIndex < 0)
-                {
-                    DeviceRegistry::freeDevice(device);
-                    return EXIT_FAILURE;
-                }
-                config.channel[0].rx.path = rxPathIndex;
+                    throw std::runtime_error("invalid Rx antenna name"s);
             }
             if (!txAntennaName.empty())
             {
-                int txPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Tx), txAntennaName);
+                txPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Tx), txAntennaName);
                 if (txPathIndex < 0)
-                {
-                    DeviceRegistry::freeDevice(device);
-                    return EXIT_FAILURE;
-                }
-                config.channel[0].tx.path = txPathIndex;
+                    throw std::runtime_error("invalid Tx antenna name"s);
             }
 
-            // set all channels to identical configuration
-            for (int i = 0; i < chipDescriptor.channelCount; ++i)
-                config.channel[i] = config.channel[0];
+            std::vector<uint8_t> channels;
+            for (int i = 0; i < chipDescriptor.channelCount && i < 32; ++i)
+                if (channelMask & (1u << i))
+                    channels.push_back(i);
 
-            if (device->Configure(config, moduleId) != OpStatus::Success)
+            if (channels.empty())
+                throw std::runtime_error("channels mask does not select any channel of chip "s + std::to_string(moduleId));
+
+            if (initializeBoard)
             {
-                cerr << "Failed to configure device (chip"sv << moduleId << ")"sv << std::endl;
-                DeviceRegistry::freeDevice(device);
-                return EXIT_FAILURE;
+                SDRConfig config;
+                config.skipDefaults = !configFilepath.empty();
+                config.referenceClockSource = referenceClockSource;
+                if (refclkFlag)
+                    config.referenceClockFreq = args::get(refclkFlag);
+
+                // channels not selected by the mask keep the default configuration
+                for (uint8_t ch : channels)
+                {
+                    config.channel[ch] = chConfig;
+                    if (rxPathIndex >= 0)
+                        config.channel[ch].rx.path = rxPathIndex;
+                    if (txPathIndex >= 0)
+                        config.channel[ch].tx.path = txPathIndex;
+                }
+
+                if (device->Configure(config, moduleId) != OpStatus::Success)
+                    throw std::runtime_error("failed to configure device (chip "s + std::to_string(moduleId) + ")"s);
+                applyTone(moduleId, channels);
+                continue;
             }
+
+            if (!doConfigure)
+            {
+                applyTone(moduleId, channels);
+                continue;
+            }
+
+            if (refclkFlag)
+                check(device->SetClockFreq(
+                          static_cast<uint8_t>(LMS7002M::ClockID::CLK_REFERENCE), args::get(refclkFlag), moduleId * 2),
+                    "set reference clock"s);
+
+            for (uint8_t ch : channels)
+            {
+                if (rxenFlag)
+                    check(device->EnableChannel(moduleId, TRXDir::Rx, ch, args::get(rxenFlag)), "enable Rx channel"s, ch);
+                if (txenFlag)
+                    check(device->EnableChannel(moduleId, TRXDir::Tx, ch, args::get(txenFlag)), "enable Tx channel"s, ch);
+            }
+
+            // sample rate is common to all channels of the chip
+            if (samplerateFlag || rxoversampleFlag || txoversampleFlag)
+            {
+                const uint8_t ch = channels.front();
+                const double sampleRate =
+                    samplerateFlag ? args::get(samplerateFlag) : device->GetSampleRate(moduleId, TRXDir::Rx, ch, nullptr);
+                const uint8_t oversample = rxoversampleFlag ? args::get(rxoversampleFlag)
+                                           : txoversampleFlag ? args::get(txoversampleFlag)
+                                                              : 0;
+                check(device->SetSampleRate(moduleId, TRXDir::Rx, ch, sampleRate, oversample), "set sample rate"s);
+            }
+
+            for (uint8_t ch : channels)
+            {
+                // clang-format off
+                if (rxloFlag)         check(device->SetFrequency(moduleId, TRXDir::Rx, ch, args::get(rxloFlag)), "set Rx LO"s, ch);
+                if (txloFlag)         check(device->SetFrequency(moduleId, TRXDir::Tx, ch, args::get(txloFlag)), "set Tx LO"s, ch);
+                if (rxPathIndex >= 0) check(device->SetAntenna(moduleId, TRXDir::Rx, ch, rxPathIndex), "set Rx antenna"s, ch);
+                if (txPathIndex >= 0) check(device->SetAntenna(moduleId, TRXDir::Tx, ch, txPathIndex), "set Tx antenna"s, ch);
+                if (rxlpfFlag)        check(device->SetLowPassFilter(moduleId, TRXDir::Rx, ch, args::get(rxlpfFlag)), "set Rx LPF"s, ch);
+                if (txlpfFlag)        check(device->SetLowPassFilter(moduleId, TRXDir::Tx, ch, args::get(txlpfFlag)), "set Tx LPF"s, ch);
+                if (rxGainFlag)       check(device->SetGain(moduleId, TRXDir::Rx, ch, eGainTypes::GENERIC, args::get(rxGainFlag)), "set Rx gain"s, ch);
+                if (txGainFlag)       check(device->SetGain(moduleId, TRXDir::Tx, ch, eGainTypes::GENERIC, args::get(txGainFlag)), "set Tx gain"s, ch);
+                if (rxgfirFlag)       check(device->ConfigureGFIR(moduleId, TRXDir::Rx, ch, chConfig.rx.gfir), "set Rx GFIR"s, ch);
+                if (txgfirFlag)       check(device->ConfigureGFIR(moduleId, TRXDir::Tx, ch, chConfig.tx.gfir), "set Tx GFIR"s, ch);
+                if (rxtestsignalFlag) check(device->SetTestSignal(moduleId, TRXDir::Rx, ch, chConfig.rx.testSignal), "set Rx test signal"s, ch);
+                if (txtestsignalFlag) check(device->SetTestSignal(moduleId, TRXDir::Tx, ch, chConfig.tx.testSignal), "set Tx test signal"s, ch);
+                // clang-format on
+            }
+
+            // calibrate after all the parameters have been applied
+            for (uint8_t ch : channels)
+            {
+                if (rxCalibrateFlag)
+                    check(device->Calibrate(moduleId, TRXDir::Rx, ch, device->GetSampleRate(moduleId, TRXDir::Rx, ch, nullptr)),
+                        "calibrate Rx"s,
+                        ch);
+                if (txCalibrateFlag)
+                    check(device->Calibrate(moduleId, TRXDir::Tx, ch, device->GetSampleRate(moduleId, TRXDir::Tx, ch, nullptr)),
+                        "calibrate Tx"s,
+                        ch);
+            }
+
+            applyTone(moduleId, channels);
         }
+        applyTrimDac();
     } catch (std::runtime_error& e)
     {
         DeviceRegistry::freeDevice(device);

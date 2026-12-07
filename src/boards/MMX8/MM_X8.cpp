@@ -36,12 +36,11 @@ static double X8ReferenceClock = 30.72e6;
 ///
 /// @param spiLMS7002M The communications ports to the LMS7002M chips.
 /// @param spiFPGA The communications ports to the device's FPGA chips.
-/// @param trxStreams The communications ports to send and receive sample data.
+/// @param port The device, sub device i streams its sample data through DMA channel i.
 /// @param control The serial port communication of the device.
 /// @param adfComms The communications port to the device's ADF4002 chip.
-LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::vector<std::shared_ptr<LimePCIe>> trxStreams)
+LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::shared_ptr<LimePCIe> port)
     : controlPort(controlPort)
-    , mTRXStreamPorts(trxStreams)
     , mADF(std::make_unique<ADF4002>())
 {
     mStreamers.resize(8);
@@ -85,12 +84,10 @@ LimeSDR_MMX8::LimeSDR_MMX8(std::shared_ptr<ISerialPort> controlPort, std::vector
             controlPort, LMS64CProtocol::Command::LMS7002_WR, LMS64CProtocol::Command::LMS7002_RD, subDeviceId, 0);
         auto fpga_spi = std::make_shared<LMS64C_SPI>(
             controlPort, LMS64CProtocol::Command::BRDSPI_WR, LMS64CProtocol::Command::BRDSPI_RD, subDeviceId, 0);
-        // the endpoint list is built from whatever trx* nodes the driver exposed and is
-        // not guaranteed to hold 8. A sub device without a stream port still works for
-        // control, its StreamCreate reports that no stream is available
-        std::shared_ptr<LimePCIe> streamPort = i < trxStreams.size() ? trxStreams[i] : nullptr;
+        // Sub device i streams through DMA channel i. The gateware doesn't necessarily have 8 of them, a sub device
+        // without one still works for control, its StreamCreate reports that no stream is available
         std::unique_ptr<LimeSDR_XTRX> xtrx =
-            std::make_unique<LimeSDR_XTRX>(lms_spi, fpga_spi, streamPort, controlPort, limemmx8::X8ReferenceClock);
+            std::make_unique<LimeSDR_XTRX>(lms_spi, fpga_spi, port, controlPort, limemmx8::X8ReferenceClock, i);
         xtrx->SetSubDeviceIndex(subDeviceId);
         const SDRDescriptor& subdeviceDescriptor = xtrx->GetDescriptor();
 
@@ -178,7 +175,7 @@ OpStatus LimeSDR_MMX8::Reset()
     return status;
 }
 
-OpStatus LimeSDR_MMX8::GetGPSLock(GPS_Lock* status)
+OpStatus LimeSDR_MMX8::GetGPSLock(GPS::Status* status)
 {
     // TODO: implement
     return OpStatus::NotImplemented;
@@ -602,63 +599,6 @@ void LimeSDR_MMX8::StreamDestroy(uint8_t moduleIndex)
     mStreamers[moduleIndex].reset();
 }
 
-uint32_t LimeSDR_MMX8::StreamRx(
-    uint8_t moduleIndex, lime::complex32f_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LimeSDR_MMX8::StreamRx(
-    uint8_t moduleIndex, lime::complex16_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LimeSDR_MMX8::StreamRx(
-    uint8_t moduleIndex, lime::complex12_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LimeSDR_MMX8::StreamTx(uint8_t moduleIndex,
-    const lime::complex32f_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamTx(samples, count, meta, timeout);
-}
-
-uint32_t LimeSDR_MMX8::StreamTx(uint8_t moduleIndex,
-    const lime::complex16_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamTx(samples, count, meta, timeout);
-}
-
-uint32_t LimeSDR_MMX8::StreamTx(uint8_t moduleIndex,
-    const lime::complex12_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
-        return 0;
-    return mStreamers[moduleIndex]->StreamTx(samples, count, meta, timeout);
-}
-
 void LimeSDR_MMX8::StreamStatus(uint8_t moduleIndex, StreamStats* rx, StreamStats* tx)
 {
     if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
@@ -709,6 +649,13 @@ void* LimeSDR_MMX8::GetInternalChip(uint32_t index)
     return mSubDevices[index % mSubDevices.size()]->GetInternalChip(0);
 }
 
+IRFSOC* LimeSDR_MMX8::GetRFSOC(uint8_t moduleIndex)
+{
+    if (moduleIndex >= mSubDevices.size())
+        return nullptr;
+    return mSubDevices[moduleIndex]->GetRFSOC(0);
+}
+
 OpStatus LimeSDR_MMX8::CustomParameterWrite(const std::vector<CustomParameterIO>& parameters)
 {
     OpStatus status = OpStatus::Success;
@@ -749,8 +696,12 @@ OpStatus LimeSDR_MMX8::CustomParameterRead(std::vector<CustomParameterIO>& param
     return status;
 }
 
-OpStatus LimeSDR_MMX8::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus LimeSDR_MMX8::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     if (device == eMemoryDevice::FPGA_FLASH && moduleIndex == 0)
     {
@@ -764,7 +715,7 @@ OpStatus LimeSDR_MMX8::UploadMemory(
     if (!dev)
         return ReportError(OpStatus::InvalidValue, "Invalid id select"s);
 
-    return dev->UploadMemory(device, 0, data, length, callback);
+    return dev->UploadMemory(device, 0, data, length, callback, options);
 }
 
 OpStatus LimeSDR_MMX8::MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data)

@@ -2,8 +2,11 @@
 #include "lime/LimeSuite.h"
 #include "limesuiteng/limesuiteng.hpp"
 #include "limesuiteng/LMS7002M.h"
+#include "limesuiteng/IRFSOC.h"
+#include "limesuiteng/ISensor.h"
 #include "limesuiteng/RFStream.h"
 #include "limesuiteng/ToString.h"
+#include "limesuiteng/StreamMeta.h"
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
 #include "utilities/DeltaVariable.h"
 
@@ -718,6 +721,9 @@ API_EXPORT int CALL_CONV LMS_SetupStream(lms_device_t* device, lms_stream_t* str
         break;
     }
 
+    if (config.hintSampleRate <= 0)
+        config.hintSampleRate = apiDevice->device->GetSampleRate(0, TRXDir::Rx, 0);
+
     // stream->throughputVsLatency can be ignored, it's automatic now
     apiDevice->stream.reset();
     apiDevice->stream = apiDevice->device->StreamCreate(config, apiDevice->moduleIndex);
@@ -841,17 +847,13 @@ int ReceiveStream(lms_stream_t* stream, void* samples, size_t sample_count, lms_
     if (stage->maskDataPresentInBuffer == 0)
     {
         // if staging buffers are depleted request new batch
-        lime::StreamMeta metadata{ 0, false, false };
-        const std::size_t bytesNeeded = sample_count * sampleSize;
-        for (auto& buffer : stage->buffer)
-            if (buffer.size() < bytesNeeded)
-                buffer.resize(bytesNeeded);
+        lime::StreamRxMeta metadata;
         T* dest[2] = { reinterpret_cast<T*>(stage->buffer[0].data()), reinterpret_cast<T*>(stage->buffer[1].data()) };
-        size_t samplesProduced = handle->parent->stream->StreamRx(reinterpret_cast<T**>(dest), sample_count, &metadata, timeout);
+        size_t samplesProduced = handle->parent->stream->Receive(reinterpret_cast<T**>(dest), sample_count, &metadata);
         samplesToReturn = samplesProduced;
         stage->maskDataPresentInBuffer = stage->maskChannelsActive;
         stage->bufferBytesFilled = samplesProduced * sampleSize;
-        stage->timestamp = metadata.timestamp;
+        stage->timestamp = metadata.timestamp.GetTicks();
     }
 
     // take samples from staging buffer
@@ -941,16 +943,16 @@ int SendStream(
     if (stage->maskDataPresentInBuffer == stage->maskChannelsActive)
     {
         // all staging buffers ready, submit the batch
-        lime::StreamMeta metadata{ 0, false, false };
+        lime::StreamTxMeta metadata;
         if (meta != nullptr)
         {
-            metadata.flushPartialPacket = meta->flushPartialPacket;
-            metadata.waitForTimestamp = meta->waitForTimestamp;
-            metadata.timestamp = meta->timestamp;
+            metadata.flags = meta->flushPartialPacket ? lime::StreamTxMeta::EndOfBurst : 0;
+            metadata.hasTimestamp = meta->waitForTimestamp;
+            metadata.timestamp = lime::Timespec(meta->timestamp);
         }
 
         T* src[2] = { reinterpret_cast<T*>(stage->buffer[0].data()), reinterpret_cast<T*>(stage->buffer[1].data()) };
-        size_t samplesSent = handle->parent->stream->StreamTx(reinterpret_cast<T**>(src), sample_count, &metadata, timeout);
+        size_t samplesSent = handle->parent->stream->Transmit(reinterpret_cast<T**>(src), sample_count, &metadata);
         stage->maskDataPresentInBuffer = 0;
         stage->bufferBytesFilled = 0;
 
@@ -1209,12 +1211,24 @@ API_EXPORT int CALL_CONV LMS_GetChipTemperature(lms_device_t* dev, size_t ind, f
 
     if (temp)
     {
-        // TODO: replace with generic RFSOC interface
-        lime::LMS7002M* chip = reinterpret_cast<LMS7002M*>(apiDevice->device->GetInternalChip(apiDevice->moduleIndex));
+        lime::IRFSOC* chip = apiDevice->device->GetRFSOC(apiDevice->moduleIndex);
         if (!chip)
             return -1;
 
-        *temp = chip->GetTemperature();
+        // Use the first temperature sensor of the chip
+        for (uint8_t i = 0; i < chip->GetSensorCount(); ++i)
+        {
+            lime::ISensor* sensor = chip->GetSensor(i);
+            if (!sensor || sensor->GetUnits() != lime::ISensor::Units::Celsius)
+                continue;
+
+            double value = 0;
+            if (sensor->GetValue(value) != OpStatus::Success)
+                return -1;
+            *temp = value;
+            return 0;
+        }
+        return -1;
     }
     return 0;
 }

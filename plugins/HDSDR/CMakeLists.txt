@@ -38,7 +38,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     option(BUILD_SHARED_LIBS "Build shared library" ON)
 
     # Include modules for finding CyAPI
-    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
+    set(CMAKE_MODULE_PATH
+        ${CMAKE_MODULE_PATH}
+        "${CMAKE_SOURCE_DIR}/cmake/Modules/")
 
     message(STATUS "Make sure that BUILD_SHARED_LIBS option matches BUILD_SHARED_LIBS option when LimeSuite was built")
     message(STATUS "Only LimeSuite source and build directories should be needed, everything else is found automatically")
@@ -78,13 +80,13 @@ endif()
 # Add shared dll
 ########################################################################
 add_library(
-    ExtIO_LimeSDR SHARED
-    ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.def
-    ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.cpp
-    ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.h
-    ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.rc
-    ${PROJECT_SOURCE_DIR}/src/LC_ExtIO_Types.h
-    ${PROJECT_SOURCE_DIR}/src/resource.h)
+    ExtIO_LimeSDR
+    SHARED ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.def
+           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.cpp
+           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.h
+           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.rc
+           ${PROJECT_SOURCE_DIR}/src/LC_ExtIO_Types.h
+           ${PROJECT_SOURCE_DIR}/src/resource.h)
 # Add Limesuite libraries
 target_link_libraries(ExtIO_LimeSDR PUBLIC ${LIMESUITE_LIB})
 target_include_directories(ExtIO_LimeSDR PUBLIC ${LIMESUITE_INCLUDE_DIR} ${LIMESUITENG_INCLUDE_DIR})

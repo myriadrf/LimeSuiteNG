@@ -12,6 +12,7 @@
 #include "pnlX3.h"
 #include "pnlX8.h"
 #include "pnlXTRX.h"
+#include "pnlMicro.h"
 #include "pnlsSDR.h"
 
 #include "protocols/ADCUnits.h"
@@ -100,6 +101,7 @@ const std::vector<eLMS_DEV> pnlBoardControls::board_list = { LMS_DEV_UNKNOWN,
     LMS_DEV_LIMESDRMINI_V2,
     LMS_DEV_LIMESDR_X3,
     LMS_DEV_LIMESDR_XTRX,
+    LMS_DEV_LIMESDR_MICRO,
     LMS_DEV_EXTERNAL_SSDR,
     LMS_DEV_LIMESDR_MMX8 };
 
@@ -296,7 +298,6 @@ void pnlBoardControls::OnReadAll(wxCommandEvent& event)
     if (status != OpStatus::Success)
     {
         wxMessageBox(_("Error reading board parameters"), _("Warning"));
-        return;
     }
 
     for (size_t i = 0; i < mParameters.size(); ++i)
@@ -640,6 +641,15 @@ void pnlBoardControls::SetupControls(const std::string_view boardID)
         pnl->Initialize(mDevice);
         additionalControls = pnl;
         sizerAdditionalControls->Add(additionalControls);
+    }
+    else if (boardID == GetDeviceName(LMS_DEV_LIMESDR_MICRO))
+    {
+#if defined(__unix__)
+        pnlMicro* pnl = new pnlMicro(this, wxNewId());
+        pnl->Initialize(mDevice);
+        additionalControls = pnl;
+        sizerAdditionalControls->Add(additionalControls);
+#endif
     }
     if (additionalControls)
     {

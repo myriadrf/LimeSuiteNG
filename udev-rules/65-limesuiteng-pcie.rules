@@ -2,7 +2,11 @@
 #ATTR{vendor}=="0x10ee", ATTR{device}=="0x7023" LimeSDR XTRX
 #ATTR{vendor}=="0x1172", ATTR{device}=="0xe001" X8
 
-
+# limepcie driver device nodes (/dev/limepcie*), LitePCIe and LA9310 based devices
 ACTION=="add|change", SUBSYSTEM=="limepcie", MODE="666"
+# the dma-buf heaps that their DMA buffers are allocated from (/dev/limepcie_dma_heap/contiguous-cached, -uncached)
+ACTION=="add|change", SUBSYSTEM=="limepcie_dma_heap", MODE="666"
 
-ACTION=="add|change", SUBSYSTEM=="tty", DRIVERS=="limeuart", MODE="666", SYMLINK+="$attr{driver_dev_symlink_name}"
+# their UARTs (/dev/limeuart*), exposed while the device's sysfs attribute uart_enable is 1
+# (echo 1 > /sys/class/limepcie/limepcie<N>/uart_enable)
+ACTION=="add|change", SUBSYSTEM=="tty", KERNEL=="limeuart[0-9]*", MODE="666"

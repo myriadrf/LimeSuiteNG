@@ -128,31 +128,31 @@ lime_Result lms7002m_enable_channel(lms7002m_context* self, const bool isTx, enu
     //--- ADC/DAC ---
     lms7002m_spi_modify_csr(self, LMS7002M_EN_DIR_AFE, 1);
 
-    if (!enable)
-    {
-        bool disable;
-        if (channel == LMS7002M_CHANNEL_A)
-        {
-            disable = lms7002m_spi_read_csr(self, isTx ? LMS7002M_TXEN_A : LMS7002M_RXEN_A) == 0;
-            lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE1 : LMS7002M_PD_RX_AFE1, disable);
-        }
-        else
-        {
-            disable = lms7002m_spi_read_csr(self, isTx ? LMS7002M_TXEN_B : LMS7002M_RXEN_B) == 0;
-            lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE2 : LMS7002M_PD_RX_AFE2, disable);
-        }
-    }
-    else
-    {
-        if (channel == LMS7002M_CHANNEL_A)
-            lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE1 : LMS7002M_PD_RX_AFE1, 0);
-        else
-            lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE2 : LMS7002M_PD_RX_AFE2, 0);
-    }
+    // if (!enable)
+    // {
+    //     bool disable;
+    //     if (channel == LMS7002M_CHANNEL_A)
+    //     {
+    //         disable = lms7002m_spi_read_csr(self, isTx ? LMS7002M_TXEN_A : LMS7002M_RXEN_A) == 0;
+    //         lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE1 : LMS7002M_PD_RX_AFE1, disable);
+    //     }
+    //     else
+    //     {
+    //         disable = lms7002m_spi_read_csr(self, isTx ? LMS7002M_TXEN_B : LMS7002M_RXEN_B) == 0;
+    //         lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE2 : LMS7002M_PD_RX_AFE2, disable);
+    //     }
+    // }
+    // else
+    // {
+    //     if (channel == LMS7002M_CHANNEL_A)
+    //         lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE1 : LMS7002M_PD_RX_AFE1, 0);
+    //     else
+    //         lms7002m_spi_modify_csr(self, isTx ? LMS7002M_PD_TX_AFE2 : LMS7002M_PD_RX_AFE2, 0);
+    // }
 
     int disabledChannels = (lms7002m_spi_read_bits(self, LMS7002M_PD_AFE.address, 4, 1) & 0xF); //check if all channels are disabled
-    lms7002m_spi_modify_csr(self, LMS7002M_EN_G_AFE, disabledChannels == 0xF ? 0 : 1);
-    lms7002m_spi_modify_csr(self, LMS7002M_PD_AFE, disabledChannels == 0xF ? 1 : 0);
+    // lms7002m_spi_modify_csr(self, LMS7002M_EN_G_AFE, disabledChannels == 0xF ? 0 : 1);
+    // lms7002m_spi_modify_csr(self, LMS7002M_PD_AFE, disabledChannels == 0xF ? 1 : 0);
 
     //--- digital ---
     if (isTx)
@@ -206,14 +206,14 @@ lime_Result lms7002m_enable_channel(lms7002m_context* self, const bool isTx, enu
     //--- frontend ---
     if (isTx)
     {
-        lms7002m_spi_modify_csr(self, LMS7002M_EN_DIR_TRF, 1);
+        lms7002m_spi_modify_csr(self, LMS7002M_EN_DIR_TRF, 0);
         lms7002m_spi_modify_csr(self, LMS7002M_EN_G_TRF, enable ? 1 : 0);
         lms7002m_spi_modify_csr(self, LMS7002M_PD_TLOBUF_TRF, enable ? 0 : 1);
         lms7002m_spi_modify_csr(self, LMS7002M_PD_TXPAD_TRF, enable ? 0 : 1);
     }
     else
     {
-        lms7002m_spi_modify_csr(self, LMS7002M_EN_DIR_RFE, 1);
+        lms7002m_spi_modify_csr(self, LMS7002M_EN_DIR_RFE, 0);
         lms7002m_spi_modify_csr(self, LMS7002M_EN_G_RFE, enable ? 1 : 0);
         lms7002m_spi_modify_csr(self, LMS7002M_PD_MXLOBUF_RFE, enable ? 0 : 1);
         lms7002m_spi_modify_csr(self, LMS7002M_PD_QGEN_RFE, enable ? 0 : 1);
@@ -1618,8 +1618,10 @@ lime_Result lms7002m_get_i_q_balance(
     lms7002m_context* self, bool isTx, int16_t* const iqcorr, uint16_t* const gcorri, uint16_t* const gcorrq)
 {
     if (iqcorr != NULL)
-        *iqcorr = ((int16_t)lms7002m_spi_read_csr(self, isTx ? LMS7002M_IQCORR_TXTSP : LMS7002M_IQCORR_RXTSP) << 4) >>
-                  4; //sign extend 12-bit
+    {
+        int16_t phase_signed = lms7002m_spi_read_csr(self, isTx ? LMS7002M_IQCORR_TXTSP : LMS7002M_IQCORR_RXTSP) << 4;
+        *iqcorr = phase_signed >> 4; //sign extend 12-bit
+    }
     if (gcorri != NULL)
         *gcorri = (uint16_t)(lms7002m_spi_read_csr(self, isTx ? LMS7002M_GCORRI_TXTSP : LMS7002M_GCORRI_RXTSP)); //unsigned 11-bit
     if (gcorrq != NULL)

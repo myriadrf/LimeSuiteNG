@@ -10,6 +10,8 @@
 
 namespace lime {
 
+class ITrimDAC;
+
 class LimePCIe;
 class CrestFactorReduction;
 class ISerialPort;
@@ -21,7 +23,7 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
 {
   public:
     LimeSDR_X3() = delete;
-    LimeSDR_X3(std::shared_ptr<ISerialPort> control, std::vector<std::shared_ptr<LimePCIe>> trxStreams);
+    LimeSDR_X3(std::shared_ptr<ISerialPort> control, std::shared_ptr<LimePCIe> port);
     ~LimeSDR_X3();
 
     OpStatus Configure(const SDRConfig& config, uint8_t socIndex) override;
@@ -40,8 +42,12 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
     OpStatus CustomParameterWrite(const std::vector<CustomParameterIO>& parameters) override;
     OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
     OpStatus UploadTxWaveform(const StreamConfig& config, uint8_t moduleIndex, const void** samples, uint32_t count) override;
@@ -75,7 +81,9 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
 
     std::shared_ptr<ISerialPort> controlPort;
     std::unique_ptr<CDCM_Dev> mClockGeneratorCDCM;
-    std::vector<std::shared_ptr<LimePCIe>> mTRXStreamPorts;
+    std::shared_ptr<ITrimDAC> mTrimDAC;
+    std::shared_ptr<LimePCIe> mPort; ///< the device, module i streams through its DMA channel i
+    uint32_t mDMAChannelCount; ///< read from the gateware, 0 if the device can't stream
     std::unique_ptr<CrestFactorReduction> mEqualizer;
 
     std::array<std::shared_ptr<ISPI>, 3> mLMS7002Mcomms;

@@ -100,7 +100,7 @@ int main(int argc, char** argv)
     // RF parameters
     SDRConfig config;
     config.channel[0].tx.enabled = true;
-    config.channel[0].rx.enabled = false;
+    config.channel[0].rx.enabled = true;
     config.channel[0].rx.centerFrequency = frequencyLO;
     config.channel[0].tx.centerFrequency = frequencyLO;
     config.channel[0].rx.sampleRate = sampleRate;
@@ -108,6 +108,7 @@ int main(int argc, char** argv)
     config.channel[0].tx.sampleRate = sampleRate;
     config.channel[0].tx.oversample = 2;
     config.channel[0].tx.lpf = 0;
+    config.channel[0].tx.gain[eGainTypes::GENERIC] = 50;
     config.channel[0].tx.path = txPath;
     config.channel[0].tx.calibrate = CalibrationFlag::DCIQ;
     config.channel[0].tx.testSignal.enabled = false;
@@ -167,17 +168,17 @@ int main(int argc, char** argv)
     auto t1 = startTime;
     auto t2 = t1;
 
-    StreamMeta txMeta{};
-    txMeta.timestamp = 0;
-    txMeta.waitForTimestamp = true;
-    txMeta.flushPartialPacket = true;
+    StreamTxMeta txMeta{};
+    txMeta.timestamp = Timespec(0, 0, sampleRate);
+    txMeta.hasTimestamp = true;
+    txMeta.flags = StreamTxMeta::EndOfBurst;
 
     uint32_t totalSamplesSent = 0;
 
     while (std::chrono::high_resolution_clock::now() - startTime < std::chrono::seconds(10) && !stopProgram) //run for 10 seconds
     {
         uint32_t samplesToSend = samplesInPkt * txPacketCount;
-        uint32_t samplesSent = stream->StreamTx(src, samplesToSend, &txMeta);
+        uint32_t samplesSent = stream->Transmit(src, samplesToSend, &txMeta);
         if (samplesSent < 0)
         {
             std::cout << "Failure to send\n"sv;
@@ -185,7 +186,7 @@ int main(int argc, char** argv)
         }
         if (samplesSent > 0)
         {
-            txMeta.timestamp += samplesSent;
+            txMeta.timestamp.AddTicks(samplesSent);
             totalSamplesSent += samplesSent;
         }
         //Print data rate (once per second)

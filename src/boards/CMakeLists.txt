@@ -1,13 +1,24 @@
 configure_file(BoardSupportLoader.in.cpp ${CMAKE_CURRENT_BINARY_DIR}/BoardSupportLoader.cpp)
 target_sources(limesuiteng PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/BoardSupportLoader.cpp)
 
-target_sources(limesuiteng PRIVATE DeviceRegistry.cpp DeviceHandle.cpp LMS7002M_SDRDevice.cpp GPIO.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE DeviceRegistry.cpp
+            DeviceHandle.cpp
+            LMS7002M_SDRDevice.cpp
+            GPIO.cpp
+            OEMData.cpp
+            CustomParameterTrimDAC.cpp)
 
 if(LIMESUITENG_PCIE)
-    target_sources(limesuiteng PRIVATE DeviceFactoryPCIe.cpp)
+    target_sources(
+        limesuiteng
+        PRIVATE DeviceFactoryPCIe.cpp
+                DeviceFactoryLA9310.cpp)
     add_subdirectory(LimeSDR_X3)
     add_subdirectory(LimeSDR_XTRX)
     add_subdirectory(MMX8)
+    add_subdirectory(LimeSDR_Micro)
     add_subdirectory(sSDR)
 endif()
 

@@ -21,11 +21,13 @@
 #include "comms/SPI/ISPI.h"
 #include "protocols/LMS64C/CSR.h"
 #include "FPGA/FPGA_common.h"
+#include "FPGA/PPSDO_FPGA.h"
 #include "FPGA_XTRX.h"
 #include "protocols/LMS64CProtocol.h"
 #include "streaming/TRXLooper.h"
 
 #include "CommonFunctions.h"
+#include "boards/CustomParameterTrimDAC.h"
 #include "DeviceTreeNode.h"
 #include "OEMTesting.h"
 
@@ -110,23 +112,30 @@ OpStatus LimeSDR_XTRX::LMS1_UpdateFPGAInterface(void* userData)
 ///
 /// @param spiRFsoc The communications port to the LMS7002M chip.
 /// @param spiFPGA The communications port to the device's FPGA.
-/// @param sampleStream The communications port to send and receive sample data.
+/// @param port The device, the sample data is streamed through its DMA channel dmaChannel.
 /// @param control The serial port communication of the device.
 /// @param refClk The reference clock of the device.
+/// @param dmaChannel The DMA channel of the sample data.
 LimeSDR_XTRX::LimeSDR_XTRX(std::shared_ptr<ISPI> spiRFsoc,
     std::shared_ptr<ISPI> spiFPGA,
-    std::shared_ptr<LimePCIe> sampleStream,
+    std::shared_ptr<LimePCIe> port,
     std::shared_ptr<ISerialPort> control,
-    double refClk)
+    double refClk,
+    uint32_t dmaChannel)
     : LMS7002M_SDRDevice()
     , lms7002mPort(spiRFsoc)
     , fpgaPort(spiFPGA)
-    , mStreamPort(sampleStream)
+    , mPort(port)
+    , mDMAChannel(dmaChannel)
+    , mDMAChannelCount(0)
     , mSerialPort(control)
+    , mPPSDO(std::make_unique<PPSDO_FPGA>(std::make_shared<LMS64C_CSR>(control), 0xF000B000))
     , mConfigInProgress(false)
     , mSubDeviceIndex(0)
 {
     mStreamers.resize(1);
+    if (mPort)
+        LimePCIeDMA::GetChannelCount(*mPort, mDMAChannelCount);
     /// Do not perform any unnecessary configuring to device in constructor, so you
     /// could read back it's state for debugging purposes.
     SDRDescriptor& desc = mDeviceDescriptor;
@@ -215,8 +224,12 @@ LimeSDR_XTRX::LimeSDR_XTRX(std::shared_ptr<ISPI> spiRFsoc,
 
     auto fpgaNode = std::make_shared<DeviceTreeNode>(mFPGA.get(), "FPGA_XTRX"s, "FPGA"s);
     fpgaNode->children.push_back(std::make_shared<DeviceTreeNode>(mLMSChips.at(0).get(), "LMS7002M"s));
+    fpgaNode->children.push_back(std::make_shared<DeviceTreeNode>(mPPSDO.get(), "PPSDO"s));
     desc.socTree = std::make_shared<DeviceTreeNode>(this, "SDRDevice"s, "XTRX"s);
     desc.socTree->children.push_back(fpgaNode);
+    mTrimDAC = std::make_shared<CustomParameterTrimDAC>(
+        this, "VCTCXO"s, limesdrxtrx::cp_vctcxo_dac, desc.memoryDevices[ToString(eMemoryDevice::EEPROM)], "VCTCXO_DAC"s);
+    desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mTrimDAC.get(), ITrimDAC::DeviceTreeClass, "VCTCXO DAC"s));
 }
 
 void LimeSDR_XTRX::SetSubDeviceIndex(uint32_t index)
@@ -463,8 +476,12 @@ OpStatus LimeSDR_XTRX::CustomParameterRead(std::vector<CustomParameterIO>& param
     return LMS64CProtocol::CustomParameterRead(*mSerialPort, parameters, mSubDeviceIndex);
 }
 
-OpStatus LimeSDR_XTRX::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus LimeSDR_XTRX::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;
@@ -566,11 +583,16 @@ OpStatus LimeSDR_XTRX::GNSSTest(OEMTestReporter& reporter, TestData& results)
     }
     else if (gw.version == 2 || gw.version == 3) // litex based gateware
     {
-        std::string path = mStreamPort->GetPathName();
+        // the limepcie driver exposes the UARTs while the device's sysfs attribute uart_enable is 1, the GNSS is on the first one
+        const std::vector<std::string> uarts = mPort ? mPort->GetUARTDevices() : std::vector<std::string>{};
+        if (uarts.empty())
+        {
+            reporter.OnFail(test,
+                "no UART, enable it: echo 1 > /sys/class/limepcie/" + mPort->GetPathName().filename().string() + "/uart_enable");
+            return OpStatus::NotSupported;
+        }
+        const std::string path = uarts.front();
         int flags = O_RDWR | O_NOCTTY | O_CLOEXEC;
-        int fpos = path.find("/trx");
-        path = path.substr(0, fpos);
-        path.append("/uart0");
 
         int tty_fd = open(path.c_str(), flags);
         if (tty_fd < 0)
@@ -1003,15 +1025,14 @@ OpStatus LimeSDR_XTRX::SetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t chann
 
 std::unique_ptr<lime::RFStream> LimeSDR_XTRX::StreamCreate(const StreamConfig& config, uint8_t moduleIndex)
 {
-    if (mStreamPort.get() == nullptr)
+    if (!mPort || mDMAChannel >= mDMAChannelCount)
     {
-        lime::warning("XTRX RF data stream is not available");
+        lime::warning("XTRX RF data stream is not available, DMA channel %u of %u", mDMAChannel, mDMAChannelCount);
         return std::unique_ptr<RFStream>(nullptr);
     }
 
-    std::shared_ptr<LimePCIe> trxPort{ mStreamPort };
-    auto rxdma = std::make_shared<LimePCIeDMA>(trxPort, DataTransferDirection::DeviceToHost);
-    auto txdma = std::make_shared<LimePCIeDMA>(trxPort, DataTransferDirection::HostToDevice);
+    auto rxdma = std::make_shared<LimePCIeDMA>(mPort, mDMAChannel, DataTransferDirection::DeviceToHost);
+    auto txdma = std::make_shared<LimePCIeDMA>(mPort, mDMAChannel, DataTransferDirection::HostToDevice);
 
     std::unique_ptr<TRXLooper> streamer = std::make_unique<TRXLooper>(rxdma, txdma, mFPGA.get(), mLMSChips.at(0).get(), 0);
     if (!streamer)

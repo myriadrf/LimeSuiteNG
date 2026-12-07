@@ -1,7 +1,9 @@
 # Setup target for local build and install of kernel module
 
+set(KMOD_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
 function(add_kernel_module)
-    set(oneValueArgs NAME VERSION GITHASH ARCH)
+    set(oneValueArgs NAME VERSION GITHASH KERNEL_RELEASE ARCH)
     set(multiValueArgs SOURCES INCLUDES CONFIGURED_FILES)
     cmake_parse_arguments("KMOD" "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -31,10 +33,11 @@ function(add_kernel_module)
     # where Kbuild file will be placed
     set(KBUILD_FILE_DIR "${CMAKE_CURRENT_BINARY_DIR}/${KMOD_NAME}-${PROJECT_VERSION}")
 
-    # Generate the Kbuild file through cmake.
-    set(KBUILD_INCLUDE_DIR_FLAGS "")
+    # Generate the Kbuild file through cmake. Include paths are relative to the module's source directory, $(src), so
+    # that the Kbuild file also works when the sources are copied elsewhere (DKMS).
+    set(KBUILD_INCLUDE_DIR_FLAGS "-I$(src)")
     foreach(dir ${KMOD_INCLUDES})
-        string(APPEND KBUILD_INCLUDE_DIR_FLAGS "-I${KBUILD_FILE_DIR}/${dir}")
+        string(APPEND KBUILD_INCLUDE_DIR_FLAGS " -I$(src)/${dir}")
     endforeach()
 
     set(MODULE_KOBJECT ${KBUILD_FILE_DIR}/${KMOD_NAME}.ko)
@@ -98,7 +101,7 @@ function(add_kernel_module)
         COMMAND ${KBUILD_CLEAN_CMD}
         COMMAND ${KBUILD_CMD}
         WORKING_DIRECTORY ${KBUILD_FILE_DIR}
-        DEPENDS ${MODULE_BUILD_DEPS} # rebuild if anything changes in the source dir
+        DEPENDS ${MODULE_BUILD_DEPS} ${KMOD_CONFIGURED_FILES} # rebuild if sources or generated files (version.h) change
         VERBATIM
         COMMENT "Building Linux kernel module (${KMOD_NAME}) in dir: ${KBUILD_FILE_DIR}")
 
@@ -121,8 +124,8 @@ function(add_kernel_module)
     # Collect output object files that should be linked into single module
     string(REGEX REPLACE "[.]c[;]?" ".o " KERNEL_OBJECTS_RELATIVE_PATHS "${KERNEL_OBJECTS_RELATIVE_PATHS}")
 
-    # Kernel modules consisting of multiple source files cannot have name that matches o
-    list(FIND ${KERNEL_OBJECTS_RELATIVE_PATHS} "${KMOD_NAME}.c" SRC_FILENAME_MATCHES)
+    # Kernel modules consisting of multiple source files cannot have name that matches one of the source files
+    list(FIND KMOD_SOURCES "${KMOD_NAME}.c" SRC_FILENAME_MATCHES)
     if(NOT ${SRC_FILENAME_MATCHES} EQUAL -1)
         message(FATAL_ERROR "Kernel module consisting of multiple files cannot have name that matches source filename")
     endif()
@@ -280,6 +283,16 @@ function(install_kernel_module_dkms)
         CODE "
         message(STATUS \"install module.\")
         execute_process(COMMAND sudo dkms install --force -m ${KMOD_INSTALL_NAME} -v ${MODULE_VERSION})")
+endfunction()
+
+# Unload and uninstall, at install time, kernel modules that the installed module replaces (see
+# remove_kernel_modules.cmake). Call it before install_kernel_module(), install steps run in order.
+function(install_remove_kernel_modules)
+    set(multiValueArgs NAMES)
+    cmake_parse_arguments("KMOD_REMOVE" "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    install(CODE "set(REMOVE_KMOD_NAMES \"${KMOD_REMOVE_NAMES}\")")
+    install(SCRIPT "${KMOD_CMAKE_DIR}/remove_kernel_modules.cmake")
 endfunction()
 
 function(install_kernel_module)

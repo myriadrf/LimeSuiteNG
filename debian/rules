@@ -22,6 +22,17 @@ LIMEPCIE_DKMS_VERSION := $(shell sed -n '1s/[[:space:]]//gp' drivers/linux/limep
 override_dh_dkms:
 	dh_dkms -V $(LIMEPCIE_DKMS_VERSION)
 
+# Device firmware images (e.g. the VSPA .eld) are foreign-architecture ELF
+# files that the host binutils can't process, leave them untouched.
+override_dh_strip:
+	dh_strip -X/firmware/
+
+override_dh_dwz:
+	dh_dwz -X/firmware/
+
+override_dh_shlibdeps:
+	dh_shlibdeps -X/firmware/
+
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_BUILD_TYPE="Release" \

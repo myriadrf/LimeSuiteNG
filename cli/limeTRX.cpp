@@ -299,11 +299,12 @@ static void TransmitLoop(TransmitLoopArgs* args)
     std::streamsize fileSize = fin->tellg();
     fin->seekg(0, fin->beg);
 
-    const int64_t txSamplesCountTotal = fileSize / sizeof(complex16_t) / args->channelCount;
+    int64_t txSamplesCountTotal = fileSize / sizeof(complex16_t) / args->channelCount;
 
     cerr << "Tx file size : "sv << fileSize << " bytes."sv << endl;
 
-    const int samplesBatchSize = 4 * 256 * 32;
+    const int samplesBatchSize = 16384;
+    // txSamplesCountTotal = samplesBatchSize;
     complex16_t* txSamples[16];
     std::vector<complex16_t> channelSamples[16];
     for (int i = 0; i < args->channelCount; ++i)
@@ -313,7 +314,7 @@ static void TransmitLoop(TransmitLoopArgs* args)
     }
 
     StreamTxMeta txMeta{};
-    txMeta.flags = 0;
+    txMeta.flags = StreamTxMeta::StartOfBurst;
     txMeta.timestamp = Timespec(int64_t(0));
     txMeta.hasTimestamp = false; // transmit immediately
 
@@ -327,7 +328,6 @@ static void TransmitLoop(TransmitLoopArgs* args)
         fin->clear();
         fin->seekg(0, fin->beg);
         std::streamsize samplesRemaining = txSamplesCountTotal;
-        txMeta.flags = 0;
         while (samplesRemaining > 0 && args->terminate->load(std::memory_order_relaxed) == false)
         {
             int samplesToSend = samplesRemaining > samplesBatchSize ? samplesBatchSize : samplesRemaining;
@@ -346,29 +346,23 @@ static void TransmitLoop(TransmitLoopArgs* args)
                         txSamples[c][s] = interleavedBuffer[srcIndex++];
                 }
             }
-            if (samplesRemaining <= samplesBatchSize)
+            if (!args->loop && samplesRemaining <= samplesBatchSize)
                 txMeta.flags = StreamTxMeta::EndOfBurst;
-            // Transmit can accept fewer than requested; resend the tail of this chunk
-            // before reading the next one, otherwise the unsent samples are skipped
-            int32_t chunkSent = 0;
-            while (chunkSent < samplesToSend)
-            {
-                complex16_t* offset[16];
-                for (int c = 0; c < args->channelCount; ++c)
-                    offset[c] = txSamples[c] + chunkSent;
-                int32_t samplesSent = args->stream->Transmit(offset, samplesToSend - chunkSent, &txMeta);
-                if (samplesSent <= 0)
-                {
-                    if (args->terminate->load(std::memory_order_relaxed))
-                        break;
-                    continue;
-                }
-                chunkSent += samplesSent;
-                txMeta.timestamp.AddTicks(samplesSent);
-            }
-            samplesRemaining -= chunkSent;
+            int32_t samplesSent = args->stream->Transmit(txSamples, samplesToSend, &txMeta);
+
+            txMeta.flags &= ~StreamTxMeta::StartOfBurst; // clear start after first submit
+
+            txMeta.timestamp.AddTicks(samplesSent);
+            samplesRemaining -= samplesSent;
         }
     } while (args->loop && args->terminate->load(std::memory_order_relaxed) == false);
+}
+
+static uint32_t hex2int(const std::string_view hexstr)
+{
+    uint32_t value = 0;
+    sscanf(hexstr.data(), "%X", &value);
+    return value;
 }
 
 int main(int argc, char** argv)
@@ -386,7 +380,7 @@ int main(int argc, char** argv)
     args::ValueFlag<int64_t>            timeFlag(parser, "ms", "Time duration in milliseconds to receive", {"time"}, 0, args::Options{});
     args::Flag                          fftFlag(parser, "", "Display Rx FFT plot", {"fft"});
     args::ValueFlag<std::string>        logFlag(parser, "", "Log verbosity: info, warning, error, verbose, debug", {'l', "log"}, "error", args::Options{});
-    args::ImplicitValueFlag<int>        mimoFlag(parser, "channel count", "use multiple channels", {"mimo"}, 2, args::Options{});
+    args::ImplicitValueFlag<std::string>   channelsMaskArg(parser, "channels mask", "which channels to use", {"channelsmask"}, "1", args::Options{});
     args::ImplicitValueFlag<int64_t>    repeaterFlag(parser, "delaySamples", "retransmit received samples with a delay", {"repeater"}, 0, args::Options{});
     args::ValueFlag<std::string>        linkFormatFlag(parser, "I16, I12", "Data transfer format. Default: I12", {"linkFormat"}, "I12", args::Options{});
     args::Flag                          syncPPSFlag(parser, "", "start sampling on next PPS", {"syncPPS"});
@@ -394,6 +388,8 @@ int main(int argc, char** argv)
     args::ValueFlag<int>                txSamplesInPacketFlag(parser, "packets", "number of samples in Tx packet", {"txSamplesInPacket"}, 0, args::Options{});
     args::ValueFlag<int>                rxPacketsInBatchFlag(parser, "packets", "number of Rx packets in data transfer", {"rxPacketsInBatch"}, 0, args::Options{});
     args::ValueFlag<int>                txPacketsInBatchFlag(parser, "packets", "number of Tx packets in data transfer", {"txPacketsInBatch"}, 0, args::Options{});
+    args::ValueFlag<int>                latencyFlag(parser, "packets", "Expected latency", {"latency"}, 0, args::Options{});
+    args::ValueFlag<int>                workerCountFlag(parser, "workers", "Worker thread count", {"workers"}, 0, args::Options{});
     args::ValueFlag<int>                fftSizeFlag(parser, "samplesCount", "FFT size in samples", {"fftSize"}, 16384, args::Options{});
     args::ValueFlag<std::string>        timestampFlag(parser, "", "Timestamp type: ticks, seconds, unix", {'t', "timestamp"}, "ticks", args::Options{});
 #ifdef USE_GNU_PLOT
@@ -425,27 +421,22 @@ int main(int argc, char** argv)
 #endif
     const uint64_t samplesToCollect = args::get(samplesCountFlag);
     const int64_t workTime = args::get(timeFlag);
-    const int channelCount = mimoFlag ? args::get(mimoFlag) : 1;
-    if (channelCount < 1 || channelCount > 16) // fixed-size sample arrays below hold up to 16 channels
+    int channelCount = 0;
+    const uint32_t channelsMask = hex2int(args::get(channelsMaskArg));
+    for (int i = 0; i < 32; ++i)
     {
-        cerr << "Invalid --mimo channel count "sv << channelCount << " (must be 1..16)."sv << endl;
+        if (channelsMask & (1 << i))
+            ++channelCount;
+    }
+    if (channelCount == 0)
+    {
+        cerr << "No channels selected" << std::endl;
         return EXIT_FAILURE;
     }
+
     const bool repeater = repeaterFlag;
     const int64_t repeaterDelay = args::get(repeaterFlag);
     const bool syncPPS = syncPPSFlag;
-    const int rxSamplesInPacket = args::get(rxSamplesInPacketFlag);
-    const int txSamplesInPacket = args::get(txSamplesInPacketFlag);
-    const int rxPacketsInBatch = args::get(rxPacketsInBatchFlag);
-    const int txPacketsInBatch = args::get(txPacketsInBatchFlag);
-    const int fftSize = args::get(fftSizeFlag);
-    // the upper bound keeps fftSize * channelCount, used for the interleaving buffer, in range
-    const int maxFFTSize = 1 << 24;
-    if (fftSize <= 0 || fftSize > maxFFTSize)
-    {
-        cerr << "Invalid --fftSize "sv << fftSize << " (must be between 1 and "sv << maxFFTSize << ")."sv << endl;
-        return EXIT_FAILURE;
-    }
 
     std::vector<int> chipIndexes = ParseIntArray(chipFlag);
 
@@ -495,25 +486,6 @@ int main(int argc, char** argv)
     if (chipIndexes.empty() && device->GetDescriptor().rfSOC.size() == 1)
         chipIndexes.push_back(0);
 
-    if (chipIndexes.empty())
-    {
-        cerr << "Device has multiple RF chips; specify --chip <index>."sv << endl;
-        return EXIT_FAILURE;
-    }
-
-    for (int index : chipIndexes)
-    {
-        if (index < 0 || static_cast<size_t>(index) >= device->GetDescriptor().rfSOC.size())
-        {
-            cerr << "Invalid chip index: "sv << index << endl;
-            DeviceRegistry::freeDevice(device);
-            return EXIT_FAILURE;
-        }
-    }
-
-    int rx_require = rx ? channelCount : 0;
-    int tx_require = tx ? channelCount : 0;
-
     // Samples data streaming configuration
     StreamConfig streamCfg;
     streamCfg.format = DataFormat::I16;
@@ -530,63 +502,63 @@ int main(int argc, char** argv)
             streamCfg.timestampType = TimestampType::UNIX_EPOCH;
     }
 
-    if (syncPPS || rxSamplesInPacket || rxPacketsInBatch || txSamplesInPacket || txPacketsInBatch)
     {
         streamCfg.extraConfig.waitPPS = syncPPS;
-        streamCfg.extraConfig.rx.samplesInPacket = rxSamplesInPacket;
-        streamCfg.extraConfig.tx.samplesInPacket = txSamplesInPacket;
-        streamCfg.extraConfig.rx.packetsInBatch = rxPacketsInBatch;
-        streamCfg.extraConfig.tx.packetsInBatch = txPacketsInBatch;
+        streamCfg.extraConfig.rx.samplesInPacket = args::get(rxSamplesInPacketFlag);
+        streamCfg.extraConfig.tx.samplesInPacket = args::get(txSamplesInPacketFlag);
+        streamCfg.extraConfig.rx.packetsInBatch = args::get(rxPacketsInBatchFlag);
+        streamCfg.extraConfig.tx.packetsInBatch = args::get(txPacketsInBatchFlag);
+        // streamCfg.extraConfig.rx.latency = std::chrono::microseconds(args::get(latencyFlag));
+        // streamCfg.extraConfig.tx.latency = streamCfg.extraConfig.rx.latency;
+        // streamCfg.extraConfig.rx.workerCount = args::get(workerCountFlag);
+        // streamCfg.extraConfig.tx.workerCount = args::get(workerCountFlag);
     }
 
-    std::unique_ptr<StreamComposite> stream = std::make_unique<StreamComposite>();
-    for (size_t index : chipIndexes)
-    {
-        if (rx_require == 0 && tx_require == 0)
-            break;
+    // std::unique_ptr<StreamComposite> stream = std::make_unique<StreamComposite>();
+    // for (size_t index : chipIndexes)
+    // {
+    //     if (rx_require == 0 && tx_require == 0)
+    //         break;
 
-        streamCfg.channels.at(TRXDir::Rx).clear();
-        streamCfg.channels.at(TRXDir::Tx).clear();
+    //     streamCfg.channels.at(TRXDir::Rx).clear();
+    //     streamCfg.channels.at(TRXDir::Tx).clear();
 
-        const int deviceChannelCount = device->GetDescriptor().rfSOC[index].channelCount;
-        for (int j = 0; j < deviceChannelCount; ++j)
-        {
-            if (rx_require > 0)
-            {
-                streamCfg.channels.at(TRXDir::Rx).push_back(j);
-                --rx_require;
-            }
-            if (tx_require > 0)
-            {
-                streamCfg.channels.at(TRXDir::Tx).push_back(j);
-                --tx_require;
-            }
-            if (rx_require == 0 && tx_require == 0)
-                break;
-        }
+    //     const int deviceChannelCount = device->GetDescriptor().rfSOC[index].channelCount;
+    //     for (int j = 0; j < deviceChannelCount; ++j)
+    //     {
+    //         if (rx_require > 0)
+    //         {
+    //             streamCfg.channels.at(TRXDir::Rx).push_back(j);
+    //             --rx_require;
+    //         }
+    //         if (tx_require > 0)
+    //         {
+    //             streamCfg.channels.at(TRXDir::Tx).push_back(j);
+    //             --tx_require;
+    //         }
+    //         if (rx_require == 0 && tx_require == 0)
+    //             break;
+    //     }
+    //     stream->Add(device->StreamCreate(streamCfg, index));
+    // }
 
-        std::unique_ptr<RFStream> substream = device->StreamCreate(streamCfg, index);
-        if (!substream)
-        {
-            cerr << "Failed to create stream on chip " << index << endl;
-            DeviceRegistry::freeDevice(device);
-            return EXIT_FAILURE;
-        }
-        stream->Add(std::move(substream));
-    }
-
-    rx_require = rx ? channelCount : 0;
-    tx_require = tx ? channelCount : 0;
     streamCfg.channels.at(TRXDir::Rx).clear();
-    for (int i = 0; rx && i < rx_require; ++i)
-        streamCfg.channels.at(TRXDir::Rx).push_back(i);
+    for (int i = 0; rx && i < 16; ++i)
+    {
+        if (channelsMask & (1 << i))
+            streamCfg.channels.at(TRXDir::Rx).push_back(i);
+    }
 
     streamCfg.channels.at(TRXDir::Tx).clear();
-    for (int i = 0; tx && i < tx_require; ++i)
-        streamCfg.channels.at(TRXDir::Tx).push_back(i);
+    for (int i = 0; tx && i < 16; ++i)
+    {
+        if (channelsMask & (1 << i))
+            streamCfg.channels.at(TRXDir::Tx).push_back(i);
+    }
 
-    OpStatus status = stream->Setup(streamCfg);
-    if (status != OpStatus::Success)
+    std::unique_ptr<RFStream> stream = device->StreamCreate(streamCfg, chipIndexes.front());
+    OpStatus status = OpStatus::Success; //stream->Setup(streamCfg);
+    if (status != OpStatus::Success || !stream)
     {
         cerr << "Failed to setup streams" << endl;
         stream.reset();
@@ -598,6 +570,7 @@ int main(int argc, char** argv)
 
     signal(SIGINT, intHandler);
 
+    const int fftSize = args::get(fftSizeFlag);
     std::vector<complex16_t> rxData[16];
     for (int i = 0; i < 16; ++i)
         rxData[i].resize(fftSize);
@@ -700,6 +673,7 @@ int main(int argc, char** argv)
         for (int i = 0; i < 16; ++i)
             rxSamples[i] = rxData[i].data();
         uint32_t samplesRead = stream->Receive(rxSamples, fftSize, &rxMeta);
+
         if (getActualStreamStartTime)
         {
             // stream start can wait varying amount of time for the PPS, set start time once the first data has been produced
@@ -721,7 +695,7 @@ int main(int argc, char** argv)
             txts.AddTicks(tickRatio * samplesRead);
             txMeta.timestamp = txts;
             txMeta.hasTimestamp = true;
-            txMeta.flags = 0;
+            txMeta.flags = StreamTxMeta::StartOfBurst;
             stream->Transmit(rxSamples, samplesRead, &txMeta);
         }
 

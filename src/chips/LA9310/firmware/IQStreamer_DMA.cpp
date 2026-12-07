@@ -1,0 +1,135 @@
+#include "IQStreamer_DMA.h"
+
+#include "comms/DMA_Buffer.h"
+#include "comms/PCIe/LA9310_PCIe.h"
+#include "chips/LA9310/firmware/m4_events.h"
+
+#include <cassert>
+#include <cstdint>
+#include <chrono>
+#include <vector>
+#include <string>
+#include <cstring>
+
+#ifdef __unix__
+    #include <unistd.h>
+    #include <fcntl.h>
+    #include <poll.h>
+    #include <sys/mman.h>
+    #include <sys/ioctl.h>
+#endif
+
+using namespace std::literals::string_literals;
+using namespace std;
+
+namespace lime {
+
+IQStreamer_DMA::IQStreamer_DMA(DMA_Dir dir,
+    volatile vspa_dma_hif_t* dma_hif,
+    volatile vspa_regs* csr,
+    std::shared_ptr<LA9310_PCIe> pcie,
+    volatile dma_tcd_fifo_t* output_blocks)
+    : dma_hif(dma_hif)
+    , output_blocks(output_blocks)
+    , csr(csr)
+    , pcie(pcie)
+    , dir(dir)
+{
+    assert(csr);
+    assert(dma_hif);
+    htv_tcd_pending_flag_mask = dma_hif->htv_tcd_pending_flag_mask;
+}
+
+IQStreamer_DMA::~IQStreamer_DMA()
+{
+}
+
+OpStatus IQStreamer_DMA::Enable(bool enabled, bool loop_table)
+{
+    assert(dma_hif);
+    return OpStatus::Success;
+}
+
+IQStreamer_DMA::State IQStreamer_DMA::GetCounters()
+{
+    IQStreamer_DMA::State dma{};
+    dma.transfersCompleted = dma_hif->tcd_table.done & 0xFFFFFFFF;
+    return dma;
+}
+
+dma_tcd_t IQStreamer_DMA::GetOutputBlock(uint32_t index) const
+{
+    assert(output_blocks);
+    // VSPA appends an output block for every completed transfer, and fills in the next slot
+    // while its transfer is in progress, so slots of completed transfers are stable until the fifo wraps around.
+    volatile const dma_tcd_t* item = &output_blocks->items[index & MFIFO_SIZE_MASK];
+    dma_tcd_t block;
+    block.timestamp_lsb = item->timestamp_lsb;
+    block.timestamp_msb = item->timestamp_msb;
+    block.la9310_mem_address = item->la9310_mem_address;
+    block.size = item->size;
+    block.flags = item->flags;
+    return block;
+}
+
+OpStatus IQStreamer_DMA::Wait()
+{
+    const uint32_t event = dir == DMA_Dir::DMA_FROM_DEVICE ? M4_EVENT::VSPA_DDR_WRITE_DONE : M4_EVENT::VSPA_DDR_READ_DONE;
+    // The driver consumes the event when the wait returns. Don't ClearEvents() after it, that would discard events that
+    // arrived in the meantime.
+    return pcie->WaitEvent(event, chrono::milliseconds(500));
+}
+
+std::string IQStreamer_DMA::GetName() const
+{
+    return "IQStreamer_DMA";
+}
+
+OpStatus IQStreamer_DMA::SubmitTransfer(DMA_Buffer buffer, size_t size, uint64_t timestamp, uint32_t flags)
+{
+    if (size == 0)
+        return OpStatus::InvalidValue;
+
+    auto t1 = std::chrono::high_resolution_clock::now();
+    auto t2 = t1;
+
+    chrono::milliseconds timeout(1000);
+    int fifo_size = tcd_fifo_size(&dma_hif->tcd_table);
+    while (fifo_size == MFIFO_SIZE && (t2 - t1) < timeout)
+    {
+        fifo_size = tcd_fifo_size(&dma_hif->tcd_table);
+        t2 = std::chrono::high_resolution_clock::now();
+    }
+    if (t2 - t1 > timeout)
+    {
+        printf("submit timeout\n");
+        return OpStatus::Timeout;
+    }
+
+    volatile dma_tcd_t* tcd = tcd_fifo_back(&dma_hif->tcd_table);
+    tcd->la9310_mem_address = buffer.endpoint_pa();
+    assert(size <= buffer.size());
+    tcd->timestamp_lsb = timestamp & 0xFFFFFFFF;
+    tcd->timestamp_msb = (timestamp >> 32) & 0xFFFFFFFF;
+    tcd->flags = flags;
+    tcd->size = size;
+    tcd_fifo_push(&dma_hif->tcd_table);
+    if (fifo_size < 8)
+    {
+        // Only need to signal TCD insertion if the FIFO is empty, i.e for the initial start.
+        // after that data transfers are self perpetuating as long as FIFO doesn't become empty.
+        // Signaling each TCD insertion is fine, but that makes VSPA go each time, such superfuluos
+        // waking up can affect data processing pacing.
+        return htv_signal(htv_tcd_pending_flag_mask);
+    }
+    else
+        return OpStatus::Success;
+}
+
+OpStatus IQStreamer_DMA::htv_signal(uint32_t mask)
+{
+    csr->host_vcpu_flags0 = mask; // bit writes to flags get OR'ed, can be cleared only by VCPU
+    return OpStatus::Success;
+}
+
+} // namespace lime

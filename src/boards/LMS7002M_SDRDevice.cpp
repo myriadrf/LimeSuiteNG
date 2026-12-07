@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "LMS7002M_SDRDevice.h"
 
 #include "FPGA/FPGA_common.h"
@@ -18,46 +19,6 @@ using namespace std::literals::string_literals;
 
 namespace lime {
 using namespace lime::LMS7002MCSR_Data;
-
-#ifdef NEW_GAIN_BEHAVIOUR
-constexpr static int MAXIMUM_GAIN_VALUE = 62; // Gain table size
-// clang-format off
-// LNA table
-constexpr static std::array<unsigned int, MAXIMUM_GAIN_VALUE> LNATable = {
-    0,  0,  0,  1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  5,
-    5,  5,  6,  6,  6,  7,  7,  7,  8,  9,  10, 11, 11, 11, 11, 11,
-    11, 11, 11, 11, 11, 11, 11, 11, 12, 13, 14, 14, 14, 14, 14, 14,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14
-};
-// PGA table
-constexpr static std::array<unsigned int, MAXIMUM_GAIN_VALUE> PGATable = {
-    0,  1,  2,  0,  1,  2,  0,  1,  2,  0,  1,  2,  0,  1,  2,  0,
-    1,  2,  0,  1,  2,  0,  1,  2,  0,  0,  0,  0,  1,  2,  3,  4,
-    5,  6,  7,  8,  9,  10, 11, 12, 12, 12, 12, 13, 14, 15, 16, 17,
-    18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-};
-// clang-format on
-#else
-constexpr static int MAXIMUM_GAIN_VALUE = 74;
-// clang-format off
-// LNA table
-constexpr static std::array<unsigned int, MAXIMUM_GAIN_VALUE> LNATable = {
-    0,  0,  0,  1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  5,
-    5,  5,  6,  6,  6,  7,  7,  7,  8,  9,  10, 11, 11, 11, 11, 11,
-    11, 11, 11, 11, 11, 11, 11, 11, 12, 13, 14, 14, 14, 14, 14, 14,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14
-};
-// PGA table
-constexpr static std::array<unsigned int, MAXIMUM_GAIN_VALUE> PGATable = {
-    0,  1,  2,  0,  1,  2,  0,  1,  2,  0,  1,  2,  0,  1,  2,  0,
-    1,  2,  0,  1,  2,  0,  1,  2,  0,  0,  0,  0,  1,  2,  3,  4,
-    5,  6,  7,  8,  9,  10, 11, 12, 12, 12, 12, 4,  5,  6,  7,  8,
-    9,  10, 11, 12, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
-    22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-};
-// clang-format on
-#endif
 
 LMS7002M_SDRDevice::LMS7002M_SDRDevice()
     : mCallback_logMessage(nullptr)
@@ -97,13 +58,23 @@ OpStatus LMS7002M_SDRDevice::Reset()
     return OpStatus::Success;
 }
 
-OpStatus LMS7002M_SDRDevice::GetGPSLock(GPS_Lock* status)
+OpStatus LMS7002M_SDRDevice::GetGPSLock(GPS::Status* status)
 {
+    assert(mFPGA);
     uint16_t regValue = mFPGA->ReadRegister(0x114);
-    status->glonass = static_cast<GPS_Lock::LockStatus>((regValue >> 0) & 0x3);
-    status->gps = static_cast<GPS_Lock::LockStatus>((regValue >> 4) & 0x3);
-    status->beidou = static_cast<GPS_Lock::LockStatus>((regValue >> 8) & 0x3);
-    status->galileo = static_cast<GPS_Lock::LockStatus>((regValue >> 12) & 0x3);
+
+    GPS::Status temp;
+    temp.fixType = ((regValue >> 0) & 0x3); // glonass
+    temp.fixType = std::max(temp.fixType, uint8_t((regValue >> 4) & 0x3)); // gps
+    temp.fixType = std::max(temp.fixType, uint8_t((regValue >> 8) & 0x3)); // beidou
+    temp.fixType = std::max(temp.fixType, uint8_t((regValue >> 12) & 0x3)); // galileo
+
+    if (temp.fixType > 1)
+        temp.fixQuality = 1;
+
+    if (status)
+        *status = temp;
+
     // TODO: not all boards have GPS
     return OpStatus::Success;
 }
@@ -409,63 +380,6 @@ void LMS7002M_SDRDevice::StreamDestroy(uint8_t moduleIndex)
     mStreamers.at(moduleIndex).reset();
 }
 
-uint32_t LMS7002M_SDRDevice::StreamRx(
-    uint8_t moduleIndex, complex32f_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LMS7002M_SDRDevice::StreamRx(
-    uint8_t moduleIndex, complex16_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LMS7002M_SDRDevice::StreamRx(
-    uint8_t moduleIndex, complex12_t* const* dest, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamRx(dest, count, meta, timeout);
-}
-
-uint32_t LMS7002M_SDRDevice::StreamTx(uint8_t moduleIndex,
-    const complex32f_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamTx(samples, count, meta, timeout);
-}
-
-uint32_t LMS7002M_SDRDevice::StreamTx(uint8_t moduleIndex,
-    const complex16_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamTx(samples, count, meta, timeout);
-}
-
-uint32_t LMS7002M_SDRDevice::StreamTx(uint8_t moduleIndex,
-    const complex12_t* const* samples,
-    uint32_t count,
-    const StreamMeta* meta,
-    std::chrono::microseconds timeout)
-{
-    if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
-        return 0;
-    return mStreamers.at(moduleIndex)->StreamTx(samples, count, meta, timeout);
-}
-
 void LMS7002M_SDRDevice::StreamStatus(uint8_t moduleIndex, StreamStats* rx, StreamStats* tx)
 {
     if (moduleIndex >= mStreamers.size() || !mStreamers[moduleIndex])
@@ -503,7 +417,7 @@ OpStatus LMS7002M_SDRDevice::SetGain(uint8_t moduleIndex, TRXDir direction, uint
         if (TRXDir::Tx == direction)
             return SetGenericTxGain(*device, enumChannel, value);
         else
-            return SetGenericRxGain(*device, enumChannel, value);
+            return device->SetGenericRxGain_dB(value, enumChannel);
     }
 }
 
@@ -511,45 +425,6 @@ OpStatus LMS7002M_SDRDevice::SetGenericTxGain(lime::LMS7002M& chip, LMS7002M::Ch
 {
     LMS7002M::ChannelScope scope(&chip, channel);
     return chip.SetTRFPAD_dB(value, channel);
-}
-
-OpStatus LMS7002M_SDRDevice::SetGenericRxGain(lime::LMS7002M& chip, LMS7002M::Channel channel, double value)
-{
-    LMS7002M::ChannelScope scope(&chip, channel);
-    value = std::clamp(static_cast<int>(value + 12), 0, MAXIMUM_GAIN_VALUE - 1);
-
-    unsigned int lna = LNATable.at(std::lround(value));
-    unsigned int pga = PGATable.at(std::lround(value));
-
-    unsigned int tia = 0;
-#ifdef NEW_GAIN_BEHAVIOUR
-    if (value > 0)
-    {
-        tia = 1;
-    }
-#else
-    // TIA table
-    if (value > 51)
-    {
-        tia = 2;
-    }
-    else if (value > 42)
-    {
-        tia = 1;
-    }
-#endif
-    int rcc_ctl_pga_rbb = (430 * (pow(0.65, pga / 10.0)) - 110.35) / 20.4516 + 16; // From data sheet
-
-    // TODO: optimize into single write batch
-    if ((chip.Modify_SPI_Reg_bits(LMS7002MCSR::G_LNA_RFE, lna + 1) != OpStatus::Success) ||
-        (chip.Modify_SPI_Reg_bits(LMS7002MCSR::G_TIA_RFE, tia + 1) != OpStatus::Success) ||
-        (chip.Modify_SPI_Reg_bits(LMS7002MCSR::G_PGA_RBB, pga) != OpStatus::Success) ||
-        (chip.Modify_SPI_Reg_bits(LMS7002MCSR::RCC_CTL_PGA_RBB, rcc_ctl_pga_rbb) != OpStatus::Success))
-    {
-        return OpStatus::IOFailure;
-    }
-
-    return OpStatus::Success;
 }
 
 OpStatus LMS7002M_SDRDevice::GetGain(uint8_t moduleIndex, TRXDir direction, uint8_t channel, eGainTypes gain, double& value)
@@ -585,25 +460,14 @@ OpStatus LMS7002M_SDRDevice::GetGain(uint8_t moduleIndex, TRXDir direction, uint
         return OpStatus::Error;
     case eGainTypes::UNKNOWN:
     default:
-#ifdef NEW_GAIN_BEHAVIOUR
         if (TRXDir::Tx == direction)
         {
             value = device->GetTRFPAD_dB(enumChannel);
         }
         else
         {
-            value = device->GetRFELNA_dB(enumChannel) + device->GetRBBPGA_dB(enumChannel);
+            value = device->GetGenericRxGain_dB(enumChannel);
         }
-#else
-        if (TRXDir::Tx == direction)
-        {
-            value = device->GetTRFPAD_dB(enumChannel) + device->GetTBBIAMP_dB(enumChannel);
-        }
-        else
-        {
-            value = device->GetRFELNA_dB(enumChannel) + device->GetRFETIA_dB(enumChannel) + device->GetRBBPGA_dB(enumChannel);
-        }
-#endif
         return OpStatus::Success;
     }
 }
@@ -807,6 +671,13 @@ void* LMS7002M_SDRDevice::GetInternalChip(uint32_t index)
     return mLMSChips.at(index).get();
 }
 
+IRFSOC* LMS7002M_SDRDevice::GetRFSOC(uint8_t moduleIndex)
+{
+    if (moduleIndex >= mLMSChips.size())
+        return nullptr;
+    return mLMSChips[moduleIndex].get();
+}
+
 uint64_t LMS7002M_SDRDevice::GetHardwareTimestamp(uint8_t moduleIndex)
 {
     if (moduleIndex >= mStreamers.size() || !mStreamers.at(moduleIndex))
@@ -982,8 +853,12 @@ OpStatus LMS7002M_SDRDevice::SetGFIR(uint8_t moduleIndex, TRXDir trx, uint8_t ch
     return status;
 }
 
-OpStatus LMS7002M_SDRDevice::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus LMS7002M_SDRDevice::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     return OpStatus::NotImplemented;
 }
@@ -1042,11 +917,13 @@ OpStatus LMS7002M_SDRDevice::UpdateFPGAInterfaceFrequency(LMS7002M& soc, FPGA& f
 
 int LMS7002M_SDRDevice::ReadFPGARegister(uint32_t address)
 {
+    assert(mFPGA);
     return mFPGA->ReadRegister(address);
 }
 
 OpStatus LMS7002M_SDRDevice::WriteFPGARegister(uint32_t address, uint32_t value)
 {
+    assert(mFPGA);
     return mFPGA->WriteRegister(address, value);
 }
 
@@ -1109,13 +986,8 @@ void LMS7002M_SDRDevice::SetGainInformationInDescriptor(RFSOCDescriptor& descrip
     descriptor.gainRange[TRXDir::Tx][eGainTypes::LoopbackPAD] = Range<double>(-4.3, 0);
     descriptor.gainRange[TRXDir::Tx][eGainTypes::IAMP] = Range<double>(-12, 12);
 
-#ifdef NEW_GAIN_BEHAVIOUR
     descriptor.gainRange[TRXDir::Rx][eGainTypes::UNKNOWN] = Range<double>(-12, 49);
-    descriptor.gainRange[TRXDir::Tx][eGainTypes::UNKNOWN] = Range<double>(0, 52);
-#else
-    descriptor.gainRange[TRXDir::Rx][eGainTypes::UNKNOWN] = Range<double>(-12, 61);
     descriptor.gainRange[TRXDir::Tx][eGainTypes::UNKNOWN] = descriptor.gainRange[TRXDir::Tx][eGainTypes::PAD];
-#endif
 }
 
 OpStatus LMS7002M_SDRDevice::LMS7002M_Configure(LMS7002M& chip, const SDRConfig& cfg)
@@ -1239,30 +1111,49 @@ OpStatus LMS7002M_SDRDevice::LMS7002LOConfigure(LMS7002M& chip, const SDRConfig&
             return status;
     }
 
-    const bool tddMode = cfg.channel[0].rx.centerFrequency == cfg.channel[0].tx.centerFrequency;
+    double rx_lo = 0;
+    if (cfg.channel[0].rx.enabled && cfg.channel[0].rx.centerFrequency > 0)
+        rx_lo = cfg.channel[0].rx.centerFrequency;
+    else if (cfg.channel[1].rx.enabled && cfg.channel[1].rx.centerFrequency > 0)
+        rx_lo = cfg.channel[1].rx.centerFrequency;
+
+    double tx_lo = 0;
+    if (cfg.channel[0].tx.enabled && cfg.channel[0].tx.centerFrequency > 0)
+        tx_lo = cfg.channel[0].tx.centerFrequency;
+    else if (cfg.channel[1].tx.enabled && cfg.channel[1].tx.centerFrequency > 0)
+        tx_lo = cfg.channel[1].tx.centerFrequency;
+
+    const bool tddMode = rx_lo == tx_lo;
     {
         // TODO: verify if every FPGA gateware has this
         // configure FPGA to do TDD switching
-        uint16_t reg000A = mFPGA->ReadRegister(0x000A);
-        reg000A &= ~(1 << 11);
-        if (tddMode)
-            reg000A |= (1 << 11);
-        mFPGA->WriteRegister(0x000A, reg000A);
+        if (mFPGA)
+        {
+            uint16_t reg000A = mFPGA->ReadRegister(0x000A);
+            reg000A &= ~(1 << 11);
+            if (tddMode)
+                reg000A |= (1 << 11);
+            mFPGA->WriteRegister(0x000A, reg000A);
+        }
     }
     // Rx PLL is not used in TDD mode
-    if (cfg.channel[0].rx.centerFrequency > 0)
+    if (rx_lo > 0)
     {
-        status = chip.SetFrequencySX(TRXDir::Rx, cfg.channel[0].rx.centerFrequency);
+        status = chip.SetFrequencySX(TRXDir::Rx, rx_lo);
         if (status != OpStatus::Success)
             return status;
     }
-    if (cfg.channel[0].tx.centerFrequency > 0)
+    if (tx_lo > 0)
     {
-        status = chip.SetFrequencySX(TRXDir::Tx, cfg.channel[0].tx.centerFrequency);
+        status = chip.SetFrequencySX(TRXDir::Tx, tx_lo);
         if (status != OpStatus::Success)
             return status;
     }
-    chip.EnableSXTDD(tddMode);
+    // LIME_TDD_OWN_SXR=1 (set by the plugin key devN_tdd_own_sxr): in TDD keep SXR running (it was tuned to rx_lo above)
+    // and do not feed the Rx mixer from SXT through the LO buffer.
+    const char* ownSxr = std::getenv("LIME_TDD_OWN_SXR");
+    const bool useOwnSxr = tddMode && ownSxr && ownSxr[0] == '1';
+    chip.EnableSXTDD(tddMode && !useOwnSxr);
     return status;
 }
 

@@ -1,5 +1,7 @@
+#include <cstdlib>
 #include "limesuiteng/LimePlugin.h"
-#include "gainTable.h"
+#include <array>
+#include <map>
 
 #include <algorithm>
 #include <cassert>
@@ -10,24 +12,29 @@
 #include <sstream>
 #include <string_view>
 #include <cinttypes>
+#include <cstdarg>
 
 #include "streaming/StreamComposite.h"
+#include "DeviceTreeNode.h"
+#include "interface/IRFTiming.h"
 
-#include "limesuiteng/LMS7002M.h"
+#include "limesuiteng/IRFSOC.h"
+#include "limesuiteng/IRFChannel.h"
+#include "limesuiteng/IGainStage.h"
 #include "limesuiteng/DeviceHandle.h"
 #include "limesuiteng/DeviceRegistry.h"
 #include "limesuiteng/StreamConfig.h"
 #include "limesuiteng/SDRDescriptor.h"
-#include "chips/LMS7002M/LMS7002MCSR_Data.h"
+#include "limesuiteng/ToString.h"
 #include "protocols/LMSBoards.h"
 
 #ifdef _MSC_VER
     #define strncasecmp _strnicmp
     #define strcasecmp _stricmp
+    #define setenv(name, value, overwrite) _putenv_s(name, value)
 #endif
 
 using namespace lime;
-using namespace lime::LMS7002MCSR_Data;
 using namespace std;
 
 static constexpr int LIME_MAX_UNIQUE_DEVICES = 16;
@@ -193,46 +200,73 @@ bool OnStreamStatusChange(bool isTx, const StreamStats* s, void* userData)
     return false;
 }
 
+/// @brief Finds a gain stage of a chip channel by its name.
+/// @return The gain stage, or nullptr if the device, its chip or channel does not have it.
+static IGainStage* FindGainStage(SDRDevice* device, uint8_t chipIndex, TRXDir dir, uint8_t channel, std::string_view name)
+{
+    IRFSOC* chip = device->GetRFSOC(chipIndex);
+    if (!chip)
+        return nullptr;
+    IRFChannel* rfChannel = chip->GetChannel(dir, channel);
+    if (!rfChannel)
+        return nullptr;
+    for (uint8_t i = 0; i < rfChannel->GetGainStageCount(); ++i)
+    {
+        IGainStage* stage = rfChannel->GetGainStage(i);
+        if (stage && stage->GetName() == name)
+            return stage;
+    }
+    return nullptr;
+}
+
+/// @brief Sets the gain of the named gain stage, logging an error if it fails.
+static void SetGainStage(SDRDevice* device, uint8_t chipIndex, TRXDir dir, uint8_t channel, std::string_view name, double value_dB)
+{
+    IGainStage* stage = FindGainStage(device, chipIndex, dir, channel, name);
+    if (!stage)
+    {
+        Log(LogLevel::Error,
+            "chip%i %s ch%i has no %.*s gain stage",
+            chipIndex,
+            ToString(dir).c_str(),
+            channel,
+            static_cast<int>(name.size()),
+            name.data());
+        return;
+    }
+    if (stage->SetValue(value_dB) != OpStatus::Success)
+        Log(LogLevel::Error,
+            "chip%i %s ch%i failed to set %.*s gain",
+            chipIndex,
+            ToString(dir).c_str(),
+            channel,
+            static_cast<int>(name.size()),
+            name.data());
+}
+
+// The gains are set with the RF SoC "Generic" gain stage, which distributes the overall channel gain between its stages.
 //min gain 0
 //max gain ~70-76 (higher will probably degrade signal quality to much)
 void LimePlugin_SetTxGain(LimePluginContext* context, double gain, int channel_num)
 {
-    int row = std::clamp(static_cast<int>(gain), 0, static_cast<int>(txGainTable.size() - 1));
-
     std::lock_guard<std::mutex> lk(gainsMutex);
 
     SDRDevice* device = context->txChannels[channel_num].parent->device;
-    LMS7002M* chip = static_cast<LMS7002M*>(device->GetInternalChip(context->txChannels[channel_num].parent->chipIndex));
-    chip->Modify_SPI_Reg_bits(MAC, context->txChannels[channel_num].chipChannel + 1);
-    chip->Modify_SPI_Reg_bits(LOSS_MAIN_TXPAD_TRF, txGainTable[row].main);
-    chip->Modify_SPI_Reg_bits(LOSS_LIN_TXPAD_TRF, txGainTable[row].lin);
-    chip->Modify_SPI_Reg_bits(MAC, 1);
-    Log(LogLevel::Debug,
-        "chip%i ch%i Tx gain set MAIN:%i, LIN:%i",
-        context->txChannels[channel_num].parent->chipIndex,
-        context->txChannels[channel_num].chipChannel,
-        txGainTable[row].main,
-        txGainTable[row].lin);
+    const uint8_t chipIndex = context->txChannels[channel_num].parent->chipIndex;
+    const uint8_t chipChannel = context->txChannels[channel_num].chipChannel;
+    SetGainStage(device, chipIndex, TRXDir::Tx, chipChannel, "Generic"sv, gain);
+    Log(LogLevel::Debug, "chip%i ch%i Tx gain set: %g dB", chipIndex, chipChannel, gain);
 }
 
 void LimePlugin_SetRxGain(LimePluginContext* context, double gain, int channel_num)
 {
-    int row = std::clamp(static_cast<int>(gain), 0, static_cast<int>(rxGainTable.size() - 1));
-
     std::lock_guard<std::mutex> lk(gainsMutex);
 
     SDRDevice* device = context->rxChannels[channel_num].parent->device;
-    LMS7002M* chip = static_cast<LMS7002M*>(device->GetInternalChip(context->rxChannels[channel_num].parent->chipIndex));
-    chip->Modify_SPI_Reg_bits(MAC, context->rxChannels[channel_num].chipChannel + 1);
-    chip->Modify_SPI_Reg_bits(G_LNA_RFE, rxGainTable[row].lna);
-    chip->Modify_SPI_Reg_bits(G_PGA_RBB, rxGainTable[row].pga);
-    chip->Modify_SPI_Reg_bits(MAC, 1);
-    Log(LogLevel::Debug,
-        "chip%i ch%i Rx gain set LNA:%i, PGA:%i",
-        context->rxChannels[channel_num].parent->chipIndex,
-        context->rxChannels[channel_num].chipChannel,
-        rxGainTable[row].lna,
-        rxGainTable[row].pga);
+    const uint8_t chipIndex = context->rxChannels[channel_num].parent->chipIndex;
+    const uint8_t chipChannel = context->rxChannels[channel_num].chipChannel;
+    SetGainStage(device, chipIndex, TRXDir::Rx, chipChannel, "Generic"sv, gain);
+    Log(LogLevel::Debug, "chip%i ch%i Rx gain set: %g dB", chipIndex, chipChannel, gain);
 }
 
 static void ConfigGains(
@@ -493,7 +527,12 @@ static OpStatus LoadDevicesConfigurationFile(LimePluginContext* context)
         if (node.configInputs.iniFilename.empty())
             continue;
 
-        LMS7002M* chip = static_cast<LMS7002M*>(node.device->GetInternalChip(node.chipIndex));
+        IRFSOC* chip = node.device->GetRFSOC(node.chipIndex);
+        if (!chip)
+        {
+            Log(LogLevel::Error, "dev%" PRIuPTR " chip%i RF SoC not available", i, node.chipIndex);
+            return OpStatus::Error;
+        }
 
         std::string configFilepath;
         if (node.configInputs.iniFilename[0] != '/') // is not global path
@@ -599,6 +638,19 @@ static void GatherDirectionalSettings(LimeSettingsProvider* settings, Directiona
 
 static void GatherConfigSettings(ConfigSettings* param, LimeSettingsProvider* settings, const char* prefix)
 {
+    GetSetting(settings, &param->referenceClockFreq, "%s_reference_clock", prefix);
+    std::string refClkSource;
+    GetSetting(settings, &refClkSource, "%s_reference_clock_source", prefix);
+    if (refClkSource == "internal")
+        param->referenceClockSource = 0;
+    else if (refClkSource == "external")
+        param->referenceClockSource = 1;
+    else
+    {
+        if (!refClkSource.empty())
+            Log(LogLevel::Warning, "Unknown value of reference clock source (%s), defaulting to 'internal'", refClkSource.c_str());
+        param->referenceClockSource = 0;
+    }
     GetSetting(settings, &param->iniFilename, "%s_ini", prefix);
     GetSetting(settings, &param->lpfBandwidthScale, "%s_lpf_bandwidth_scale", prefix);
     GetSetting(settings, &param->maxChannelsToUse, "%s_max_channels_to_use", prefix);
@@ -625,12 +677,166 @@ static void GatherConfigSettings(ConfigSettings* param, LimeSettingsProvider* se
         }
     }
     GetSetting(settings, &param->syncPPS, "%s_syncPPS", prefix);
+    GetSetting(settings, &param->rxPacketsInBatch, "%s_rx_packets_in_batch", prefix);
+    GetSetting(settings, &param->txPacketsInBatch, "%s_tx_packets_in_batch", prefix);
 
     char dirPrefix[32];
     std::snprintf(dirPrefix, sizeof(dirPrefix), "%s_rx", prefix);
     GatherDirectionalSettings(settings, &param->rx, dirPrefix);
     std::snprintf(dirPrefix, sizeof(dirPrefix), "%s_tx", prefix);
     GatherDirectionalSettings(settings, &param->tx, dirPrefix);
+}
+
+// Fixed DC / IQ imbalance corrections per device node, from devN_{rx,tx}_dc_i/_q (analog DC DAC codes) and
+// devN_{rx,tx}_iq_gain_db/_iq_phase_deg (digital IQ correction), applied right after Configure(). Kept here instead
+// of in DirectionalSettings so that the public plugin structs (compiled into applications) do not change.
+struct FixedCorrection {
+    bool dcSet{ false };
+    double dcI{ 0 }, dcQ{ 0 };
+    bool iqSet{ false };
+    double gainDb{ 0 }, phaseDeg{ 0 };
+};
+static std::map<int, std::array<FixedCorrection, 2>> fixedCorrections; // [dev index][0 = rx, 1 = tx]
+
+static void GatherFixedCorrections(LimeSettingsProvider* settings, int devIndex)
+{
+    for (int d = 0; d < 2; ++d)
+    {
+        const char* dir = d == 0 ? "rx" : "tx";
+        FixedCorrection c;
+        const bool hasI = GetSetting(settings, &c.dcI, "dev%i_%s_dc_i", devIndex, dir);
+        const bool hasQ = GetSetting(settings, &c.dcQ, "dev%i_%s_dc_q", devIndex, dir);
+        c.dcSet = hasI || hasQ;
+        const bool hasG = GetSetting(settings, &c.gainDb, "dev%i_%s_iq_gain_db", devIndex, dir);
+        const bool hasP = GetSetting(settings, &c.phaseDeg, "dev%i_%s_iq_phase_deg", devIndex, dir);
+        c.iqSet = hasG || hasP;
+        fixedCorrections[devIndex][d] = c;
+    }
+    std::string unused;
+    if (GetSetting(settings, &unused, "dev%i_calibration", devIndex))
+        Log(LogLevel::Warning,
+            "dev%i_calibration is not a valid key and is ignored; use dev%i_rx_calibration / dev%i_tx_calibration",
+            devIndex,
+            devIndex,
+            devIndex);
+}
+
+static void FindRFTimingNodes(const std::shared_ptr<DeviceTreeNode>& node, std::vector<IRFTiming*>& timings)
+{
+    if (!node)
+        return;
+    if (node->moduleClass == IRFTiming::DeviceTreeClass && node->module)
+        timings.push_back(static_cast<IRFTiming*>(node->module));
+    for (const auto& child : node->children)
+        FindRFTimingNodes(child, timings);
+}
+
+static std::string JoinRFTimingTriggers(const std::vector<std::string>& values)
+{
+    std::string text;
+    for (const std::string& value : values)
+        text += (text.empty() ? "" : ", ") + value;
+    return text;
+}
+
+struct RFTimingSetting {
+    IRFTiming* timing{ nullptr };
+    IRFTiming::ControlDescriptor desc;
+    bool hasStart{ false }, hasEnd{ false }, hasStartAction{ false }, hasEndAction{ false };
+    double startOffset{ 0 }, endOffset{ 0 };
+    std::string startAction, endAction;
+};
+static std::map<int, std::vector<RFTimingSetting>> rfTimingSettings; // [dev index]
+
+static void GatherRFTimingSettings(LimeSettingsProvider* settings, int devIndex, SDRDevice* device)
+{
+    std::vector<RFTimingSetting>& timingcache = rfTimingSettings[devIndex];
+    timingcache.clear();
+    std::vector<IRFTiming*> timings;
+    FindRFTimingNodes(device->GetDescriptor().socTree, timings);
+    for (IRFTiming* timing : timings)
+    {
+        const char* dir = timing->GetDirection() == TRXDir::Rx ? "rx" : "tx";
+        for (const IRFTiming::ControlDescriptor& desc : timing->GetControls())
+        {
+            const char* name = desc.name.c_str();
+            RFTimingSetting s;
+            s.hasStart = GetSetting(settings, &s.startOffset, "dev%i_%s_timing_%s_start", devIndex, dir, name);
+            s.hasEnd = GetSetting(settings, &s.endOffset, "dev%i_%s_timing_%s_end", devIndex, dir, name);
+            s.hasStartAction = GetSetting(settings, &s.startAction, "dev%i_%s_timing_%s_start_action", devIndex, dir, name);
+            s.hasEndAction = GetSetting(settings, &s.endAction, "dev%i_%s_timing_%s_end_action", devIndex, dir, name);
+            if (!s.hasStart && !s.hasEnd && !s.hasStartAction && !s.hasEndAction)
+                continue;
+            s.timing = timing;
+            s.desc = desc;
+            timingcache.push_back(std::move(s));
+        }
+    }
+}
+
+static void ApplyRFTimingSettings(int devIndex)
+{
+    const auto iter = rfTimingSettings.find(devIndex);
+    if (iter == rfTimingSettings.end())
+        return;
+    for (const RFTimingSetting& s : iter->second)
+    {
+        IRFTiming* timing = s.timing;
+        const IRFTiming::ControlDescriptor& desc = s.desc;
+        const char* dir = timing->GetDirection() == TRXDir::Rx ? "rx" : "tx";
+        const char* name = desc.name.c_str();
+
+        IRFTiming::Control control;
+        OpStatus status = timing->GetControl(desc.name, control);
+        if (status != OpStatus::Success)
+        {
+            Log(LogLevel::Error, "dev%i %s timing %s: not available (%s)", devIndex, dir, name, ToString(status).c_str());
+            continue;
+        }
+
+        if (s.hasStart)
+            control.start.offset = static_cast<int32_t>(std::lround(s.startOffset));
+        if (s.hasEnd)
+            control.end.offset = static_cast<int32_t>(std::lround(s.endOffset));
+        if (desc.sharedOffset && s.hasStart != s.hasEnd)
+            control.start.offset = control.end.offset = s.hasStart ? control.start.offset : control.end.offset;
+
+        if ((s.hasStartAction || s.hasEndAction) && !desc.configurableTriggers)
+            Log(LogLevel::Warning, "dev%i %s timing %s: actions are fixed by the device, ignoring them", devIndex, dir, name);
+        if (s.hasStartAction)
+            control.start.trigger = s.startAction;
+        if (s.hasEndAction)
+            control.end.trigger = s.endAction;
+
+        status = timing->SetControl(desc.name, control);
+        if (status != OpStatus::Success)
+        {
+            Log(LogLevel::Error,
+                "dev%i %s timing %s: start %i (%s), end %i (%s) failed (%s), offset range [%i, %i], actions (%s)",
+                devIndex,
+                dir,
+                name,
+                control.start.offset,
+                control.start.trigger.c_str(),
+                control.end.offset,
+                control.end.trigger.c_str(),
+                ToString(status).c_str(),
+                desc.offsetRange.min,
+                desc.offsetRange.max,
+                JoinRFTimingTriggers(desc.triggerValues).c_str());
+            continue;
+        }
+        timing->GetControl(desc.name, control);
+        Log(LogLevel::Info,
+            "dev%i %s timing %s: start %i (%s), end %i (%s)",
+            devIndex,
+            dir,
+            name,
+            control.start.offset,
+            control.start.trigger.c_str(),
+            control.end.offset,
+            control.end.trigger.c_str());
+    }
 }
 
 static void GatherDeviceTreeNodeSettings(LimePluginContext* context, LimeSettingsProvider* settings)
@@ -644,6 +850,7 @@ static void GatherDeviceTreeNodeSettings(LimePluginContext* context, LimeSetting
         GetSetting(settings, &dev.chipIndex, "%s_chip_index", devPrefix);
 
         GatherConfigSettings(&dev.configInputs, settings, devPrefix);
+        GatherFixedCorrections(settings, i);
         ParseFPGARegistersWrites(context, i);
     }
 }
@@ -754,6 +961,11 @@ static OpStatus TransferSettingsToDevicesConfig(std::vector<DevNode>& nodes, Lim
             continue;
         node.devIndex = i;
         node.assignedToPort = false;
+
+        if (node.configInputs.referenceClockFreq != 0)
+            node.config.referenceClockFreq = node.configInputs.referenceClockFreq;
+        node.config.referenceClockSource = node.configInputs.referenceClockSource;
+
         for (int ch = 0; ch < node.configInputs.maxChannelsToUse; ++ch)
         {
             OpStatus status = TransferDeviceDirectionalSettings(node, node.configInputs.rx, node.config.channel[ch].rx, TRXDir::Rx);
@@ -764,6 +976,17 @@ static OpStatus TransferSettingsToDevicesConfig(std::vector<DevNode>& nodes, Lim
                 return status;
         }
 
+        // devN_tdd_own_sxr = 1: in TDD (Rx LO == Tx LO) keep the own Rx synthesizer (SXR) running instead of feeding the
+        // Rx mixer from SXT through the LO buffer (LOCH_T2RBUF). On the LimeSDR-Micro at 3.6 GHz that buffer gives a poor
+        // Rx quadrature (Q branch 14-18 dB below I, image about 0 dBc). Passed to LMS7002LOConfigure() via
+        // LIME_TDD_OWN_SXR, so the public plugin structs do not change.
+        int ownSxr = 0;
+        if (GetSetting(settings, &ownSxr, "dev%i_tdd_own_sxr", node.devIndex) && ownSxr)
+        {
+            setenv("LIME_TDD_OWN_SXR", "1", 1);
+            Log(LogLevel::Info, "dev%i: TDD with own Rx synthesizer (dev%i_tdd_own_sxr = 1)", node.devIndex, node.devIndex);
+        }
+
         for (int ch = 0; ch < 2; ++ch)
         {
             double dac = 0;
@@ -771,6 +994,11 @@ static OpStatus TransferSettingsToDevicesConfig(std::vector<DevNode>& nodes, Lim
             {
                 node.config.channel[ch].tx.gain[lime::eGainTypes::PA] = dac;
             }
+            double gain = 0;
+            if (GetSetting(settings, &gain, "dev%i_ch%i_iamp", node.devIndex, ch))
+                node.config.channel[ch].tx.gain[lime::eGainTypes::IAMP] = gain;
+            if (GetSetting(settings, &gain, "dev%i_ch%i_tia", node.devIndex, ch))
+                node.config.channel[ch].tx.gain[lime::eGainTypes::TIA] = gain;
         }
     }
     return OpStatus::Success;
@@ -817,8 +1045,14 @@ int LimePlugin_Init(LimePluginContext* context, lime::SDRDevice::LogCallbackType
         if (LoadDevicesConfigurationFile(context) != OpStatus::Success)
             return -1;
 
-        if (TransferSettingsToDevicesConfig(context->rfdev, configProvider) != OpStatus::Success)
-            return -1;
+        TransferSettingsToDevicesConfig(context->rfdev, configProvider);
+
+        for (size_t i = 0; i < context->rfdev.size(); ++i)
+        {
+            const DevNode& node = context->rfdev[i];
+            if (node.device != nullptr)
+                GatherRFTimingSettings(configProvider, static_cast<int>(i), node.device);
+        }
     } catch (std::logic_error& e)
     {
         fprintf(stderr, "Logic error: %s", e.what());
@@ -898,6 +1132,7 @@ static void TransferRuntimeParametersToConfig(
             trxConfig.gfir.bandwidth = params.bandwidth[i];
         trxConfig.lpf = params.bandwidth[i];
         trxConfig.lpf *= channelMap[i].parent->configInputs.lpfBandwidthScale;
+        trxConfig.gain[eGainTypes::GENERIC] = params.gain[i];
 
         const int chipIndex = channelMap[i].parent->chipIndex;
         const auto& desc = channelMap[i].parent->device->GetDescriptor().rfSOC[chipIndex];
@@ -952,8 +1187,8 @@ OpStatus ConfigureStreaming(LimePluginContext* context, const LimeRuntimeParamet
         streamCfg.extraConfig.negateQ = port.configInputs.double_freq_conversion_to_lower_side;
         streamCfg.extraConfig.waitPPS = port.configInputs.syncPPS;
         streamCfg.extraConfig.rx.samplesInPacket = 0;
-        streamCfg.extraConfig.rx.packetsInBatch = 0;
-        streamCfg.extraConfig.tx.packetsInBatch = 0;
+        streamCfg.extraConfig.rx.packetsInBatch = port.configInputs.rxPacketsInBatch;
+        streamCfg.extraConfig.tx.packetsInBatch = port.configInputs.txPacketsInBatch;
         streamCfg.extraConfig.tx.samplesInPacket = 0;
         streamCfg.statusCallback = OnStreamStatusChange;
         streamCfg.userData = static_cast<void*>(&portStreamStates[p]);
@@ -1021,8 +1256,8 @@ OpStatus ConfigureStreaming(LimePluginContext* context, const LimeRuntimeParamet
             streamCfg.extraConfig.negateQ = port.configInputs.double_freq_conversion_to_lower_side;
             streamCfg.extraConfig.waitPPS = port.configInputs.syncPPS;
             streamCfg.extraConfig.rx.samplesInPacket = 0;
-            streamCfg.extraConfig.rx.packetsInBatch = 0;
-            streamCfg.extraConfig.tx.packetsInBatch = 0;
+            streamCfg.extraConfig.rx.packetsInBatch = port.configInputs.rxPacketsInBatch;
+            streamCfg.extraConfig.tx.packetsInBatch = port.configInputs.txPacketsInBatch;
             streamCfg.extraConfig.tx.samplesInPacket = 0;
 
             streamCfg.channels[TRXDir::Rx].push_back(0);
@@ -1123,6 +1358,39 @@ int LimePlugin_Setup(LimePluginContext* context, const LimeRuntimeParameters* pa
                 OpStatus status = node.device->Configure(node.config, node.chipIndex);
                 if (status != OpStatus::Success)
                     return -1;
+                const auto fc = fixedCorrections.find(static_cast<int>(i));
+                if (fc != fixedCorrections.end())
+                {
+                    for (int d = 0; d < 2; ++d)
+                    {
+                        const FixedCorrection& c = fc->second[d];
+                        const TRXDir dir = d == 0 ? TRXDir::Rx : TRXDir::Tx;
+                        const char* dname = d == 0 ? "rx" : "tx";
+                        if (c.dcSet)
+                        {
+                            OpStatus st = node.device->SetDCOffset(node.chipIndex, dir, 0, complex64f_t(c.dcI, c.dcQ));
+                            Log(st == OpStatus::Success ? LogLevel::Info : LogLevel::Error,
+                                "dev%" PRIuPTR " %s DC correction I=%g Q=%g: %s",
+                                i,
+                                dname,
+                                c.dcI,
+                                c.dcQ,
+                                st == OpStatus::Success ? "ok" : "failed");
+                        }
+                        if (c.iqSet)
+                        {
+                            OpStatus st = node.device->SetIQBalance(node.chipIndex, dir, 0, complex64f_t(c.gainDb, c.phaseDeg));
+                            Log(st == OpStatus::Success ? LogLevel::Info : LogLevel::Error,
+                                "dev%" PRIuPTR " %s IQ correction gain=%g dB phase=%g deg: %s",
+                                i,
+                                dname,
+                                c.gainDb,
+                                c.phaseDeg,
+                                st == OpStatus::Success ? "ok" : "failed");
+                        }
+                    }
+                }
+                ApplyRFTimingSettings(static_cast<int>(i));
             } catch (...)
             {
                 return -1;

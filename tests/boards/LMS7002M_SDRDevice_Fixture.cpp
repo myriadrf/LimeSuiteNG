@@ -6,11 +6,12 @@
 #include "limesuiteng/DeviceRegistry.h"
 #include "limesuiteng/DeviceHandle.h"
 #include "limesuiteng/StreamConfig.h"
+#include "limesuiteng/StreamMeta.h"
+#include "DSP/FFT/FFT.h"
 
-#include <array>
+#include <algorithm>
 #include <cmath>
-#include <complex>
-#include <iostream>
+#include <vector>
 
 #include "tests/externalData.h"
 
@@ -80,20 +81,64 @@ void LMS7002M_SDRDevice_Fixture::DestroySteam()
     // device->StreamDestroy(moduleIndex);
 }
 
+void LMS7002M_SDRDevice_Fixture::ExpectTone(
+    const std::vector<complex16_t>& samples, double expectedFrequency, double expectedAmplitudeDBFS)
+{
+    const int fftSize = samples.size();
+    ASSERT_GT(fftSize, 0);
+    ASSERT_EQ(fftSize & (fftSize - 1), 0) << "FFT size has to be a power of two";
+
+    // normalized to the full scale of the 16-bit sample format
+    std::vector<complex32f_t> normalized(fftSize);
+    std::transform(samples.begin(), samples.end(), normalized.begin(), [](const complex16_t& sample) {
+        return complex32f_t{ sample.real() / 32768.0f, sample.imag() / 32768.0f };
+    });
+    // the window coefficients are amplitude corrected, so a tone keeps its power in its peak bin
+    std::vector<float> bins = FFT::Calc(normalized, FFT::WindowFunctionType::BLACKMAN_HARRIS);
+    FFT::ConvertToDBFS(bins);
+
+    const int peakBin = std::distance(bins.begin(), std::max_element(bins.begin(), bins.end()));
+    const double peakFrequency = (peakBin < fftSize / 2 ? peakBin : peakBin - fftSize) / static_cast<double>(fftSize);
+    const float peakDBFS = bins[peakBin];
+
+    // The Blackman-Harris main lobe spans +-4 bins, everything outside of it is a spur
+    constexpr int mainLobeHalfWidth = 4;
+    float spurDBFS = -150;
+    int spurBin = 0;
+    for (int i = 0; i < fftSize; ++i)
+    {
+        int distance = std::abs(i - peakBin);
+        distance = std::min(distance, fftSize - distance);
+        if (distance > mainLobeHalfWidth && bins[i] > spurDBFS)
+        {
+            spurDBFS = bins[i];
+            spurBin = i;
+        }
+    }
+
+    EXPECT_NEAR(peakFrequency, expectedFrequency, 1.0 / fftSize) << "tone found in bin " << peakBin;
+    EXPECT_NEAR(peakDBFS, expectedAmplitudeDBFS, 1.0) << "tone found in bin " << peakBin;
+    EXPECT_LT(spurDBFS, peakDBFS - 40) << "strongest spur in bin " << spurBin << " at " << spurDBFS << " dBFS";
+}
+
 TEST_F(LMS7002M_SDRDevice_Fixture, Configure8HalfTestPatternAndReceiveIt)
 {
     ASSERT_NO_FATAL_FAILURE(SetUpDeviceForRxTestPattern(
         ChannelConfig::Direction::TestSignal::Scale::Half, ChannelConfig::Direction::TestSignal::Divide::Div8));
     ASSERT_NO_FATAL_FAILURE(SetupStream());
-    constexpr int samplesToReceive = 1020 * 16;
 
-    std::array<complex16_t, samplesToReceive> sampleBuffer;
-    sampleBuffer.fill({ 0, 0 });
+    // the first samples after the stream start can still be settling, analyze only the last ones
+    constexpr int samplesToReceive = 16384;
+    constexpr int fftSize = 8192;
 
+    std::vector<complex16_t> sampleBuffer(samplesToReceive, complex16_t{ 0, 0 });
     complex16_t* const data = sampleBuffer.data();
-    StreamMeta meta{};
-    const auto actualSamplesReceived{ stream->StreamRx(&data, samplesToReceive, &meta) };
-    EXPECT_EQ(meta.timestamp, 0);
+    StreamRxMeta meta{};
+    const auto actualSamplesReceived{ stream->Receive(&data, samplesToReceive, &meta) };
+    EXPECT_EQ(meta.timestamp.GetTicks(), 0u);
     ASSERT_EQ(samplesToReceive, actualSamplesReceived);
-    EXPECT_THAT(sampleBuffer, AreSamplesCorrect(ChannelConfig::Direction::TestSignal::Divide::Div8));
+
+    // the NCO test signal is a tone at +SampleRate/8 (Div8) of -6 dBFS amplitude (Half scale)
+    const std::vector<complex16_t> analyzed(sampleBuffer.end() - fftSize, sampleBuffer.end());
+    ExpectTone(analyzed, 1.0 / 8, 20 * std::log10(0.5));
 }

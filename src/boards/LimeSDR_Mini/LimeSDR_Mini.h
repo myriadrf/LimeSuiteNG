@@ -2,11 +2,14 @@
 #define LIME_LIMESDR_MINI_H
 
 #include "boards/LMS7002M_SDRDevice.h"
+#include "limesuiteng/PPSDO.h"
 
 #include <vector>
 #include <memory>
 
 namespace lime {
+
+class ITrimDAC;
 
 class ISPI;
 class ISerialPort;
@@ -49,8 +52,12 @@ class LimeSDR_Mini : public LMS7002M_SDRDevice
     OpStatus CustomParameterWrite(const std::vector<CustomParameterIO>& parameters) override;
     OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
 
     void SetSerialNumber(const std::string& number);
     OpStatus SetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t path) override;
@@ -65,6 +72,8 @@ class LimeSDR_Mini : public LMS7002M_SDRDevice
     std::shared_ptr<ISerialPort> mSerialPort;
     std::shared_ptr<ISPI> mlms7002mPort;
     std::shared_ptr<ISPI> mfpgaPort;
+    std::unique_ptr<PPSDO> mPPSDO;
+    std::shared_ptr<ITrimDAC> mTrimDAC;
     bool mConfigInProgress{};
 };
 

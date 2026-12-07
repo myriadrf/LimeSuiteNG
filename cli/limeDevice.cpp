@@ -1,27 +1,16 @@
 #include "common.h"
 #include "args.hxx"
 
+#include "limesuiteng/OEMData.h"
+#include "limesuiteng/OEMDataStorage.h"
 #include "limesuiteng/SDRDescriptor.h"
+#include "limesuiteng/ToString.h"
 
 using namespace std;
 using namespace lime;
+using namespace lime::cli;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
-
-static const std::string_view GPSLockToString(const SDRDevice::GPS_Lock::LockStatus& status)
-{
-    switch (status)
-    {
-    case SDRDevice::GPS_Lock::LockStatus::NotAvailable:
-        return "Not available"sv;
-    case SDRDevice::GPS_Lock::LockStatus::Has2D:
-        return "2D"sv;
-    case SDRDevice::GPS_Lock::LockStatus::Has3D:
-        return "3D"sv;
-    default:
-        return "Undefined"sv;
-    }
-}
 
 void PrintDeviceDetails(SDRDevice* device)
 {
@@ -33,7 +22,12 @@ void PrintDeviceDetails(SDRDevice* device)
     cout << '\t' << "Gateware target board\t: " << d.gatewareTargetBoard << endl;
     cout << '\t' << "Hardware version\t: " << d.hardwareVersion << endl;
     cout << '\t' << "Protocol version\t: " << d.protocolVersion << endl;
-    cout << '\t' << "Serial number\t\t: " << d.serialNumber << endl;
+    OEMData oemData;
+    OEMDataStorage* oemStorage = device->GetOEMDataStorage();
+    if (oemStorage && oemStorage->Read(oemData) == OpStatus::Success)
+        cout << '\t' << "UUID\t\t\t: " << OEMData::ToString(oemData.uuid) << endl;
+    else
+        cout << '\t' << "Serial number\t\t: " << d.serialNumber << endl;
     cout << "\t"
          << "SPI slave devices\t:" << endl;
     for (const auto& nameIds : d.spiSlaveIds)
@@ -44,17 +38,11 @@ void PrintDeviceDetails(SDRDevice* device)
         cout << "\t\t\t\t  " << mem.first << endl;
     cout << "\t"
          << "GPS Lock:" << endl;
-    SDRDevice::GPS_Lock gpsStatus{};
+    GPS::Status gpsStatus;
     device->GetGPSLock(&gpsStatus);
-    cout << "\t\t"
-         << "GPS - " << GPSLockToString(gpsStatus.gps) << endl;
-    cout << "\t\t"
-         << "Glonass - " << GPSLockToString(gpsStatus.glonass) << endl;
-    cout << "\t\t"
-         << "Galileo - " << GPSLockToString(gpsStatus.galileo) << endl;
-    cout << "\t\t"
-         << "Beidou - " << GPSLockToString(gpsStatus.beidou) << endl;
-    cout << "\tSensors:\n";
+    cout << gpsStatus.ToString();
+
+    cout << "\n\tSensors:\n";
     for (size_t i = 0; i < d.rfSOC.size(); ++i)
         cout << "\t\tTemperature(LMS7002) : " << device->GetTemperature(i) << "°C" << endl;
 
@@ -68,11 +56,34 @@ void PrintDeviceDetails(SDRDevice* device)
     }
 }
 
+static int ReadDeviceLog(const std::string& deviceName)
+{
+    SDRDevice* device = ConnectToFilteredOrDefaultDevice(deviceName);
+    if (!device)
+        return EXIT_FAILURE;
+
+    std::string log;
+    OpStatus status = device->ReadDeviceLog(log);
+    DeviceRegistry::freeDevice(device);
+    if (status != OpStatus::Success)
+    {
+        cerr << "Failed to read the device log: "sv << ToString(status) << endl;
+        return EXIT_FAILURE;
+    }
+    cout << log;
+    if (!log.empty() && log.back() != '\n')
+        cout << endl;
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char* argv[])
 {
     args::ArgumentParser parser("limeDevice - Device operations", "");
     args::HelpFlag help(parser, "help", "Display this help menu", { 'h', "help" });
     args::Flag fullFlag(parser, "full", "Force print detailed device(s) info", { 'f', "full" });
+    args::Flag readDevLogFlag(
+        parser, "read-devlog", "Print the messages that the device's firmware logged since the previous read", { "read-devlog" });
+    args::ValueFlag<std::string> deviceFlag(parser, "device", "Specifies which device to use", { 'd', "device" }, "");
 
     try
     {
@@ -86,6 +97,9 @@ int main(int argc, char* argv[])
         cerr << e.what() << endl;
         return EXIT_FAILURE;
     }
+
+    if (readDevLogFlag)
+        return ReadDeviceLog(args::get(deviceFlag));
 
     auto handles = DeviceRegistry::enumerate();
     if (handles.size() == 0)

@@ -17,8 +17,8 @@ class StreamTxMeta
   public:
     /// @brief Transmit stream flag options.
     enum Flags {
-        EndOfBurst =
-            (1 << 0), ///< Tx stream burst status. 1 - Tx stream burst is disabled (default), 0 - Tx stream burst is enabled.
+        EndOfBurst = (1 << 0),
+        StartOfBurst = (1 << 1),
     };
     lime::Timespec timestamp; ///< Latest transmit stream timestamp.
     bool hasTimestamp; ///< Timestamp availability status in transmit stream.

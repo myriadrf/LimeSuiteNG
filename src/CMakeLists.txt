@@ -6,7 +6,7 @@ include(FeatureSummary)
 include(CMakeDependentOption)
 project(
     "liblimesuiteng"
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Core library for interacting with LimeSDR based devices"
     LANGUAGES C CXX)
 checkdebianchangelogversion(${PROJECT_NAME})
@@ -86,12 +86,14 @@ target_sources(
             protocols/LMS64CProtocol.cpp
             protocols/LMSBoards.cpp
             FPGA/FPGA_common.cpp
+            FPGA/PPSDO_FPGA.cpp
             FPGA/WriteRegistersBatch.cpp
             threadHelper/threadHelper.cpp
             API/LimePlugin.cpp
             include/limesuiteng/SDRDevice.cpp
             utilities/toString.cpp
             utilities/WorkerThread.cpp
+            interface/GPS.cpp
             ${CMAKE_CURRENT_BINARY_DIR}/SystemResources.cpp)
 
 if(NOT MSVC)

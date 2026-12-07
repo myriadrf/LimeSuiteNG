@@ -199,11 +199,11 @@ OpStatus TRXLooper::Setup(const StreamConfig& cfg)
 
     uint16_t channelEnables = 0;
     channelEnables |= indexListToMask(cfg.channels.at(TRXDir::Rx));
-    if (channelEnables & ~0x3)
-        return ReportError(OpStatus::InvalidValue, "Invalid Rx channel, only [0,1] channels supported"s);
+    // if (channelEnables & ~0x3)
+    //     return ReportError(OpStatus::InvalidValue, "Invalid Rx channel, only [0,1] channels supported"s);
     channelEnables |= indexListToMask(cfg.channels.at(TRXDir::Tx));
-    if (channelEnables & ~0x3)
-        return ReportError(OpStatus::InvalidValue, "Invalid Tx channel, only [0,1] channels supported"s);
+    // if (channelEnables & ~0x3)
+    //     return ReportError(OpStatus::InvalidValue, "Invalid Tx channel, only [0,1] channels supported"s);
 
     mConfig = cfg;
 
@@ -963,14 +963,12 @@ uint32_t TRXLooper::StreamRxTemplate(T* const* dest, uint32_t count, StreamRxMet
 {
     bool timestampSet = false;
     uint32_t samplesProduced = 0;
-    const bool useChannelB = mConfig.channels.at(TRXDir::Rx).size() > 1;
+    const int chCount = mConfig.channels.at(lime::TRXDir::Rx).size();
 
     bool firstIteration = true;
 
     assert(dest);
     assert(dest[0]);
-    if (useChannelB)
-        assert(dest[1]);
 
     auto start = chrono::high_resolution_clock::now();
     while (samplesProduced < count)
@@ -993,12 +991,10 @@ uint32_t TRXLooper::StreamRxTemplate(T* const* dest, uint32_t count, StreamRxMet
 
         T* const* src = reinterpret_cast<T* const*>(mRx.stagingPacket->samples.front());
 
-        std::memcpy(&dest[0][samplesProduced], src[0], samplesToCopy * sizeof(T));
-
-        if (useChannelB)
+        for (int c = 0; c < chCount; ++c)
         {
-            assert(dest[1]);
-            std::memcpy(&dest[1][samplesProduced], src[1], samplesToCopy * sizeof(T));
+            assert(dest[c]);
+            std::memcpy(&dest[c][samplesProduced], src[c], samplesToCopy * sizeof(T));
         }
 
         mRx.stagingPacket->samples.pop(samplesToCopy);
@@ -1018,41 +1014,6 @@ uint32_t TRXLooper::StreamRxTemplate(T* const* dest, uint32_t count, StreamRxMet
     }
 
     return samplesProduced;
-}
-
-/// @brief Receives samples from this specific stream.
-/// @param samples The buffer to put the received samples in.
-/// @param count The amount of samples to receive.
-/// @param meta The metadata of the packets of the stream.
-/// @return The amount of samples received.
-uint32_t TRXLooper::StreamRx(
-    lime::complex32f_t* const* samples, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    StreamRxMeta rxmeta;
-    uint32_t samplesRead = StreamRxTemplate(samples, count, &rxmeta, timeout);
-    if (meta)
-        meta->timestamp = rxmeta.timestamp.GetTicks();
-    return samplesRead;
-}
-
-/// @copydoc TRXLooper::StreamRx()
-uint32_t TRXLooper::StreamRx(lime::complex16_t* const* samples, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    StreamRxMeta rxmeta;
-    uint32_t samplesRead = StreamRxTemplate(samples, count, &rxmeta, timeout);
-    if (meta)
-        meta->timestamp = rxmeta.timestamp.GetTicks();
-    return samplesRead;
-}
-
-/// @copydoc TRXLooper::StreamRx()
-uint32_t TRXLooper::StreamRx(lime::complex12_t* const* samples, uint32_t count, StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    StreamRxMeta rxmeta;
-    uint32_t samplesRead = StreamRxTemplate(samples, count, &rxmeta, timeout);
-    if (meta)
-        meta->timestamp = rxmeta.timestamp.GetTicks();
-    return samplesRead;
 }
 
 uint32_t TRXLooper::Receive(lime::complex32f_t* const* samples, uint32_t count, StreamRxMeta* meta)
@@ -1612,7 +1573,7 @@ template<class T>
 uint32_t TRXLooper::StreamTxTemplate(
     const T* const* samples, uint32_t count, const StreamTxMeta* meta, chrono::microseconds timeout)
 {
-    const bool useChannelB = mConfig.channels.at(lime::TRXDir::Tx).size() > 1;
+    const int chCount = mConfig.channels.at(lime::TRXDir::Tx).size();
     const bool useTimestamp = meta ? (meta->hasTimestamp) : false;
     const bool flush = meta ? (meta->flags & StreamTxMeta::EndOfBurst) : false;
 
@@ -1633,11 +1594,10 @@ uint32_t TRXLooper::StreamTxTemplate(
 
     assert(samples);
     assert(samples[0]);
-    if (useChannelB)
-        assert(samples[1]);
-    // staging packets are sized for max(Rx, Tx) channels, so with an asymmetric
-    // config the unused channel B plane still gets copied - feed it valid data
-    const T* src[2] = { samples[0], useChannelB ? samples[1] : samples[0] };
+    const T* src[8] = { nullptr };
+    for (int c = 0; c < chCount; ++c)
+        src[c] = samples[c];
+
     while (samplesRemaining > 0)
     {
         if (!mTx.stagingPacket)
@@ -1652,8 +1612,8 @@ uint32_t TRXLooper::StreamTxTemplate(
         }
 
         int consumed = mTx.stagingPacket->samples.push(src, samplesRemaining);
-        src[0] += consumed;
-        src[1] += consumed;
+        for (int c = 0; c < chCount; ++c)
+            src[c] += consumed;
 
         samplesRemaining -= consumed;
         ts.AddTicks(consumed * ticksPerSample);
@@ -1676,31 +1636,6 @@ uint32_t TRXLooper::StreamTxTemplate(
     }
 
     return count - samplesRemaining;
-}
-
-/// @brief Transmits packets from from this specific stream.
-/// @param samples The buffer of the samples to transmit.
-/// @param count The amount of samples to transmit.
-/// @param meta The metadata of the packets of the stream.
-/// @return The amount of samples transmitted.
-uint32_t TRXLooper::StreamTx(
-    const lime::complex32f_t* const* samples, uint32_t count, const StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    return StreamMetaToStreamTxMeta(samples, count, meta, timeout);
-}
-
-/// @copydoc TRXLooper::StreamTx()
-uint32_t TRXLooper::StreamTx(
-    const lime::complex16_t* const* samples, uint32_t count, const StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    return StreamMetaToStreamTxMeta(samples, count, meta, timeout);
-}
-
-/// @copydoc TRXLooper::StreamTx()
-uint32_t TRXLooper::StreamTx(
-    const lime::complex12_t* const* samples, uint32_t count, const StreamMeta* meta, std::chrono::microseconds timeout)
-{
-    return StreamMetaToStreamTxMeta(samples, count, meta, timeout);
 }
 
 uint32_t TRXLooper::Transmit(const lime::complex32f_t* const* samples, uint32_t count, const StreamTxMeta* meta)

@@ -31,12 +31,18 @@ endif(TARGET OpenGL::GL)
 message(STATUS "OPENGL_INCLUDE_DIR: ${OPENGL_INCLUDE_DIR}")
 message(STATUS "OPENGL_LIBRARIES: ${OPENGL_LIBRARIES}")
 
-target_sources(limeGUI PRIVATE dlgMarkers.cpp GLFont.cpp OpenGLGraph.cpp)
+target_sources(
+    limeGUI
+    PRIVATE dlgMarkers.cpp
+            GLFont.cpp
+            OpenGLGraph.cpp)
 
 target_include_directories(limeGUI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OPENGL_INCLUDE_DIR})
 
 if(APPLE)
-    set(GL_LIBS "-framework OpenGL" "-framework GLUT")
+    set(GL_LIBS
+        "-framework OpenGL"
+        "-framework GLUT")
 elseif(UNIX)
     set(GL_LIBS ${OPENGL_LIBRARIES})
 endif()

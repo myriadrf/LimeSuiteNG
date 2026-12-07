@@ -11,6 +11,7 @@
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/OpStatus.h"
 #include "limesuiteng/StreamConfig.h"
+#include "limesuiteng/StreamMeta.h"
 #include "streaming/TRXLooper.h"
 
 using namespace lime;
@@ -125,10 +126,10 @@ TEST(TRXLooperFIFO, TxAcceptsMoreThan65535SamplesInOneCall)
 
     std::vector<complex16_t> samples(samplesCount);
     const complex16_t* buffers[1] = { samples.data() };
-    StreamMeta meta{};
-    meta.flushPartialPacket = true;
+    StreamTxMeta meta{};
+    meta.flags = StreamTxMeta::EndOfBurst;
 
-    const uint32_t accepted = looper.StreamTx(buffers, samplesCount, &meta, std::chrono::microseconds(2000000));
+    const uint32_t accepted = looper.Transmit(buffers, samplesCount, &meta);
     EXPECT_EQ(accepted, samplesCount);
 }
 

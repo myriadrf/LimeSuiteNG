@@ -8,7 +8,7 @@
 #include "comms/PCIe/LimePCIe.h"
 #include "protocols/LMSBoards.h"
 #include "protocols/LMS64C/SPI.h"
-#include "comms/PCIe/PCIE_CSR_Pipe.h"
+#include "comms/PCIe/LimePCIe_ControlCommandsPipe.h"
 
 #include "boards/LimeSDR_XTRX/LimeSDR_XTRX.h"
 #include "boards/sSDR/sSDR.h"
@@ -41,22 +41,16 @@ std::vector<DeviceHandle> DeviceFactoryPCIe::enumerate(const DeviceHandle& hint)
         return handles;
 
     // generate handles by probing devices
-    std::vector<std::string> nodes = LimePCIe::GetPCIeDeviceList();
-    for (const std::string& nodeName : nodes)
+    for (const std::string& devicePath : LimePCIe::GetPCIeDeviceList(LimePCIe::Backend::LitePCIe))
     {
-        // look for _control devices only, skip _trx*
-        std::size_t nameEnd = nodeName.find("/control"sv);
-        if (nameEnd == std::string::npos)
-            continue;
-
-        handle.addr = "/dev/"s + nodeName.substr(0, nameEnd); // removed _control postfix
+        handle.addr = devicePath;
 
         std::shared_ptr<LimePCIe> pcidev = std::make_shared<LimePCIe>();
-        if (pcidev->Open(handle.addr + "/control0", O_RDWR) != OpStatus::Success)
+        if (pcidev->Open(handle.addr, O_RDWR) != OpStatus::Success)
             continue;
 
         // use GET_INFO command to recognize the device
-        auto controlPipe = std::make_shared<PCIE_CSR_Pipe>(pcidev);
+        auto controlPipe = std::make_shared<LimePCIe_ControlCommandsPipe>(pcidev);
         LMS64CProtocol::FirmwareInfo fw{};
         int subDeviceIndex = 0;
         LMS64CProtocol::GetFirmwareInfo(*controlPipe, fw, subDeviceIndex);
@@ -74,28 +68,18 @@ std::vector<DeviceHandle> DeviceFactoryPCIe::enumerate(const DeviceHandle& hint)
 SDRDevice* DeviceFactoryPCIe::make(const DeviceHandle& handle)
 {
     // Data transmission layer
+    // Control and sample data share the device node's file descriptor, the boards read the number of DMA channels themselves
     std::shared_ptr<LimePCIe> controlPort = std::make_shared<LimePCIe>();
-    std::vector<std::shared_ptr<LimePCIe>> streamPorts;
 
-    std::string controlFile(handle.addr + "/control0");
-    OpStatus connectionStatus = controlPort->Open(controlFile, O_RDWR);
+    OpStatus connectionStatus = controlPort->Open(handle.addr, O_RDWR);
     if (connectionStatus != OpStatus::Success)
     {
         lime::ReportError(connectionStatus, "Unable to connect to device using handle (%s)", handle.Serialize().c_str());
         return nullptr;
     }
 
-    std::vector<std::string> streamEndpoints = LimePCIe::GetEndpointsWithPattern(handle.addr, "trx*"s);
-    std::sort(
-        streamEndpoints.begin(), streamEndpoints.end()); // TODO: Fix potential sorting problem if there would be trx1 and trx11
-    for (const std::string& endpointPath : streamEndpoints)
-    {
-        streamPorts.push_back(std::make_shared<LimePCIe>());
-        streamPorts.back()->SetPathName(endpointPath);
-    }
-
     LMS64CProtocol::FirmwareInfo fw{};
-    auto controlPipe = std::make_shared<PCIE_CSR_Pipe>(controlPort);
+    auto controlPipe = std::make_shared<LimePCIe_ControlCommandsPipe>(controlPort);
     LMS64CProtocol::GetFirmwareInfo(*controlPipe, fw, 0);
 
     switch (fw.deviceId)
@@ -105,19 +89,19 @@ SDRDevice* DeviceFactoryPCIe::make(const DeviceHandle& handle)
             controlPipe, LMS64CProtocol::Command::LMS7002_WR, LMS64CProtocol::Command::LMS7002_RD, 0, 0);
         auto route_fpga =
             std::make_shared<LMS64C_SPI>(controlPipe, LMS64CProtocol::Command::BRDSPI_WR, LMS64CProtocol::Command::BRDSPI_RD, 0, 0);
-        return new LimeSDR_XTRX(route_lms7002m, route_fpga, streamPorts.empty() ? nullptr : streamPorts.front(), controlPipe);
+        return new LimeSDR_XTRX(route_lms7002m, route_fpga, controlPort, controlPipe);
     }
     case LMS_DEV_EXTERNAL_SSDR: {
         auto route_lms7002m = std::make_shared<LMS64C_SPI>(
             controlPipe, LMS64CProtocol::Command::LMS7002_WR, LMS64CProtocol::Command::LMS7002_RD, 0, 0);
         auto route_fpga =
             std::make_shared<LMS64C_SPI>(controlPipe, LMS64CProtocol::Command::BRDSPI_WR, LMS64CProtocol::Command::BRDSPI_RD, 0, 0);
-        return new sSDR(route_lms7002m, route_fpga, streamPorts.empty() ? nullptr : streamPorts.front(), controlPipe);
+        return new sSDR(route_lms7002m, route_fpga, controlPort, controlPipe);
     }
     case LMS_DEV_LIMESDR_X3:
-        return new LimeSDR_X3(controlPipe, std::move(streamPorts));
+        return new LimeSDR_X3(controlPipe, controlPort);
     case LMS_DEV_LIMESDR_MMX8: {
-        return new LimeSDR_MMX8(controlPipe, std::move(streamPorts));
+        return new LimeSDR_MMX8(controlPipe, controlPort);
     }
     default:
         lime::ReportError(OpStatus::InvalidValue, "Unrecognized device ID (%i)", fw.deviceId);

@@ -11,6 +11,18 @@
 #include "limesuiteng/config.h"
 #include "limesuiteng/OpStatus.h"
 #include "limesuiteng/LMS7002MCSR.h"
+#include "limesuiteng/IRFSOC.h"
+#include "limesuiteng/IRFChannel.h"
+#include "limesuiteng/ISensor.h"
+#include "limesuiteng/ILPF.h"
+#include "limesuiteng/INCO.h"
+#include "limesuiteng/IGFIR.h"
+#include "limesuiteng/ILOMixer.h"
+#include "limesuiteng/IDCCorrector.h"
+#include "limesuiteng/IOversampler.h"
+#include "limesuiteng/IQuadratureErrorCorrector.h"
+#include "limesuiteng/IToneGenerator.h"
+#include "limesuiteng/IRFPath.h"
 
 #include <array>
 #include <cstdarg>
@@ -38,7 +50,7 @@ typedef double float_type; ///< The type of the floating point number used in th
  *
  * More information: https://limemicro.com/technology/lms7002m/
 */
-class LIME_API LMS7002M
+class LIME_API LMS7002M : public IRFSOC
 {
   public:
     /// @brief The maximum frequency of the onboard clock generator.
@@ -171,7 +183,7 @@ class LIME_API LMS7002M
      * @param tuneDynamicValues Whether to tune the dynamic values or not
      * @return The status of the operation
      */
-    OpStatus LoadConfig(const std::string& filename, bool tuneDynamicValues = true);
+    OpStatus LoadConfig(const std::string& filename, bool tuneDynamicValues = true) override;
 
     /*!
      * @brief Reads all registers from chip and saves to file
@@ -434,6 +446,22 @@ class LIME_API LMS7002M
      * @return The actual TX loopback PAD gain (in dB).
      */
     float_type GetTRFLoopbackPAD_dB(const Channel channel);
+
+    /*!
+     * @brief Sets the overall Rx gain, distributing it between the LNA and PGA (and the TIA for gain >= 0 dB).
+     * @param gain In dB range -12.0, 50.0 dB
+     * @param channel The channel to set the gain for.
+     * @return The status of the operation
+     */
+    OpStatus SetGenericRxGain_dB(const float_type gain, const Channel channel);
+
+    /*!
+     * @brief Gets the overall Rx gain, as set by SetGenericRxGain_dB().
+     * @param channel The channel to get the gain from.
+     * @return The gain (in dB) whose LNA and PGA settings match the current ones. If the LNA and PGA were set
+     * in some other way, the sum of their gains.
+     */
+    float_type GetGenericRxGain_dB(const Channel channel);
 
     /// @brief The possible antennae on the chip.
     enum class PathRFE : uint8_t {
@@ -819,6 +847,12 @@ class LIME_API LMS7002M
      */
     void SetOnCGENChangeCallback(CGENChangeCallbackType callback, void* userData = nullptr);
 
+    // IRFSOC
+    uint8_t GetChannelCount(TRXDir dir) const override;
+    IRFChannel* GetChannel(TRXDir dir, uint8_t index) override;
+    uint8_t GetSensorCount() const override;
+    ISensor* GetSensor(uint8_t index) override;
+
     /** @brief Switches LMS7002M SPI to requested channel and restores previous channel when going out of scope */
     class ChannelScope
     {
@@ -926,6 +960,14 @@ class LIME_API LMS7002M
     int16_t ReadAnalogDC(const uint16_t addr);
     uint16_t GetRSSIDelayCounter();
 
+    void CreateModules();
+
+    static constexpr uint8_t CHANNEL_COUNT = 2;
+    // Indexed by [direction][channel], Rx = 0, Tx = 1
+    std::array<std::array<std::unique_ptr<IRFChannel>, CHANNEL_COUNT>, 2> mRFChannels;
+    std::vector<std::unique_ptr<ISensor>> mSensors;
+
+  public:
     lms7002m_context* mC_impl;
     bool skipExternalDataInterfaceUpdate;
     bool customConfigFileIsLoaded;

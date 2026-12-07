@@ -1,0 +1,1719 @@
+#include "LA9310_TRX.h"
+
+#include "streaming/AvgRmsCounter.h"
+#include "comms/IDMA.h"
+#include "FPGA/FPGA_common.h"
+#include "limesuiteng/LMS7002M.h"
+#include "limesuiteng/StreamMeta.h"
+#include "limesuiteng/Logger.h"
+#include "chips/LMS7002M/LMS7002MCSR_Data.h"
+#include "protocols/LMSBoards.h"
+#include "threadHelper.h"
+#include "utilities/DeltaVariable.h"
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <iostream>
+
+#include "streaming/samplesConversion.h"
+
+#include "streaming/BufferInterleaving.h"
+#include "chips/LA9310/firmware/m4_commands.h"
+#include "chips/LA9310/firmware/LA9310_FW_Impl.h"
+#include "chips/LA9310/firmware/IQStreamer_DMA.h"
+#include "chips/LA9310/PHYTimer.h"
+#include "chips/LA9310/vspa/VSPA_mailbox.h"
+#include "chips/LA9310/firmware/proxy_data.h"
+#include "comms/PCIe/LA9310_PCIe.h"
+#include "chips/LA9310/firmware/m4_events.h"
+
+#include <algorithm>
+#include <cassert>
+#include <ciso646>
+#include <complex>
+#include <queue>
+#include <cstdio>
+#include <memory>
+#include <pthread.h>
+#include <time.h>
+#include <cinttypes>
+
+using namespace std::literals::string_literals;
+
+namespace lime {
+
+using namespace std;
+using namespace std::chrono;
+
+static constexpr bool showStats{ false };
+static constexpr bool addZeroesToBurstEnds = true;
+
+static constexpr int statsPeriod_ms{ 1000 };
+
+static constexpr int64_t ts_to_us(int64_t fs, int64_t ts)
+{
+    int64_t n = (ts / fs);
+    int64_t r = (ts % fs);
+    return n * 1000000 + ((r * 1000000) / fs);
+}
+
+template<class T> static uint32_t indexListToMask(const std::vector<T>& indexes)
+{
+    uint32_t mask = 0;
+    for (T bitIndex : indexes)
+        mask |= 1 << bitIndex;
+    return mask;
+}
+
+static int ReadySlots(uint32_t writer, uint32_t reader, uint32_t ringSize)
+{
+    writer &= (ringSize - 1);
+    reader &= (ringSize - 1);
+    assert(writer < ringSize);
+    assert(reader < ringSize);
+    if (writer >= reader)
+        return writer - reader;
+    else
+        return ringSize - reader + writer;
+}
+
+// LIME_TX_TRACE=<file>: binary timing trace of the Tx/Rx paths for offline correlation (diagnostic, off by default).
+// Records are 32 bytes {t_ns CLOCK_MONOTONIC, a, b, c, d|type<<24}; a lock-free ring drained by a low-priority thread.
+// Types: 'W' Transmit() entry (a=ts b=rxpos c=count d=flush|fifo<<1), 'w' Transmit() return (a=ts c=pushed),
+// 'S' TCD submit (a=txts b=rxpos c=bytes|req16<<16 d=flags|pending<<8|fifo<<16), 'M' firmware counters changed (monitor
+// thread, a=done b=rxpos c=udr d=drop|0<<12; staging: proxy tx_udr/tx_drop), 'D' Rx DMA buffer (a=rx ts end b=diff), 'R' Rx read return (a=ts
+// c=count), 'I' Tx loop start (a=done raw), 'U' underrun seen by the Tx loop (a=udr b=rxpos).
+namespace {
+struct TraceRec {
+    uint64_t t;
+    int64_t a;
+    int64_t b;
+    uint32_t c;
+    uint32_t d;
+};
+struct TraceSlot {
+    std::atomic<uint64_t> seq{ 0 };
+    TraceRec r;
+};
+class TxTrace
+{
+  public:
+    static TxTrace& Get()
+    {
+        static TxTrace t;
+        return t;
+    }
+    bool on() const { return enabled; }
+    static uint64_t now()
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return uint64_t(ts.tv_sec) * 1000000000ull + ts.tv_nsec;
+    }
+    void add(char type, int64_t a, int64_t b = 0, uint32_t c = 0, uint32_t d = 0)
+    {
+        if (!enabled)
+            return;
+        const uint64_t i = head.fetch_add(1, std::memory_order_relaxed);
+        TraceSlot& s = ring[i & mask];
+        s.r = TraceRec{ now(), a, b, c, (d & 0xFFFFFF) | (uint32_t(uint8_t(type)) << 24) };
+        s.seq.store(i + 1, std::memory_order_release);
+    }
+
+  private:
+    static constexpr uint64_t size = 1u << 20;
+    static constexpr uint64_t mask = size - 1;
+    bool enabled{ false };
+    std::atomic<uint64_t> head{ 0 };
+    std::unique_ptr<TraceSlot[]> ring;
+    FILE* f{ nullptr };
+    std::thread drain;
+    TxTrace()
+    {
+        const char* path = std::getenv("LIME_TX_TRACE");
+        if (!path || !*path)
+            return;
+        f = fopen(path, "wb");
+        if (!f)
+            return;
+        ring.reset(new TraceSlot[size]);
+        enabled = true;
+        drain = std::thread([this] {
+            uint64_t n = 0, dropped = 0;
+            std::vector<TraceRec> buf;
+            buf.reserve(8192);
+            for (;;)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                const uint64_t h = head.load(std::memory_order_acquire);
+                while (n < h)
+                {
+                    TraceSlot& s = ring[n & mask];
+                    const uint64_t q = s.seq.load(std::memory_order_acquire);
+                    if (q == n + 1)
+                    {
+                        buf.push_back(s.r);
+                        ++n;
+                    }
+                    else if (q > n + 1 || h - n > size)
+                    {
+                        ++dropped;
+                        ++n;
+                    }
+                    else
+                        break; // producer still writing
+                    if (buf.size() == 8192)
+                    {
+                        fwrite(buf.data(), sizeof(TraceRec), buf.size(), f);
+                        buf.clear();
+                    }
+                }
+                if (!buf.empty())
+                {
+                    fwrite(buf.data(), sizeof(TraceRec), buf.size(), f);
+                    buf.clear();
+                }
+                fflush(f);
+            }
+        });
+#ifdef __linux__
+        pthread_setname_np(drain.native_handle(), "lime:Trc");
+#endif
+        drain.detach();
+    }
+};
+} // namespace
+
+struct DMATransactionCounter {
+    uint64_t requests{ 0 };
+    uint64_t completed{ 0 };
+};
+
+/// @brief Constructs a new LA9310_TRX object.
+/// @param rx The DMA communications interface to receive the data from.
+/// @param tx The DMA communications interface to send the data to.
+/// @param f The FPGA to use in this stream.
+/// @param chip The LMS7002M chip to use in this stream.
+/// @param moduleIndex The ID of the chip to use.
+LA9310_TRX::LA9310_TRX(std::shared_ptr<LA9310_IQStreamer> iqstreamer, std::shared_ptr<LA9310_PCIe> pcie)
+    : iqstreamer(iqstreamer)
+    , pcie(pcie)
+    , mCallback_logMessage(nullptr)
+    , mStreamEnabled(false)
+{
+    mTimestampOffset = 0;
+
+    // The firmware posts its counters there, the CPU polls them without syncing
+    if (pcie->AllocDMABuffer(sizeof(proxy_data_t), proxy_mem, DMAPool::Uncached, DMADirection::FromDevice) == OpStatus::Success)
+        iqstreamer->SetProxyDataBuffer(proxy_mem);
+
+    // Separate buffers for each direction, so that their syncs do only the cache maintenance that's needed
+    constexpr uint32_t slice_size = 1024 * 1024;
+    if (pcie->AllocDMABuffer(slice_size, rxiqflood_mem, DMAPool::Cached, DMADirection::FromDevice) != OpStatus::Success ||
+        pcie->AllocDMABuffer(slice_size, txiqflood_mem, DMAPool::Cached, DMADirection::ToDevice) != OpStatus::Success)
+    {
+        pcie->FreeDMABuffer(rxiqflood_mem);
+        rxiqflood_mem = DMA_Buffer();
+        return;
+    }
+    memset(txiqflood_mem.va<void*>(), 0x55, txiqflood_mem.size());
+    pcie->DMA_SyncForDevice(txiqflood_mem);
+}
+
+LA9310_TRX::~LA9310_TRX()
+{
+    Stop();
+    Teardown();
+    // The firmware has no command to forget the proxy address, but it posts there only while streaming
+    pcie->FreeDMABuffer(proxy_mem);
+    pcie->FreeDMABuffer(rxiqflood_mem);
+    pcie->FreeDMABuffer(txiqflood_mem);
+}
+
+/// @brief Gets the current timestamp of the hardware.
+/// @return The current timestamp of the hardware.
+uint64_t LA9310_TRX::GetHardwareTimestamp() const
+{
+    return mRx.lastTimestamp.load(std::memory_order_relaxed) + mTimestampOffset;
+}
+
+/// @brief Sets the hardware timestamp.
+/// @param now The current timestamp to set.
+/// @return The status of the operation.
+OpStatus LA9310_TRX::SetHardwareTimestamp(const uint64_t now)
+{
+    mTimestampOffset = now - mRx.lastTimestamp.load(std::memory_order_relaxed);
+    return OpStatus::Success;
+}
+
+/// @brief Sets up the stream of this looper.
+/// @param cfg The configuration settings to set up the stream with.
+/// @return The status of the operation.
+OpStatus LA9310_TRX::Setup(const StreamConfig& cfg)
+{
+    if (mStreamEnabled)
+        return ReportError(OpStatus::Busy, "Samples streaming already running"s);
+
+    if (rxiqflood_mem.size() == 0 || txiqflood_mem.size() == 0 || proxy_mem.size() == 0)
+        return ReportError(OpStatus::NoMemory, "No DMA memory, device might be in use by another stream"s);
+
+    OpStatus status;
+
+    // if (cfg.linkFormat != DataFormat::I16)
+    //     return ReportError(OpStatus::InvalidValue, "Unsupported stream link format"s);
+
+    mTx.packetsToBatch = 6;
+    mRx.packetsToBatch = 6;
+
+    bool needTx = cfg.channels.at(TRXDir::Tx).size() > 0;
+    bool needRx = cfg.channels.at(TRXDir::Rx).size() > 0;
+
+    mConfig = cfg;
+    // Currently link is always 16bit, user can select is the values within are 16bit or 12bit fullscale
+    mConfig.linkFormat = DataFormat::I16;
+
+    if (!needTx && !needRx)
+        return OpStatus::Success;
+
+    status = OpStatus::Success;
+    RxTeardown();
+    if (needRx)
+        status = RxSetup();
+
+    if (status != OpStatus::Success)
+    {
+        printf("Rx setup failed\n");
+        return status;
+    }
+
+    TxTeardown();
+    if (needTx)
+        status = TxSetup();
+
+    if (status != OpStatus::Success)
+    {
+        printf("Tx setup failed\n");
+        return status;
+    }
+
+    mNeedsRearm = false; // setup has just armed the pipelines
+    return status;
+}
+
+const StreamConfig& LA9310_TRX::GetConfig() const
+{
+    return mConfig;
+}
+
+/// @brief Starts the stream of this looper.
+OpStatus LA9310_TRX::Start()
+{
+    OpStatus status;
+    if (mStreamEnabled)
+        return OpStatus::Success;
+
+    status = StageStart();
+    if (status != OpStatus::Success)
+        return status;
+
+    mRx.terminate.store(false, std::memory_order_relaxed);
+    mTx.terminate.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(streamMutex);
+        mStreamEnabled = true;
+        streamActive.notify_all();
+    }
+
+    // VSPA start
+    const mbox_opc_e command = MBOX_OPC_STREAM_START;
+    uint32_t hiword = command << 24;
+    uint32_t loword = 0;
+
+    if (mConfig.extraConfig.waitPPS)
+    {
+        hiword |= 0x1;
+        PHYTimer& phytimer = iqstreamer->fw->phytimer;
+        const uint32_t last_pps_in = phytimer.GetTimerControl(13).ReadCounter();
+        uint32_t phytime_now = phytimer.GetTimerControl(10).ReadCounter();
+        if (phytime_now - last_pps_in < mConfig.hintSampleRate * 0.8)
+        {
+            loword = last_pps_in + mConfig.hintSampleRate; // expected next PPS in time
+        }
+        else
+        {
+            loword = last_pps_in + 2 * mConfig.hintSampleRate; // skip to second PPS
+        }
+    }
+
+    uint64_t value = (uint64_t(hiword) << 32) | loword;
+    uint64_t result = 0;
+    status = iqstreamer->fw->mailbox->Message(0, 0, value, &result);
+    if (status != OpStatus::Success)
+        return status;
+
+    return status;
+}
+
+/// @brief Arms the VSPA pipelines so the stream is ready to start.
+/// Setup() leaves the pipelines armed, Stop() aborts them, so they need to be armed again before the next start.
+OpStatus LA9310_TRX::StageStart()
+{
+    if (mStreamEnabled || !mNeedsRearm)
+        return OpStatus::Success;
+
+    OpStatus status = RxArm();
+    if (status != OpStatus::Success)
+        return ReportError(status, "Failed to arm Rx pipelines"s);
+    status = TxArm();
+    if (status != OpStatus::Success)
+        return ReportError(status, "Failed to arm Tx pipeline"s);
+    mNeedsRearm = false;
+    return OpStatus::Success;
+}
+
+/// @brief Stops the stream and cleans up all the memory.
+void LA9310_TRX::Stop()
+{
+    if (!mStreamEnabled)
+        return;
+    mStreamEnabled = false;
+
+    if (mRx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
+    {
+        mRx.terminate.store(true, std::memory_order_relaxed);
+        {
+            std::unique_lock lck{ mRx.mutex };
+            while (mRx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
+                mRx.cv.wait(lck);
+        }
+
+        if (mCallback_logMessage)
+        {
+            char msg[256];
+            std::snprintf(msg, sizeof(msg), "Rx%i stop: packetsIn: %" PRIi64, 0, mRx.stats.packets);
+            mCallback_logMessage(LogLevel::Verbose, msg);
+        }
+    }
+
+    // wait for loop ends
+    if (mTx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
+    {
+        mTx.terminate.store(true, std::memory_order_relaxed);
+        {
+            std::unique_lock lck{ mTx.mutex };
+            while (mTx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
+                mTx.cv.wait(lck);
+        }
+    }
+
+    uint32_t txStopMask = 0;
+    for (uint32_t ch : mConfig.channels.at(TRXDir::Tx))
+        txStopMask |= (1 << ch);
+
+    uint32_t rxStopMask = 0;
+    for (uint32_t ch : mConfig.channels.at(TRXDir::Rx))
+        rxStopMask |= (1 << ch);
+
+    OpStatus status = iqstreamer->PipelineEnable(rxStopMask, txStopMask, false);
+    if (status != OpStatus::Success)
+    {
+        printf("failed to disable stream\n");
+    }
+    mNeedsRearm = true;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (iqstreamer->rx_dma[i])
+            iqstreamer->rx_dma[i]->Enable(false);
+    }
+
+    if (iqstreamer->tx_dma)
+        iqstreamer->tx_dma->Enable(false);
+
+    if (mRx.stagingPacket != nullptr)
+    {
+        mRx.packetsPool->push(mRx.stagingPacket, true);
+        mRx.stagingPacket = nullptr;
+    }
+    if (mRx.fifo)
+    {
+        while (mRx.fifo->pop(&mRx.stagingPacket, false))
+            mRx.packetsPool->push(mRx.stagingPacket, true);
+        mRx.fifo->clear();
+        mRx.stagingPacket = nullptr;
+    }
+    if (mTx.stagingPacket != nullptr)
+    {
+        mTx.packetsPool->push(mTx.stagingPacket, true);
+        mTx.stagingPacket = nullptr;
+    }
+    if (mTx.fifo)
+    {
+        while (mTx.fifo->pop(&mTx.stagingPacket, false))
+            mTx.packetsPool->push(mTx.stagingPacket, true);
+        mTx.fifo->clear();
+        mTx.stagingPacket = nullptr;
+    }
+
+    mRx.lastTimestamp.store(0, std::memory_order_relaxed);
+}
+
+/// @brief Stops all the running streams and clears up the memory.
+void LA9310_TRX::Teardown()
+{
+    RxTeardown();
+    TxTeardown();
+}
+
+std::vector<DMA_Buffer> SubdivideBuffer(DMA_Buffer buf, size_t blockSize, size_t maxBlockCount)
+{
+    std::vector<DMA_Buffer> blocks;
+    maxBlockCount = std::min(maxBlockCount, buf.size() / blockSize);
+    blocks.resize(maxBlockCount);
+    for (size_t i = 0; i < blocks.size(); ++i)
+    {
+        blocks[i] = buf.subspan(0, blockSize);
+        buf = buf.subspan(blockSize, buf.size() - blockSize);
+    }
+    return blocks;
+}
+
+/// @brief Primes the VSPA Rx pipelines and fills their DMA tables, so they are ready for stream start.
+/// Called on Setup(), and by StageStart() after Stop(), because Stop() aborts the pipelines.
+OpStatus LA9310_TRX::RxArm()
+{
+    mRx.lastTimestamp.store(0, std::memory_order_relaxed);
+    mRxNextTs = -1;
+    mRxGapFilled = 0;
+
+    const uint32_t laneCount = mConfig.channels.at(TRXDir::Rx).size();
+    if (laneCount == 0)
+        return OpStatus::Success;
+
+    const uint32_t rx_lanes_mask = ~((~0u) << laneCount);
+    // priming resets the lanes' TCD FIFOs and DMA counters
+    OpStatus status = iqstreamer->PipelineEnable(rx_lanes_mask, 0, true);
+    if (status != OpStatus::Success)
+        return status;
+
+    const uint32_t xfer_size = mRxArgs.packetSize * mRxArgs.packetsToBatch;
+    for (uint32_t l = 0; l < laneCount; ++l)
+    {
+        // prefill DMA table, for continuous operation
+        for (size_t i = 0; i < rx_buffers[l].size(); ++i)
+        {
+            status = iqstreamer->rx_dma[l]->SubmitTransfer(rx_buffers[l][i], xfer_size, 0, 0);
+            if (status != OpStatus::Success)
+            {
+                printf("Failed rx tcd prefil\n");
+                return status;
+            }
+            pcie->DMA_SyncForDevice(rx_buffers[l][i]);
+        }
+    }
+    return OpStatus::Success;
+}
+
+OpStatus LA9310_TRX::RxSetup()
+{
+    OpStatus status;
+    status = iqstreamer->PipelineEnable(0xF, 0x0, false);
+    // IQStreamer_DMA::Wait() of the Rx lanes
+    pcie->EnableEvents(1 << M4_EVENT::VSPA_DDR_WRITE_DONE, 1 << M4_EVENT::VSPA_DDR_WRITE_DONE);
+
+    {
+        int pipeIndex = 0;
+        for (int channelIndex : mConfig.channels.at(TRXDir::Rx))
+        {
+            auto rxdma = iqstreamer->rx_dma[pipeIndex];
+            if (!rxdma)
+                return OpStatus::NotSupported;
+
+            status = rxdma->Enable(false);
+            if (status != OpStatus::Success)
+                return status;
+
+            status = iqstreamer->SetPipelineSampleFormat(TRXDir::Rx, pipeIndex, mConfig.format);
+            if (status != OpStatus::Success)
+            {
+                if (status == OpStatus::NotSupported)
+                {
+                    // hardware does not natively provide requested format, CPU will do the conversion.
+                }
+                else
+                    return status;
+            }
+
+            status = iqstreamer->SetPipelineChannel(TRXDir::Rx, pipeIndex++, ApiToVSPARxChannel(channelIndex));
+            if (status != OpStatus::Success)
+                return status;
+        }
+    }
+
+    mRx.fifo = std::make_unique<PacketsFIFO<StreamPacket*>>(512);
+    mRx.terminate.store(false, std::memory_order_relaxed);
+
+    mRx.lastTimestamp.store(0, std::memory_order_relaxed);
+    mRxNextTs = -1;
+    mRxGapFilled = 0;
+    {
+        const char* gf = std::getenv("LIME_RX_GAP_FILL");
+        mRxGapFill = !(gf && gf[0] == '0');
+    }
+    const int chCount = std::max(mConfig.channels.at(lime::TRXDir::Rx).size(), mConfig.channels.at(lime::TRXDir::Tx).size());
+    const int sampleSize = 4; // sizeof IQ pair
+
+    uint32_t packetSize = 2048;
+    mRx.samplesInPkt = (packetSize) / (sampleSize * chCount);
+
+    // aim batch size to desired data output period, ~100us should be good enough
+    if (mConfig.hintSampleRate > 0)
+        mRx.packetsToBatch = std::floor((0.0001 * mConfig.hintSampleRate) / mRx.samplesInPkt);
+
+    if (mConfig.extraConfig.rx.packetsInBatch != 0)
+        mRx.packetsToBatch = mConfig.extraConfig.rx.packetsInBatch;
+
+    const int dmaBatchSize = 16 * 1024;
+    mRx.packetsToBatch = std::clamp<uint8_t>(mRx.packetsToBatch, 1, dmaBatchSize / packetSize);
+
+    for (uint32_t l = 0; l < mConfig.channels.at(TRXDir::Rx).size(); ++l)
+    {
+        int memstep = rxiqflood_mem.size() / mConfig.channels.at(TRXDir::Rx).size();
+        rx_lane_dma_mem[l] = rxiqflood_mem.subspan(memstep * l, memstep);
+        rx_buffers[l] = SubdivideBuffer(rx_lane_dma_mem[l], dmaBatchSize, 16);
+    }
+
+    mRxArgs.packetSize = packetSize;
+    mRxArgs.packetsToBatch = mRx.packetsToBatch;
+    status = RxArm();
+    if (status != OpStatus::Success)
+        return status;
+
+    char msg[256];
+    std::snprintf(msg,
+        sizeof(msg),
+        "%s Rx%i Setup: rxSamplesInPkt:%i rxPacketsInBatch:%i, DMA_ReadSize:%i, link:%s, FS:%f\n",
+        "la9310",
+        0,
+        mRx.samplesInPkt,
+        mRx.packetsToBatch,
+        mRx.packetsToBatch * packetSize,
+        (mConfig.linkFormat == DataFormat::I12 ? "I12" : "I16"),
+        mConfig.hintSampleRate);
+    if (showStats)
+        printf("%s", msg);
+    if (mCallback_logMessage)
+        mCallback_logMessage(LogLevel::Verbose, msg);
+
+    mRxArgs.bufferSize = 4096;
+    mRxArgs.packetSize = packetSize;
+    mRxArgs.packetsToBatch = mRx.packetsToBatch;
+    mRxArgs.samplesInPacket = mRx.samplesInPkt;
+
+    mRx.packetsPool = std::make_unique<PacketsFIFO<StreamPacket*>>(1024);
+    const uint32_t userSampleSize = mConfig.format == DataFormat::F32 ? sizeof(lime::complex32f_t) : sizeof(lime::complex16_t);
+    for (uint32_t i = 0; i < mRx.packetsPool->max_size(); ++i)
+        mRx.packetsPool->push(new StreamPacket(1024 * 32, chCount, userSampleSize));
+
+    // Don't just use REALTIME scheduling, or at least be cautious with it.
+    // if the thread blocks for too long, Linux can trigger RT throttling
+    // which can cause unexpected data packet losses and timing issues.
+    // Also need to set policy to default here, because if host process is running
+    // with REALTIME policy, these threads would inherit it and exhibit mentioned
+    // issues.
+    // const auto schedulingPolicy = ThreadPolicy::REALTIME;
+    mRx.terminate.store(false, std::memory_order_relaxed);
+    mRx.terminateWorker.store(false, std::memory_order_relaxed);
+
+    auto RxLoopFunction = std::bind(&LA9310_TRX::RxWorkLoop, this);
+    mRx.thread = std::thread(RxLoopFunction);
+    // SetOSThreadPriority(ThreadPriority::HIGHEST, schedulingPolicy, &mRx.thread);
+#ifdef __linux__
+    char threadName[16]; // limited to 16 chars, including null byte.
+    snprintf(threadName, sizeof(threadName), "lime:Rx%i", 0);
+    pthread_setname_np(mRx.thread.native_handle(), threadName);
+#endif
+
+    // wait for Rx thread to be ready
+    {
+        std::unique_lock lck{ mRx.mutex };
+        while (mRx.stage.load(std::memory_order_relaxed) < Stream::ReadyStage::WorkerReady)
+            mRx.cv.wait(lck);
+    }
+
+    return OpStatus::Success;
+}
+
+void LA9310_TRX::RxWorkLoop()
+{
+    // signal that thread is ready for work
+    {
+        std::unique_lock lck{ mRx.mutex };
+
+        // signal that thread is ready for work
+        mRx.stage.store(Stream::ReadyStage::WorkerReady, std::memory_order_relaxed);
+        mRx.cv.notify_all();
+    }
+
+    while (!mRx.terminateWorker.load(std::memory_order_relaxed))
+    {
+        // thread ready for work, just wait for stream enable
+        {
+            std::unique_lock lk{ streamMutex };
+            while (!mStreamEnabled && !mRx.terminateWorker.load(std::memory_order_relaxed))
+                streamActive.wait_for(lk, std::chrono::milliseconds(100));
+        }
+        if (!mStreamEnabled)
+            continue;
+
+        mRx.stage.store(Stream::ReadyStage::Active, std::memory_order_relaxed);
+        ReceivePacketsLoop();
+
+        std::unique_lock lck{ mRx.mutex };
+        mRx.stage.store(Stream::ReadyStage::WorkerReady, std::memory_order_relaxed);
+        mRx.cv.notify_all();
+    }
+    mRx.stage.store(Stream::ReadyStage::Disabled, std::memory_order_relaxed);
+}
+
+/** @brief Function dedicated for receiving data samples from board */
+void LA9310_TRX::ReceivePacketsLoop()
+{
+    // VSPA_iqplayer& vspa = la9310->vspa;
+
+    DataConversion conversion{};
+    conversion.srcFormat = mConfig.linkFormat;
+    conversion.destFormat = mConfig.format;
+    conversion.channelCount = std::max(mConfig.channels.at(lime::TRXDir::Tx).size(), mConfig.channels.at(lime::TRXDir::Rx).size());
+
+    const uint32_t readSize = mRxArgs.packetSize * mRxArgs.packetsToBatch;
+
+    StreamStats& stats = mRx.stats;
+    auto& fifo = mRx.fifo;
+
+    DeltaVariable<int32_t> overrun(0);
+    DeltaVariable<int32_t> loss(0);
+
+    auto t1{ std::chrono::steady_clock::now() };
+    auto t2 = t1;
+
+    int32_t Bps = 0;
+    StreamPacket* outputPkt = nullptr;
+
+    assert(mRx.stagingPacket == nullptr); // should be clean start
+    assert(fifo->empty());
+
+    uint64_t timestamp = 0;
+
+    uint32_t lastHwIndex = 0;
+    DMATransactionCounter counters;
+
+    // auto& dma_buffers = mRxArgs.buffers;
+    counters.requests = 0; //dma_buffers.size();
+    const int bufferCount = rx_buffers[0].size();
+    const int chCount = mConfig.channels.at(TRXDir::Rx).size();
+
+    // use last pipeline for pacing data, once it has it, previous pipelines are also ready
+    auto pacing_dma = iqstreamer->rx_dma[chCount - 1];
+
+    // Firmware reports each completed buffer's samples timestamp and size,
+    // if it's not available, timestamps are derived from received samples count.
+    bool useOutputBlocks = true;
+    for (int c = 0; c < chCount; ++c)
+        useOutputBlocks &= iqstreamer->rx_dma[c]->HasOutputBlocks();
+    if (!useOutputBlocks)
+        lime::warning("Rx: VSPA firmware does not report samples timestamps, timestamps will not reflect lost samples");
+
+    while (mRx.terminate.load(std::memory_order_relaxed) == false)
+    {
+        auto dma{ pacing_dma->GetCounters() };
+        int64_t counterDiff = ReadySlots(dma.transfersCompleted, lastHwIndex, 65536);
+        lastHwIndex = dma.transfersCompleted;
+        counters.completed += counterDiff;
+
+        const int bytesTransferred = counterDiff * readSize * chCount;
+        if (counterDiff > 0)
+        {
+            Bps += bytesTransferred;
+            stats.bytesTransferred += bytesTransferred;
+        }
+
+        // print stats
+        t2 = std::chrono::steady_clock::now();
+        const auto timePeriod{ std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count() };
+        if (timePeriod >= statsPeriod_ms)
+        {
+            t1 = t2;
+            Timespec rfnow;
+            double dataRateBps = 1000.0 * Bps / timePeriod;
+            stats.dataRate_Bps = dataRateBps;
+            char msg[512];
+            std::snprintf(msg,
+                sizeof(msg) - 1,
+                "%s Rx%i: %3.3f MB/s | TS:%" PRIu64 " pkt:%" PRIi64 " o:%i(%+i) l:%i(%+i) dma:%" PRIu64 "/%" PRIu64 "(+%" PRIu64
+                ") swFIFO:%" PRIuPTR " now:%f (%li) gapfill:%" PRIu64,
+                "la9310",
+                0,
+                stats.dataRate_Bps / 1e6,
+                stats.timestamp,
+                stats.packets,
+                overrun.value(),
+                overrun.delta(),
+                loss.value(),
+                loss.delta(),
+                counters.requests,
+                counters.completed,
+                counters.completed - counters.requests,
+                fifo->size(),
+                rfnow.GetSeconds() + rfnow.GetFracSeconds(),
+                rfnow.GetTicks(),
+                mRxGapFilled);
+            if (showStats)
+                printf("%s\n", msg);
+            if (mCallback_logMessage)
+            {
+                bool showAsWarning = overrun.delta() || loss.delta();
+                LogLevel level = showAsWarning ? LogLevel::Warning : LogLevel::Debug;
+                mCallback_logMessage(level, msg);
+            }
+            overrun.checkpoint();
+            loss.checkpoint();
+            Bps = 0;
+        }
+
+        if (counters.completed - counters.requests == 0)
+        {
+            if (mConfig.extraConfig.usePoll)
+                pacing_dma->Wait();
+            else
+                std::this_thread::yield();
+            continue;
+        }
+
+        if (outputPkt == nullptr)
+        {
+            if (!mRx.packetsPool->pop(&outputPkt, false) || outputPkt == nullptr)
+            {
+                lime::warning("Rx%i: packets fifo full.", 0);
+                continue;
+            }
+        }
+        outputPkt->Reset();
+
+        const uint64_t currentBufferIndex{ counters.requests % bufferCount };
+
+        uint32_t samplesProduced = readSize / sizeof(complex16_t);
+        if (useOutputBlocks)
+        {
+            const dma_tcd_t block = iqstreamer->rx_dma[0]->GetOutputBlock(counters.requests);
+            uint32_t blockSize = std::min(block.size, readSize);
+            // all lanes are sampled together, but use only samples that are available in all of them
+            for (int c = 1; c < chCount; ++c)
+                blockSize = std::min(blockSize, iqstreamer->rx_dma[c]->GetOutputBlock(counters.requests).size);
+            samplesProduced = blockSize / sizeof(complex16_t);
+
+            uint64_t block_ts = uint64_t(block.timestamp_msb) << 32 | block.timestamp_lsb;
+            if (timestamp != block_ts)
+            {
+                lime::debug("Rx: samples discontinuity, expected TS:%" PRIu64 ", got:%" PRIu64 " (%+" PRIi64 ")",
+                    timestamp,
+                    block_ts,
+                    int64_t(block_ts - timestamp));
+                ++stats.loss;
+                loss.add(1);
+            }
+            timestamp = block_ts;
+        }
+
+        if (samplesProduced == 0)
+        {
+            // buffer was completed without any samples, nothing to output
+            ++counters.requests;
+            continue;
+        }
+
+        assert(mConfig.hintSampleRate > 0);
+        outputPkt->meta.timestamp = Timespec(0, timestamp, mConfig.hintSampleRate);
+        timestamp += samplesProduced;
+
+        for (int c = 0; c < chCount; ++c)
+        {
+            pcie->DMA_SyncForCPU(rx_buffers[c].at(currentBufferIndex));
+            if (conversion.destFormat == DataFormat::F32)
+            {
+                auto dest = reinterpret_cast<lime::complex32f_t* const*>(outputPkt->samples.back());
+                auto src = rx_buffers[c].at(currentBufferIndex).va<lime::complex16_t>();
+                for (uint32_t i = 0; i < samplesProduced; ++i)
+                    Rescale(dest[c][i], src[i]);
+            }
+            else if (conversion.destFormat == DataFormat::I12)
+            {
+                auto dest = reinterpret_cast<lime::complex12_t* const*>(outputPkt->samples.back());
+                auto src = rx_buffers[c].at(currentBufferIndex).va<lime::complex16_t>();
+                // downscale is done by VSPA, so can do straight memcpy
+                std::memcpy(static_cast<void*>(dest[c]), src, samplesProduced * sizeof(complex16_t));
+            }
+            else
+            {
+                auto dest = reinterpret_cast<lime::complex16_t* const*>(outputPkt->samples.back());
+                auto src = rx_buffers[c].at(currentBufferIndex).va<lime::complex16_t>();
+                memcpy(dest[c], src, samplesProduced * sizeof(complex16_t));
+            }
+            pcie->DMA_SyncForDevice(rx_buffers[c].at(currentBufferIndex));
+        }
+        outputPkt->samples.SetSize(outputPkt->samples.size() + samplesProduced);
+
+        stats.timestamp = timestamp;
+        mRx.lastTimestamp.store(timestamp, std::memory_order_relaxed);
+        TxTrace::Get().add('D', stats.timestamp, counterDiff);
+        if (fifo->push(outputPkt, false))
+        {
+            outputPkt = nullptr;
+        }
+        else
+        {
+            ++stats.overrun;
+            overrun.add(1);
+        }
+        ++counters.requests;
+
+        // one callback for the entire batch
+        // if (reportProblems && mConfig.statusCallback)
+        //     mConfig.statusCallback(false, &stats, mConfig.userData);
+        // std::this_thread::yield();
+    }
+}
+
+void LA9310_TRX::RxTeardown()
+{
+    if (mRx.stage.load(std::memory_order_relaxed) != Stream::ReadyStage::Disabled)
+    {
+        mRx.terminateWorker.store(true, std::memory_order_relaxed);
+        {
+            std::unique_lock lck{ streamMutex };
+            mRx.terminateWorker.store(true, std::memory_order_relaxed);
+            streamActive.notify_all();
+        }
+
+        mRx.terminate.store(true, std::memory_order_relaxed);
+        try
+        {
+            if (mRx.thread.joinable())
+                mRx.thread.join();
+        } catch (...)
+        {
+            lime::error("Failed to join LA9310_TRX Rx thread"s);
+        }
+    }
+    pcie->EnableEvents(0, 1 << M4_EVENT::VSPA_DDR_WRITE_DONE);
+
+    if (mRx.stagingPacket)
+    {
+        delete mRx.stagingPacket;
+        mRx.stagingPacket = nullptr;
+    }
+
+    if (mRx.packetsPool)
+    {
+        while (mRx.packetsPool->pop(&mRx.stagingPacket, false))
+            delete mRx.stagingPacket;
+        mRx.stagingPacket = nullptr;
+    }
+
+    delete mRx.fifo.release();
+    delete mRx.packetsPool.release();
+}
+
+template<class T>
+uint32_t LA9310_TRX::StreamRxTemplate(T* const* dest, uint32_t count, StreamRxMeta* meta, chrono::microseconds timeout)
+{
+    bool timestampSet = false;
+    uint64_t expectedTicks = 0;
+    uint32_t samplesProduced = 0;
+    const bool useChannelB = mConfig.channels.at(TRXDir::Rx).size() > 1;
+
+    bool firstIteration = true;
+
+    assert(dest);
+    assert(dest[0]);
+    if (useChannelB)
+        assert(dest[1]);
+
+    auto start = chrono::high_resolution_clock::now();
+    while (samplesProduced < count)
+    {
+        if (!mRx.stagingPacket && !mRx.fifo->pop(&mRx.stagingPacket, firstIteration, timeout))
+        {
+            lime::error("No samples or timeout"s);
+            return samplesProduced;
+        }
+
+        if (mRxGapFill)
+        {
+            // Keep the returned stream contiguous: callers such as the OAI UE read fixed blocks, treat the sample
+            // count as time and assert on a short read. A gap reported by the firmware timestamps (Rx overrun,
+            // late reader) is filled with zeros, samples that overlap already returned ones are dropped.
+            if (mRxNextTs < 0)
+                mRxNextTs = mRx.stagingPacket->meta.timestamp.GetTicks();
+            if (!timestampSet && meta)
+            {
+                meta->timestamp = Timespec(0, mRxNextTs, mConfig.hintSampleRate);
+                meta->hasTimestamp = true;
+                timestampSet = true;
+            }
+            const int64_t pktTs = mRx.stagingPacket->meta.timestamp.GetTicks();
+            if (pktTs > mRxNextTs)
+            {
+                const uint32_t fill = std::min<int64_t>(pktTs - mRxNextTs, count - samplesProduced);
+                std::fill_n(&dest[0][samplesProduced], fill, T(0, 0));
+                if (useChannelB)
+                    std::fill_n(&dest[1][samplesProduced], fill, T(0, 0));
+                samplesProduced += fill;
+                mRxNextTs += fill;
+                mRxGapFilled += fill;
+                continue;
+            }
+            if (pktTs < mRxNextTs)
+            {
+                const uint32_t skip = std::min<int64_t>(mRxNextTs - pktTs, mRx.stagingPacket->samples.size());
+                mRx.stagingPacket->samples.pop(skip);
+                mRx.stagingPacket->meta.timestamp.AddTicks(skip);
+                if (mRx.stagingPacket->samples.empty())
+                {
+                    mRx.packetsPool->push(mRx.stagingPacket);
+                    mRx.stagingPacket = nullptr;
+                }
+                continue;
+            }
+        }
+        else
+        {
+            // Output only contiguous samples, if there is a gap, the following samples will be returned by next call
+            // with their own timestamp.
+            if (samplesProduced > 0 && mRx.stagingPacket->meta.timestamp.GetTicks() != expectedTicks)
+                return samplesProduced;
+
+            if (!timestampSet && meta)
+            {
+                meta->timestamp = mRx.stagingPacket->meta.timestamp;
+                meta->hasTimestamp = true;
+                timestampSet = true;
+            }
+        }
+
+        uint32_t expectedCount = count - samplesProduced;
+        const uint32_t samplesToCopy = std::min(expectedCount, mRx.stagingPacket->samples.size());
+
+        T* const* src = reinterpret_cast<T* const*>(mRx.stagingPacket->samples.front());
+
+        std::memcpy(&dest[0][samplesProduced], src[0], samplesToCopy * sizeof(T));
+
+        if (useChannelB)
+        {
+            assert(dest[1]);
+            std::memcpy(&dest[1][samplesProduced], src[1], samplesToCopy * sizeof(T));
+        }
+
+        mRx.stagingPacket->samples.pop(samplesToCopy);
+        mRx.stagingPacket->meta.timestamp.AddTicks(samplesToCopy);
+        expectedTicks = mRx.stagingPacket->meta.timestamp.GetTicks();
+
+        samplesProduced += samplesToCopy;
+        if (mRxNextTs >= 0)
+            mRxNextTs += samplesToCopy;
+
+        if (mRx.stagingPacket->samples.empty())
+        {
+            mRx.packetsPool->push(mRx.stagingPacket);
+            mRx.stagingPacket = nullptr;
+        }
+
+        auto duration = chrono::duration_cast<chrono::microseconds>(chrono::high_resolution_clock::now() - start);
+        if (duration > timeout)
+            break;
+    }
+
+    if (meta)
+        TxTrace::Get().add('R', meta->timestamp.GetTicks(), mRx.stats.timestamp, samplesProduced);
+    return samplesProduced;
+}
+
+/// @brief Primes the VSPA Tx pipeline, resetting its TCD FIFO and DMA counters.
+/// Called on Setup(), and by StageStart() after Stop(), because Stop() aborts the pipeline.
+OpStatus LA9310_TRX::TxArm()
+{
+    mTx.lastTimestamp.store(0, std::memory_order_relaxed);
+    if (mConfig.channels.at(TRXDir::Tx).empty())
+        return OpStatus::Success;
+    return iqstreamer->PipelineEnable(0x0, 0x1, true);
+}
+
+OpStatus LA9310_TRX::TxSetup()
+{
+    OpStatus status;
+    status = iqstreamer->PipelineEnable(0x0, 0x1, false);
+    // IQStreamer_DMA::Wait() of the Tx lane
+    pcie->EnableEvents(1 << M4_EVENT::VSPA_DDR_READ_DONE, 1 << M4_EVENT::VSPA_DDR_READ_DONE);
+    auto txdma = iqstreamer->tx_dma;
+    assert(txdma);
+    txdma->Enable(false);
+
+    status = iqstreamer->SetPipelineSampleFormat(TRXDir::Tx, 0, mConfig.format);
+    if (status != OpStatus::Success)
+    {
+        if (status == OpStatus::NotSupported)
+        {
+            // hardware does not natively provide requested format, CPU will do the conversion.
+        }
+        else
+            return status;
+    }
+
+    // single Tx pipe, streams the first configured channel
+    const auto& txChannels = mConfig.channels.at(TRXDir::Tx);
+    if (!txChannels.empty())
+    {
+        status = iqstreamer->SetPipelineChannel(TRXDir::Tx, 0, ApiToVSPATxChannel(txChannels.front()));
+        if (status != OpStatus::Success)
+            return status;
+    }
+
+    const int chipId = 0;
+    mTx.fifo = std::make_unique<PacketsFIFO<StreamPacket*>>(512);
+    mTx.terminate.store(false, std::memory_order_relaxed);
+
+    mTx.lastTimestamp.store(0, std::memory_order_relaxed);
+    const int chCount = 1;
+
+    uint32_t packetSize = 2048;
+    mTx.samplesInPkt = packetSize / 4;
+
+    // A TCD covers at most one DMA buffer. By default a buffer holds 8 packets; if the user asks for
+    // more packets per batch (extraConfig.tx.packetsInBatch), size the buffers to fit them, keeping
+    // at least 8 buffers in the Tx region (staging: up to 32 buffers).
+    size_t packetsPerBuffer = 8;
+    if (mConfig.extraConfig.tx.packetsInBatch > packetsPerBuffer)
+    {
+        const size_t maxPacketsPerBuffer = txiqflood_mem.size() / (8 * packetSize);
+        packetsPerBuffer = std::max<size_t>(8, std::min<size_t>(mConfig.extraConfig.tx.packetsInBatch, maxPacketsPerBuffer));
+    }
+    mTxArgs.buffers = SubdivideBuffer(txiqflood_mem, packetsPerBuffer * packetSize, 32);
+    assert(mTxArgs.buffers.size());
+    const auto dmaBufferSize = mTxArgs.buffers.front().size();
+
+    // if (mConfig.extraConfig.tx.samplesInPacket != 0)
+    // {
+    //     mTx.samplesInPkt = mConfig.extraConfig.tx.samplesInPacket;
+    //     lime::debug("Tx samples override %i", mTx.samplesInPkt);
+    // }
+
+    status = TxArm();
+    if (status != OpStatus::Success)
+        return status;
+
+    mTx.packetsToBatch = dmaBufferSize / packetSize; // Tx packets can be flushed early without filling whole batch
+    // aim batch size to desired data output period, ~100us should be good enough
+    if (mConfig.hintSampleRate > 0)
+        mTx.packetsToBatch = std::floor((0.0001 * mConfig.hintSampleRate) / mTx.samplesInPkt);
+
+    if (mConfig.extraConfig.tx.packetsInBatch != 0)
+        mTx.packetsToBatch = mConfig.extraConfig.tx.packetsInBatch;
+
+    mTx.packetsToBatch = std::clamp<uint8_t>(mTx.packetsToBatch, 1, dmaBufferSize / packetSize);
+
+    mTxArgs.bufferSize = dmaBufferSize;
+    mTxArgs.packetSize = packetSize;
+    mTxArgs.packetsToBatch = mTx.packetsToBatch;
+    mTxArgs.samplesInPacket = mTx.samplesInPkt;
+
+    {
+        float bufferTimeDuration;
+        if (mConfig.hintSampleRate)
+            bufferTimeDuration = mTx.samplesInPkt * mTx.packetsToBatch / mConfig.hintSampleRate;
+        else
+            bufferTimeDuration = 0;
+        char msg[256];
+        std::snprintf(msg,
+            sizeof(msg),
+            "Tx%i Setup: samplesInTxPkt:%i maxTxPktInBatch:%i, batchSizeInTime:%gus",
+            chipId,
+            mTx.samplesInPkt,
+            mTx.packetsToBatch,
+            bufferTimeDuration * 1e6);
+        if (showStats)
+            printf("%s\n", msg);
+        if (mCallback_logMessage)
+            mCallback_logMessage(LogLevel::Verbose, msg);
+    }
+
+    mTx.packetsPool = std::make_unique<PacketsFIFO<StreamPacket*>>(1024);
+    const uint32_t userSampleSize = mConfig.format == DataFormat::F32 ? sizeof(lime::complex32f_t) : sizeof(lime::complex16_t);
+    for (uint32_t i = 0; i < mTx.packetsPool->max_size(); ++i)
+        mTx.packetsPool->push(new StreamPacket(mTx.packetsToBatch * mTx.samplesInPkt, chCount, userSampleSize));
+
+    mTx.terminate.store(false, std::memory_order_relaxed);
+    mTx.terminateWorker.store(false, std::memory_order_relaxed);
+    auto TxLoopFunction = std::bind(&LA9310_TRX::TxWorkLoop, this);
+
+    // const auto schedulingPolicy = ThreadPolicy::REALTIME;
+    mTx.thread = std::thread(TxLoopFunction);
+    // SetOSThreadPriority(ThreadPriority::HIGHEST, schedulingPolicy, &mTx.thread);
+#ifdef __linux__
+    char threadName[16]; // limited to 16 chars, including null byte.
+    snprintf(threadName, sizeof(threadName), "lime:Tx%i", chipId);
+    pthread_setname_np(mTx.thread.native_handle(), threadName);
+#endif
+
+    // Initialize DMA
+    // mTxArgs.dma->Enable(true);
+    // wait for Tx thread to be ready
+    {
+        std::unique_lock lck{ mTx.mutex };
+        while (mTx.stage.load(std::memory_order_relaxed) < Stream::ReadyStage::WorkerReady)
+            mTx.cv.wait(lck);
+    }
+    return OpStatus::Success;
+}
+
+void LA9310_TRX::TxWorkLoop()
+{
+    // signal that thread is ready for work
+    {
+        std::unique_lock lck{ mTx.mutex };
+        mTx.stage.store(Stream::ReadyStage::WorkerReady, std::memory_order_relaxed);
+        mTx.cv.notify_all();
+    }
+
+    while (!mTx.terminateWorker.load(std::memory_order_relaxed))
+    {
+        // thread ready for work, just wait for stream enable
+        {
+            std::unique_lock lk{ streamMutex };
+            while (!mStreamEnabled && !mTx.terminateWorker.load(std::memory_order_relaxed))
+                streamActive.wait_for(lk, std::chrono::milliseconds(100));
+        }
+        if (!mStreamEnabled)
+            continue;
+
+        mTx.stage.store(Stream::ReadyStage::Active, std::memory_order_relaxed);
+        TransmitPacketsLoop();
+        {
+            std::unique_lock lk{ mTx.mutex };
+            mTx.stage.store(Stream::ReadyStage::WorkerReady, std::memory_order_relaxed);
+            mTx.cv.notify_all();
+        }
+    }
+    mTx.stage.store(Stream::ReadyStage::Disabled, std::memory_order_relaxed);
+}
+
+void LA9310_TRX::TransmitPacketsLoop()
+{
+    StreamStats& stats = mTx.stats;
+
+    auto& fifo = mTx.fifo;
+    int64_t totalBytesSent = 0; //for data rate calculation
+
+    StreamPacket* srcPkt = nullptr;
+
+    auto t1{ std::chrono::steady_clock::now() };
+    auto t2 = t1;
+
+    DeltaVariable<int32_t> underrun(0);
+    DeltaVariable<int32_t> loss(0);
+
+    bool outputReady = false;
+    uint32_t dmaFilled = 0;
+    uint32_t samplesFilled = 0;
+    int64_t batchTimestamp = 0;
+    uint32_t packetsCounter = 0;
+
+    struct PendingWrite {
+        uint32_t id;
+        uint8_t* data;
+        uint32_t size;
+    };
+    std::queue<PendingWrite> pendingWrites;
+
+    std::shared_ptr<IQStreamer_DMA> tx_dma = iqstreamer->tx_dma;
+
+    auto dmaBuffers = mTxArgs.buffers;
+
+    uint32_t stagingBufferIndex = 0;
+    pcie->DMA_SyncForCPU(dmaBuffers.at(stagingBufferIndex));
+
+    uint64_t lastHwIndex = 0;
+    DMATransactionCounter counters;
+    int64_t txtimestamp = -1;
+    bool endOfBurst = false;
+    bool startOfBurst = true;
+    bool hasTimestamp = false;
+
+    const uint32_t samplesInBatch = mTxArgs.samplesInPacket * mTxArgs.packetsToBatch;
+
+    proxy_data_t last_proxy;
+    memset(&last_proxy, 0, sizeof(proxy_data_t));
+
+    TxTrace& trace = TxTrace::Get();
+    std::thread monitor;
+    std::atomic<bool> monitorStop{ false };
+    if (trace.on())
+    {
+        trace.add('I', tx_dma->GetCounters().transfersCompleted, mRx.stats.timestamp);
+        // poll the firmware counters every LIME_TX_TRACE_POLL_US (default 50 us): times TCD completions and DAC underruns
+        // (staging: underruns/drops come from the VSPA proxy data block in host memory, no extra AXI traffic)
+        const char* pollEnv = std::getenv("LIME_TX_TRACE_POLL_US");
+        const int pollUs = pollEnv ? std::max(10, std::atoi(pollEnv)) : 50;
+        monitor = std::thread([this, tx_dma, &trace, &monitorStop, pollUs] {
+            uint32_t done = 0, udr = 0, drop = 0;
+            bool first = true;
+            while (!monitorStop.load(std::memory_order_relaxed))
+            {
+                const uint32_t d = tx_dma->GetCounters().transfersCompleted;
+                volatile proxy_data_t* proxy = proxy_mem.va<volatile proxy_data_t>();
+                const uint32_t u = proxy->tx_udr;
+                const uint32_t l = proxy->tx_drop;
+                if (first || d != done || u != udr || l != drop)
+                {
+                    trace.add('M', d, mRx.stats.timestamp, u, l & 0xFFF);
+                    done = d;
+                    udr = u;
+                    drop = l;
+                    first = false;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(pollUs));
+            }
+        });
+#ifdef __linux__
+        pthread_setname_np(monitor.native_handle(), "lime:Mon");
+#endif
+    }
+
+    while (mTx.terminate.load(std::memory_order_relaxed) == false)
+    {
+        auto dma{ tx_dma->GetCounters() };
+        int64_t counterDiff = ReadySlots(dma.transfersCompleted, lastHwIndex, 65536);
+        lastHwIndex = dma.transfersCompleted;
+        counters.completed += counterDiff;
+
+        // process pending transactions
+        while (!pendingWrites.empty() && counterDiff > 0)
+        {
+            PendingWrite& dataBlock = pendingWrites.front();
+            totalBytesSent += dataBlock.size;
+            stats.bytesTransferred += dataBlock.size;
+            pendingWrites.pop();
+            --counterDiff;
+        }
+
+        {
+            volatile proxy_data_t* proxy = proxy_mem.va<volatile proxy_data_t>();
+            uint32_t diff;
+            if ((diff = proxy->tx_udr - last_proxy.tx_udr))
+            {
+                underrun.add(diff);
+                stats.underrun += diff; // also report it through StreamStatus()
+                last_proxy.tx_udr += diff;
+                trace.add('U', diff, mRx.stats.timestamp, counterDiff, 0);
+            }
+            if ((diff = proxy->tx_drop - last_proxy.tx_drop))
+            {
+                // counted in stats.loss: the periodic loss.set(stats.loss) below would otherwise overwrite the value
+                // accumulated here, and StreamStatus() would never show what the firmware dropped
+                stats.loss += diff;
+                last_proxy.tx_drop += diff;
+            }
+        }
+
+        t2 = std::chrono::steady_clock::now();
+        const auto timePeriod{ std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count() };
+        if (timePeriod >= statsPeriod_ms || mTx.terminate.load(std::memory_order_relaxed))
+        {
+            t1 = t2;
+            double dataRate = 1000.0 * totalBytesSent / timePeriod;
+            mTx.stats.dataRate_Bps = dataRate;
+            loss.set(stats.loss);
+            if (showStats || mCallback_logMessage)
+            {
+                char msg[512];
+                std::snprintf(msg,
+                    sizeof(msg) - 1,
+                    "la9310 Tx: %3.3f MB/s | TS:%li pkt:%" PRIi64 " u:%i(%+i) l:%i(%+i) dma:%" PRIu64 "/%" PRIu64 "(+%" PRIu64
+                    ") f:%" PRIuPTR,
+                    dataRate / 1000000.0,
+                    batchTimestamp,
+                    stats.packets,
+                    underrun.value(),
+                    underrun.delta(),
+                    loss.value(),
+                    loss.delta(),
+                    lastHwIndex,
+                    counters.completed,
+                    lastHwIndex - counters.completed,
+                    fifo->size());
+                if (showStats)
+                    lime::info("%s", msg);
+                if (mCallback_logMessage)
+                {
+                    bool showAsWarning = underrun.delta() || loss.delta();
+                    LogLevel level = showAsWarning ? LogLevel::Warning : LogLevel::Debug;
+                    mCallback_logMessage(level, msg);
+                }
+            }
+            loss.checkpoint();
+            underrun.checkpoint();
+            totalBytesSent = 0;
+        }
+
+        if (pendingWrites.size() >= dmaBuffers.size() - 2)
+        {
+            // std::this_thread::yield();
+            tx_dma->Wait();
+            continue;
+        }
+
+        bool reportProblems = false;
+        // collect and transform samples data to output buffer
+        while (!outputReady && !mTx.terminate.load(std::memory_order_relaxed))
+        {
+            if (!srcPkt)
+            {
+                if (!fifo->pop(&srcPkt, true, chrono::microseconds(100000)))
+                {
+                    std::this_thread::yield();
+                    break;
+                }
+            }
+
+            if (srcPkt->meta.useTimestamp)
+            {
+                // The TCD timestamp is the time of the FIRST sample in the batch. A packet that continues the batch
+                // contiguously must not replace it: OAI writes the S-slot tail (e.g. 2192 samples) and then the UL
+                // slot; taking the second write's timestamp scheduled the whole burst that many samples late, so the
+                // VSPA's burst end and window-end GO lay in the past when programmed and Tx stalled.
+                const int64_t pktTs = srcPkt->meta.timestamp.GetTicks();
+                if (samplesFilled == 0)
+                {
+                    txtimestamp = pktTs;
+                    hasTimestamp = true;
+                }
+                else if (!hasTimestamp)
+                {
+                    txtimestamp = pktTs - samplesFilled;
+                    hasTimestamp = true;
+                }
+                else if (pktTs != txtimestamp + samplesFilled)
+                {
+                    // timestamp discontinuity inside a batch: submit the batch as the end of its burst,
+                    // this packet then starts a new burst with its own timestamp
+                    endOfBurst = true;
+                    outputReady = true;
+                    samplesFilled = 0;
+                    ++packetsCounter;
+                    break;
+                }
+            }
+
+            uint32_t bytesForFrame = 4;
+            uint32_t samplesToConsume = std::min(uint32_t(samplesInBatch - samplesFilled), srcPkt->samples.size());
+
+            DataConversion conversion;
+            conversion.srcFormat = mConfig.format;
+            conversion.destFormat = DataFormat::I16;
+            conversion.channelCount = 1;
+
+            int samplesDataSize = samplesToConsume * 4;
+            auto dest = &dmaBuffers.at(stagingBufferIndex).va<complex16_t>()[dmaFilled / 4];
+            if (conversion.srcFormat == DataFormat::F32)
+            {
+                auto src = reinterpret_cast<lime::complex32f_t* const*>(srcPkt->samples.front());
+                for (uint32_t i = 0; i < samplesToConsume; ++i)
+                    Rescale(dest[i], src[0][i]);
+            }
+            else if (conversion.srcFormat == DataFormat::I12)
+            {
+                auto src = reinterpret_cast<lime::complex12_t* const*>(srcPkt->samples.front());
+                // upscale is done by VSPA, so can do straight memcpy
+                std::memcpy(static_cast<void*>(dest), src[0], samplesDataSize);
+            }
+            else
+            {
+                auto src = reinterpret_cast<lime::complex16_t* const*>(srcPkt->samples.front());
+                memcpy(dest, src[0], samplesDataSize);
+            }
+
+            srcPkt->samples.pop(samplesToConsume);
+            srcPkt->meta.timestamp.AddTicks(samplesToConsume);
+
+            dmaFilled += samplesDataSize;
+            samplesFilled += samplesDataSize / bytesForFrame;
+
+            const bool batchIsFull = samplesFilled == samplesInBatch;
+            endOfBurst = srcPkt->meta.flush && srcPkt->samples.size() == 0;
+            if (batchIsFull || endOfBurst)
+            {
+                outputReady = true;
+                samplesFilled = 0;
+                ++packetsCounter;
+            }
+
+            if (srcPkt->samples.empty())
+            {
+                mTx.packetsPool->push(srcPkt, true);
+                srcPkt = nullptr;
+            }
+            if (outputReady)
+                break;
+        }
+
+        // one callback for the entire batch
+        if (reportProblems && mConfig.statusCallback)
+            mConfig.statusCallback(true, &stats, mConfig.userData);
+
+        if (!outputReady)
+        {
+            continue;
+        }
+
+        // submit
+        pcie->DMA_SyncForDevice(dmaBuffers.at(stagingBufferIndex));
+        PendingWrite wrInfo{ stagingBufferIndex, dmaBuffers.at(stagingBufferIndex).va<uint8_t>(), dmaFilled };
+
+        uint32_t flags = 0;
+        if (startOfBurst)
+            flags |= IQSTREAM_TRX_START;
+        if (endOfBurst)
+            flags |= IQSTREAM_TRX_END;
+        if (hasTimestamp)
+            flags |= IQSTREAM_HAS_TIMESTAMP;
+        // if (stagingBufferIndex % irq_period == 0)
+        flags |= IQSTREAM_IRQ;
+        // printf("dma_submit ts:%X %x %i f:%x\n", txtimestamp, dmaBuffers.at(stagingBufferIndex).endpoint_pa(), wrInfo.size, flags);
+        trace.add('S',
+            txtimestamp,
+            mRx.stats.timestamp,
+            (wrInfo.size & 0xFFFF) | uint32_t((counters.requests & 0xFFFF) << 16),
+            (flags & 0xFF) | ((pendingWrites.size() & 0xFF) << 8) | ((fifo->size() & 0xFF) << 16));
+        const OpStatus status = tx_dma->SubmitTransfer(dmaBuffers.at(stagingBufferIndex), wrInfo.size, txtimestamp, flags);
+        if (status != OpStatus::Success)
+        {
+            if (status == OpStatus::Busy)
+                continue;
+
+            lime::error("Failed to submit dma write %i", static_cast<int32_t>(status));
+            ++stats.overrun;
+            tx_dma->Wait();
+            this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+
+        txtimestamp = -1;
+        startOfBurst = endOfBurst;
+        hasTimestamp = false;
+
+        endOfBurst = false;
+
+        pendingWrites.push(wrInfo);
+        stagingBufferIndex = (stagingBufferIndex + 1) % dmaBuffers.size();
+        pcie->DMA_SyncForCPU(dmaBuffers.at(stagingBufferIndex));
+        ++counters.requests;
+
+        stats.packets += packetsCounter;
+        outputReady = false;
+        dmaFilled = 0;
+        packetsCounter = 0;
+    }
+    if (monitor.joinable())
+    {
+        monitorStop.store(true);
+        monitor.join();
+    }
+}
+
+void LA9310_TRX::TxTeardown()
+{
+    if (mTx.stage.load(std::memory_order_relaxed) != Stream::ReadyStage::Disabled)
+    {
+        mTx.terminateWorker.store(true, std::memory_order_relaxed);
+        {
+            std::unique_lock lck{ streamMutex };
+            mTx.terminateWorker.store(true, std::memory_order_relaxed);
+            streamActive.notify_all();
+        }
+
+        mTx.terminate.store(true, std::memory_order_relaxed);
+        try
+        {
+            if (mTx.thread.joinable())
+                mTx.thread.join();
+        } catch (...)
+        {
+            lime::error("Failed to join LA9310_TRX Tx thread"s);
+        }
+    }
+    pcie->EnableEvents(0, 1 << M4_EVENT::VSPA_DDR_READ_DONE);
+
+    if (mTx.stagingPacket)
+    {
+        delete mTx.stagingPacket;
+        mTx.stagingPacket = nullptr;
+    }
+    if (mTx.packetsPool)
+    {
+        while (mTx.packetsPool->pop(&mTx.stagingPacket, false))
+            delete mTx.stagingPacket;
+        mTx.stagingPacket = nullptr;
+    }
+
+    delete mTx.fifo.release();
+    delete mTx.packetsPool.release();
+}
+
+template<class T>
+uint32_t LA9310_TRX::StreamMetaToStreamTxMeta(
+    const T* const* samples, uint32_t count, const StreamMeta* meta, std::chrono::microseconds timeout)
+{
+    StreamTxMeta txmeta;
+    txmeta.hasTimestamp = meta ? meta->waitForTimestamp : false;
+    txmeta.flags = meta ? (meta->flushPartialPacket ? StreamTxMeta::EndOfBurst : 0) : 0;
+    if (txmeta.hasTimestamp)
+    {
+        if (mConfig.timestampType == TimestampType::SAMPLE_TICKS)
+            txmeta.timestamp = Timespec(int64_t(meta->timestamp / mConfig.hintSampleRate));
+        else
+            txmeta.timestamp = Timespec(meta->timestamp >> 32, (meta->timestamp & 0xFFFFFFFF) / 1e9);
+    }
+    return StreamTxTemplate(samples, count, &txmeta, timeout);
+}
+
+template<class T>
+uint32_t LA9310_TRX::StreamTxTemplate(
+    const T* const* samples, uint32_t count, const StreamTxMeta* meta, chrono::microseconds timeout)
+{
+    // printf("TxTemplate TS:%li, sz:%i\n", meta->timestamp.GetTicks(), count);
+    const int chCount = mConfig.channels.at(lime::TRXDir::Tx).size();
+    const bool useTimestamp = meta ? (meta->hasTimestamp) : false;
+    const bool flush = meta ? (meta->flags & StreamTxMeta::EndOfBurst) : false;
+
+    Timespec ts = meta->timestamp;
+    const int ticksPerSample = 1;
+    ts.SetTickRate(ticksPerSample * mConfig.hintSampleRate);
+    TxTrace& trace = TxTrace::Get();
+    const int64_t traceTs = ts.GetTicks();
+    if (trace.on() && useTimestamp)
+        trace.add('W', traceTs, mRx.stats.timestamp, count, (flush ? 1 : 0) | ((mTx.fifo ? mTx.fifo->size() & 0xFFFF : 0) << 1));
+
+    uint32_t samplesRemaining = count;
+
+    bool timeGap = true; // expectedTS != lime::Timespec(meta->timestamp);
+
+    if (mTx.stagingPacket && timeGap)
+    {
+        if (!mTx.fifo->push(mTx.stagingPacket, true, timeout))
+            return 0;
+
+        mTx.stagingPacket = nullptr;
+    }
+
+    assert(samples);
+    assert(samples[0]);
+
+    const T* src[8] = { nullptr };
+    for (int c = 0; c < chCount; ++c)
+        src[c] = samples[c];
+
+    while (samplesRemaining > 0)
+    {
+        if (!mTx.stagingPacket)
+        {
+            mTx.packetsPool->pop(&mTx.stagingPacket);
+            if (!mTx.stagingPacket)
+                break;
+
+            mTx.stagingPacket->Reset();
+            mTx.stagingPacket->meta.timestamp = ts;
+            mTx.stagingPacket->meta.useTimestamp = useTimestamp;
+        }
+
+        int consumed = mTx.stagingPacket->samples.push(src, samplesRemaining);
+        for (int c = 0; c < chCount; ++c)
+            src[c] += consumed;
+
+        samplesRemaining -= consumed;
+        ts.AddTicks(consumed * ticksPerSample);
+
+        bool pushPacket = mTx.stagingPacket->samples.isFull();
+
+        if (samplesRemaining == 0 && flush)
+        {
+            mTx.stagingPacket->meta.flush = flush;
+            pushPacket = true;
+        }
+
+        if (pushPacket)
+        {
+            if (!mTx.fifo->push(mTx.stagingPacket, true, chrono::microseconds(1000000)))
+                break;
+
+            mTx.stagingPacket = nullptr;
+        }
+    }
+
+    trace.add('w', traceTs, mRx.stats.timestamp, count - samplesRemaining);
+    return count - samplesRemaining;
+}
+
+/// @brief Gets Rx/Tx data transfer statistics.
+/// @param rxStats Pointer to rx statistics structure, (Optional, can be NULL)
+/// @param txStats Pointer to rx statistics structure, (Optional, can be NULL)
+void LA9310_TRX::StreamStatus(StreamStats* rxStats, StreamStats* txStats)
+{
+    if (txStats)
+    {
+        *txStats = mTx.stats;
+        if (mTx.fifo)
+            txStats->FIFO = { mTx.fifo->max_size(), mTx.fifo->size() };
+        else
+            txStats->FIFO = { 1, 0 };
+    }
+    if (rxStats)
+    {
+        *rxStats = mRx.stats;
+        if (mRx.fifo)
+            rxStats->FIFO = { mRx.fifo->max_size(), mRx.fifo->size() };
+        else
+            rxStats->FIFO = { 1, 0 };
+    }
+}
+
+uint32_t LA9310_TRX::Receive(lime::complex32f_t* const* samples, uint32_t count, StreamRxMeta* meta)
+{
+    return StreamRxTemplate<complex32f_t>(samples, count, meta, chrono::microseconds(1000000));
+}
+
+uint32_t LA9310_TRX::Receive(lime::complex16_t* const* samples, uint32_t count, StreamRxMeta* meta)
+{
+    return StreamRxTemplate<complex16_t>(samples, count, meta, chrono::microseconds(1000000));
+}
+
+uint32_t LA9310_TRX::Receive(lime::complex12_t* const* samples, uint32_t count, StreamRxMeta* meta)
+{
+    return StreamRxTemplate<complex12_t>(samples, count, meta, chrono::microseconds(1000000));
+}
+
+uint32_t LA9310_TRX::Transmit(const lime::complex32f_t* const* samples, uint32_t count, const StreamTxMeta* meta)
+{
+    return StreamTxTemplate(samples, count, meta, chrono::microseconds(10000));
+}
+
+uint32_t LA9310_TRX::Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta)
+{
+    return StreamTxTemplate(samples, count, meta, chrono::microseconds(100000));
+}
+
+uint32_t LA9310_TRX::Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta)
+{
+    return StreamTxTemplate(samples, count, meta, chrono::microseconds(100000));
+}
+
+} // namespace lime

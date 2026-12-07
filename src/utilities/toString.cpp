@@ -31,6 +31,7 @@ static const std::unordered_map<OpStatus, const std::string> OP_STATUS_TEXT{
     { OpStatus::Aborted, "Aborted"s },
     { OpStatus::PermissionDenied, "Permission denied"s },
     { OpStatus::NotConnected, "Not connected"s },
+    { OpStatus::NoMemory, "Out of memory"s },
 };
 
 const std::string& ToString(OpStatus value)
@@ -61,6 +62,8 @@ static const std::unordered_map<eMemoryDevice, const std::string> MEMORY_DEVICES
     { eMemoryDevice::EEPROM, "EEPROM"s },
     { eMemoryDevice::GATEWARE_GOLD_IMAGE, "FPGA/gold-image"s },
     { eMemoryDevice::GATEWARE_USER_IMAGE, "FPGA/user-image"s },
+    { eMemoryDevice::ARM_M4, "ARM_M4"s },
+    { eMemoryDevice::VSPA, "VSPA"s },
 };
 
 const std::string& ToString(eMemoryDevice value)

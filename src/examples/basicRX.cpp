@@ -115,6 +115,7 @@ int main(int argc, char** argv)
     config.channel[0].rx.path = rxPath;
     config.channel[0].rx.calibrate = CalibrationFlag::NONE;
     config.channel[0].rx.testSignal.enabled = false;
+    config.channel[0].rx.gain[eGainTypes::GENERIC] = 20;
 
     config.channel[0].tx.enabled = false;
     config.channel[0].tx.sampleRate = sampleRate;
@@ -122,6 +123,7 @@ int main(int argc, char** argv)
     config.channel[0].tx.path = 0;
     config.channel[0].tx.centerFrequency = frequencyLO - 1e6;
     config.channel[0].tx.testSignal.enabled = false;
+    config.channel[0].tx.gain[eGainTypes::GENERIC] = 50;
 
     std::cout << "Configuring device ...\n"sv;
 
@@ -163,10 +165,10 @@ int main(int argc, char** argv)
     // kiss_fft_cpx m_fftCalcIn[fftSize];
     // kiss_fft_cpx m_fftCalcOut[fftSize];
 
-    StreamMeta rxMeta{};
+    StreamRxMeta rxMeta{};
     while (std::chrono::high_resolution_clock::now() - startTime < std::chrono::seconds(10) && !stopProgram)
     {
-        uint32_t samplesRead = stream->StreamRx(rxSamples, fftSize, &rxMeta);
+        uint32_t samplesRead = stream->Receive(rxSamples, fftSize, &rxMeta);
         if (samplesRead == 0)
             continue;
 

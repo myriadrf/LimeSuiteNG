@@ -10,6 +10,8 @@
 
 namespace lime {
 
+class ITrimDAC;
+
 class IUSB;
 class ICSR;
 
@@ -47,8 +49,12 @@ class LimeSDR : public LMS7002M_SDRDevice
     OpStatus CustomParameterWrite(const std::vector<CustomParameterIO>& parameters) override;
     OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
 
@@ -74,6 +80,7 @@ class LimeSDR : public LMS7002M_SDRDevice
     std::shared_ptr<ISPI> mlms7002mPort;
     std::shared_ptr<ISPI> mfpgaPort;
     std::unique_ptr<ADF4002> mADF;
+    std::shared_ptr<ITrimDAC> mTrimDAC;
     bool mConfigInProgress;
 };
 

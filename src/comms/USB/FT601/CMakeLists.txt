@@ -48,11 +48,15 @@ if(WIN32 AND NOT MINGW)
 
     #when using static libs specify FTD3XX_STATIC
     if(FTD3XX_STATIC)
-        set(FTDI_LIBRARIES ${FTD3XX_STATIC_LIB} setupapi)
+        set(FTDI_LIBRARIES
+            ${FTD3XX_STATIC_LIB}
+            setupapi)
         target_compile_definitions(limesuiteng PRIVATE FTD3XX_STATIC)
     else()
         #when using dynamic libs install the dll to bin/
-        set(FTDI_LIBRARIES ${FTD3XX_DYNAMIC_LIB} setupapi)
+        set(FTDI_LIBRARIES
+            ${FTD3XX_DYNAMIC_LIB}
+            setupapi)
         install(FILES ${FTD3XX_DLL} DESTINATION bin)
     endif()
 
@@ -77,4 +81,7 @@ if(NOT LIMESUITENG_USB_FTDI)
     return()
 endif()
 
-target_sources(limesuiteng PRIVATE FT601.cpp FTDI_SerialPort.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE FT601.cpp
+            FTDI_SerialPort.cpp)

@@ -34,7 +34,7 @@ class ADF4002_wxgui : public ISOCPanel
         int styles = 0);
     bool Initialize(lime::ADF4002* soc);
     bool Initialize(void* soc) override;
-    void UpdateGUI(){};
+    void UpdateGUI() {};
     virtual ~ADF4002_wxgui();
 
     void SetGuiDefaults();

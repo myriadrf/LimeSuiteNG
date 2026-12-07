@@ -23,7 +23,7 @@ class LimeSDR_MMX8 : public SDRDevice
 {
   public:
     LimeSDR_MMX8() = delete;
-    LimeSDR_MMX8(std::shared_ptr<ISerialPort> control, std::vector<std::shared_ptr<LimePCIe>> trxStreams);
+    LimeSDR_MMX8(std::shared_ptr<ISerialPort> control, std::shared_ptr<LimePCIe> port);
     ~LimeSDR_MMX8();
 
     OpStatus Configure(const SDRConfig& config, uint8_t socIndex) override;
@@ -31,7 +31,7 @@ class LimeSDR_MMX8 : public SDRDevice
 
     OpStatus Init() override;
     OpStatus Reset() override;
-    OpStatus GetGPSLock(GPS_Lock* status) override;
+    OpStatus GetGPSLock(GPS::Status* status) override;
 
     OpStatus EnableChannel(uint8_t moduleIndex, TRXDir trx, uint8_t channel, bool enable) override;
 
@@ -119,36 +119,6 @@ class LimeSDR_MMX8 : public SDRDevice
     void StreamStop(const std::vector<uint8_t>& moduleIndexes) override;
     void StreamDestroy(uint8_t moduleIndex) override;
 
-    uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex32f_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex16_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex12_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex32f_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex16_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex12_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
     void StreamStatus(uint8_t moduleIndex, StreamStats* rx, StreamStats* tx) override;
 
     std::unique_ptr<lime::RFStream> StreamCreate(const StreamConfig& config, uint8_t moduleIndex) override;
@@ -161,9 +131,14 @@ class LimeSDR_MMX8 : public SDRDevice
     void SetMessageLogCallback(LogCallbackType callback) override;
 
     void* GetInternalChip(uint32_t index) override;
+    IRFSOC* GetRFSOC(uint8_t moduleIndex) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
     OpStatus UploadTxWaveform(const StreamConfig& config, uint8_t moduleIndex, const void** samples, uint32_t count) override;
@@ -178,7 +153,6 @@ class LimeSDR_MMX8 : public SDRDevice
     std::shared_ptr<ISerialPort> controlPort;
     std::shared_ptr<ISPI> mainFPGAspi;
     SDRDescriptor mDeviceDescriptor;
-    std::vector<std::shared_ptr<LimePCIe>> mTRXStreamPorts;
     std::vector<std::unique_ptr<LimeSDR_XTRX>> mSubDevices;
     std::vector<std::unique_ptr<RFStream_X8>> mStreamers;
     std::map<uint32_t, LimeSDR_XTRX*> chipSelectToDevice;

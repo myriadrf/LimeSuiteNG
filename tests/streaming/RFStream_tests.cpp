@@ -5,6 +5,7 @@
 
 #include "limesuiteng/limesuiteng.hpp"
 #include "limesuiteng/RFStream.h"
+#include "limesuiteng/StreamMeta.h"
 
 #include "tests/externalData.h"
 
@@ -88,8 +89,8 @@ TEST_F(RFStream_tests, SetSampleRateIsAccurate)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = stream->StreamRx(rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = stream->Receive(rxSamples, toRead, &rxMeta);
 
         ASSERT_EQ(samplesGot, toRead);
 
@@ -137,11 +138,11 @@ TEST_F(RFStream_tests, RepeatedStartStopWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = stream->StreamRx(rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = stream->Receive(rxSamples, toRead, &rxMeta);
         if (firstRead)
         {
-            EXPECT_EQ(rxMeta.timestamp, 0);
+            EXPECT_EQ(rxMeta.timestamp.GetTicks(), 0u);
             firstRead = false;
         }
 
@@ -151,8 +152,8 @@ TEST_F(RFStream_tests, RepeatedStartStopWorks)
             break;
         samplesReceived += samplesGot;
         samplesRemaining -= toRead;
-        EXPECT_GE(rxMeta.timestamp, lastTimestamp);
-        lastTimestamp = rxMeta.timestamp;
+        EXPECT_GE(rxMeta.timestamp.GetTicks(), lastTimestamp);
+        lastTimestamp = rxMeta.timestamp.GetTicks();
     }
 
     stream->Stop();
@@ -167,11 +168,11 @@ TEST_F(RFStream_tests, RepeatedStartStopWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = stream->StreamRx(rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = stream->Receive(rxSamples, toRead, &rxMeta);
         if (firstRead)
         {
-            EXPECT_EQ(rxMeta.timestamp, 0);
+            EXPECT_EQ(rxMeta.timestamp.GetTicks(), 0u);
             firstRead = false;
         }
 
@@ -181,8 +182,8 @@ TEST_F(RFStream_tests, RepeatedStartStopWorks)
             break;
         samplesReceived += samplesGot;
         samplesRemaining -= toRead;
-        EXPECT_GE(rxMeta.timestamp, lastTimestamp);
-        lastTimestamp = rxMeta.timestamp;
+        EXPECT_GE(rxMeta.timestamp.GetTicks(), lastTimestamp);
+        lastTimestamp = rxMeta.timestamp.GetTicks();
     }
     ASSERT_EQ(samplesRemaining, 0);
     ASSERT_EQ(samplesReceived, samplesBatchSize);
@@ -227,8 +228,8 @@ TEST_F(RFStream_tests, RepeatedSetupDestroyWorks)
         int toRead = samplesRemaining < samplesBatchSize ? samplesRemaining : samplesBatchSize;
         int samplesGot = 0;
 
-        StreamMeta rxMeta{};
-        samplesGot = stream->StreamRx(rxSamples, toRead, &rxMeta);
+        StreamRxMeta rxMeta{};
+        samplesGot = stream->Receive(rxSamples, toRead, &rxMeta);
 
         ASSERT_EQ(samplesGot, toRead);
 
@@ -308,12 +309,12 @@ TEST_F(RFStream_tests, StreamStatusCallbackCalledIfTxUnderrun)
 
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
-    StreamMeta txMeta{};
-    txMeta.waitForTimestamp = true;
-    txMeta.timestamp = 10;
-    txMeta.flushPartialPacket = true;
+    StreamTxMeta txMeta{};
+    txMeta.hasTimestamp = true;
+    txMeta.timestamp = Timespec(int64_t(10));
+    txMeta.flags = StreamTxMeta::EndOfBurst;
 
-    int sent = stream->StreamTx(txSamples, 1024, &txMeta);
+    int sent = stream->Transmit(txSamples, 1024, &txMeta);
     ASSERT_GT(sent, 0);
 
     // give some time to process the queued packets

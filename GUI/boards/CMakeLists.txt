@@ -9,3 +9,7 @@ target_sources(
             pnlLimeSDR.cpp
             pnlGPIO_Interface.cpp
             pnlsSDR.cpp)
+
+if(UNIX)
+    target_sources(limeGUI PRIVATE pnlMicro.cpp)
+endif()

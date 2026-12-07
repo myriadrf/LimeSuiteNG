@@ -23,7 +23,7 @@ class sSDR : public LMS7002M_SDRDevice
     sSDR() = delete;
     sSDR(std::shared_ptr<ISPI> spiLMS7002M,
         std::shared_ptr<ISPI> spiFPGA,
-        std::shared_ptr<LimePCIe> sampleStream,
+        std::shared_ptr<LimePCIe> port,
         std::shared_ptr<ISerialPort> control,
         double refClk = SSDR_DEFAULT_REFERENCE_CLOCK);
 
@@ -41,8 +41,12 @@ class sSDR : public LMS7002M_SDRDevice
     OpStatus CustomParameterWrite(const std::vector<CustomParameterIO>& parameters) override;
     OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
 
@@ -62,7 +66,9 @@ class sSDR : public LMS7002M_SDRDevice
     std::shared_ptr<ISPI> lms7002mPort;
     std::shared_ptr<ISPI> fpgaPort;
     std::shared_ptr<ISPI> lms8spi;
-    std::shared_ptr<LimePCIe> mStreamPort;
+    std::shared_ptr<LimePCIe> mPort; ///< the device, its sample data is streamed through DMA channel mDMAChannel
+    uint32_t mDMAChannel;
+    uint32_t mDMAChannelCount; ///< read from the gateware, 0 if the device can't stream
     std::shared_ptr<ISerialPort> mSerialPort;
 
     std::unique_ptr<LMS8001> rfsoc_lms8001;

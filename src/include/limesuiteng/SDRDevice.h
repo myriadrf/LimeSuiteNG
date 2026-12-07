@@ -18,6 +18,7 @@
 #include "limesuiteng/complex.h"
 #include "limesuiteng/OpStatus.h"
 #include "limesuiteng/SDRConfig.h"
+#include "limesuiteng/GPS.h"
 
 namespace lime {
 
@@ -31,14 +32,24 @@ struct DataStorage;
 struct Region;
 struct CustomParameterIO;
 class OEMTestReporter;
+class OEMDataStorage;
 class RFStream;
 class GPIO_Interface;
 class ICSR;
+class IRFSOC;
+class IToneGenerator;
 
 enum class eMemoryDevice : uint8_t;
 enum class eGainTypes : uint8_t;
 enum class LogLevel : uint8_t;
 enum class TRXDir : bool;
+
+/// @brief Options that change how SDRDevice::UploadMemory() treats the uploaded data.
+struct UploadMemoryOptions {
+    /// Upload data that fails the device's compatibility checks, such as a firmware image
+    /// built for a different product. Checks that keep the data from being uploaded at all still apply.
+    bool force{ false };
+};
 
 /// @brief Class for holding information about an SDR (Software Defined Radio) device.
 /// SDRDevice can have multiple modules (RF chips), that can operate independently.
@@ -73,12 +84,12 @@ class LIME_API SDRDevice
     /// @return The Descriptor of the device.
     virtual const SDRDescriptor& GetDescriptor() const = 0;
 
-    /** 
+    /**
      * @brief Initializes the device with initial settings.
      * This function completely resets SDR device and RF chip configuration to default values.
      * Recommended to use this function if the device is new and is registered for the first time.
      * Initialization is performed by default, if @ref lime::SDRDevice::Configure "Configure"
-     * function is called with default configuration on.  
+     * function is called with default configuration on.
      * @return The success status of the initialization.
      */
     virtual OpStatus Init() = 0;
@@ -93,7 +104,7 @@ class LIME_API SDRDevice
     /// @brief Gets the current status of the GPS locks.
     /// @param status The pointer to which to output the GPS status.
     /// @return The @ref lime::OpStatus "status" of the operation.
-    virtual OpStatus GetGPSLock(GPS_Lock* status) = 0;
+    virtual OpStatus GetGPSLock(GPS::Status* status) = 0;
 
     /// @brief Enables or disables the specified channel.
     /// This powers on or off device hardware of individual
@@ -537,56 +548,6 @@ class LIME_API SDRDevice
     /// @param moduleIndex The index of the device to stop the streams on.
     [[deprecated]] virtual void StreamDestroy(uint8_t moduleIndex) = 0;
 
-    /// @brief Receives samples from all the active streams in the device.
-    /// @param moduleIndex The index of the device to receive the samples from.
-    /// @param samples The buffer to put the received samples in.
-    /// @param count The amount of samples to receive.
-    /// @param meta The metadata of the packets of the stream.
-    /// @param timeout Number of microseconds for the operation to complete, function can return early if timeout is shorter than time required to gather requested amount of samples
-    /// @return The amount of samples received.
-    virtual uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex32f_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-    /// @copydoc SDRDevice::StreamRx()
-    virtual uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex16_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-    /// @copydoc SDRDevice::StreamRx()
-    virtual uint32_t StreamRx(uint8_t moduleIndex,
-        lime::complex12_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-
-    /// @brief Transmits packets from all the active streams in the device.
-    /// @param moduleIndex The index of the device to transmit the samples with.
-    /// @param samples The buffer of the samples to transmit.
-    /// @param count The amount of samples to transmit.
-    /// @param meta The metadata of the packets of the stream.
-    /// @param timeout Number of microseconds for the operation to complete, function can return early if timeout is shorter than time required to gather requested amount of samples
-    /// @return The amount of samples transmitted.
-    [[deprecated]] virtual uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex32f_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-    /// @copydoc SDRDevice::StreamTx()
-    [[deprecated]] virtual uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex16_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-    /// @copydoc SDRDevice::StreamRx()
-    [[deprecated]] virtual uint32_t StreamTx(uint8_t moduleIndex,
-        const lime::complex12_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout = DEFAULT_TIMEOUT) = 0;
-
     /// @brief Retrieves the current stream statistics.
     /// @param moduleIndex The index of the device to retrieve the status from.
     /// @param rx The pointer (or nullptr if not needed) to store the receive statistics to.
@@ -612,11 +573,12 @@ class LIME_API SDRDevice
     /// @param spiBusAddress The SPI address of the device to use.
     virtual OpStatus SPI(uint32_t spiBusAddress, const uint32_t* MOSI, uint32_t* MISO, uint32_t count);
 
-    /// @copydoc lime::II2C::I2CWrite()
-    virtual OpStatus I2CWrite(int address, const uint8_t* data, uint32_t length);
+    /// @copydoc II2C::I2CWrite()
+    virtual OpStatus I2CWrite(
+        uint32_t bus, uint32_t soc, uint32_t offset, uint8_t offset_len, const uint8_t* data, uint32_t length);
 
-    /// @copydoc lime::II2C::I2CRead()
-    virtual OpStatus I2CRead(int address, uint8_t* dest, uint32_t length);
+    /// @copydoc II2C::I2CRead()
+    virtual OpStatus I2CRead(uint32_t bus, uint32_t soc, uint32_t offset, uint8_t offset_len, uint8_t* data, uint32_t length);
 
     /***********************************************************************
      * GPIO API
@@ -698,9 +660,28 @@ class LIME_API SDRDevice
     virtual void SetMessageLogCallback(LogCallbackType callback);
 
     /// @brief Gets the pointer to an internal chip of the device.
+    /// @deprecated Use GetRFSOC() and the generic RF SoC interfaces instead.
     /// @param index The index of the device to retrieve.
     /// @return The pointer to the internal device.
-    virtual void* GetInternalChip(uint32_t index) = 0;
+    [[deprecated("Use GetRFSOC() instead")]] virtual void* GetInternalChip(uint32_t index) = 0;
+
+    /// @brief Gets the generic RF SoC (transceiver chip) interface of the given module.
+    /// @param moduleIndex The index of the RF SoC, as listed in SDRDescriptor::rfSOC.
+    /// @return The RF SoC interface, owned by the device and valid for as long as it exists,
+    /// or nullptr if the index is out of range or the device does not provide one.
+    virtual IRFSOC* GetRFSOC(uint8_t moduleIndex);
+
+    /// @brief Gets the test tone generator whose signal reaches the given channel's RF port.
+    /// The default implementation returns the tone generator of the RF SoC channel (GetRFSOC()).
+    /// Boards whose data converters are not part of the RF SoC override it to return their own generator.
+    /// @param moduleIndex The index of the device module to use.
+    /// @param trx The direction of the channel.
+    /// @param channel The channel index.
+    /// @param clockRate If not null, receives the sample rate in Hz the generator runs at,
+    /// the reference of IToneGenerator::SetFrequency()'s frequency weight (0 if it is unknown).
+    /// @return The tone generator, owned by the device and valid for as long as it exists,
+    /// or nullptr if the channel does not have one.
+    virtual IToneGenerator* GetToneGenerator(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double* clockRate = nullptr);
 
     /// @brief The definition of a function to call whenever memory is being uploaded.
     typedef std::function<bool(std::size_t bsent, std::size_t btotal, const std::string&)> UploadMemoryCallback;
@@ -711,9 +692,14 @@ class LIME_API SDRDevice
     /// @param data The data to upload to the device.
     /// @param length The length of the memory to upload.
     /// @param callback The callback to call for status updates.
+    /// @param options Options for the upload, devices ignore the ones they don't support.
     /// @return The @ref lime::OpStatus "status" of operation.
-    virtual OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback);
+    virtual OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {});
 
     /// @brief Writes given data into a given memory address in EEPROM memory.
     /// @param storage The storage device to write to.
@@ -738,6 +724,16 @@ class LIME_API SDRDevice
     /// @param serialNumber Device's serial number
     /// @return The @ref lime::OpStatus "status" of operation.
     virtual OpStatus WriteSerialNumber(uint64_t serialNumber);
+
+    /// @brief Gets the storage of the OEM data (board identification and configuration).
+    /// @return The OEM data storage, owned by the device and valid for as long as it exists,
+    /// or nullptr if the device does not have one.
+    virtual OEMDataStorage* GetOEMDataStorage();
+
+    /// @brief Reads the messages that the device's firmware logged since the previous read, and marks them as read.
+    /// @param log The messages, appended to the string.
+    /// @return The @ref lime::OpStatus "status" of operation, OpStatus::NotImplemented if the device has no firmware log.
+    virtual OpStatus ReadDeviceLog(std::string& log);
 
     /// @brief Return GPIO controls interface if available
     /// @return nullptr if not available

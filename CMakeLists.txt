@@ -14,8 +14,16 @@ project(
     LANGUAGES C CXX)
 message(STATUS "cmake version: ${CMAKE_VERSION}")
 
+include_directories(${CMAKE_CURRENT_LIST_DIR})
+
 set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
-    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    OWNER_READ
+    OWNER_WRITE
+    OWNER_EXECUTE
+    GROUP_READ
+    GROUP_EXECUTE
+    WORLD_READ
+    WORLD_EXECUTE)
 
 #include modules for finding CyAPI
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Modules/")
@@ -53,12 +61,18 @@ set(LIME_SUITE_ROOT
     CACHE PATH "Installation root for lime::getLimeSuiteRoot()")
 file(TO_CMAKE_PATH "${LIME_SUITE_ROOT}" LIME_SUITE_ROOT)
 
+include(GNUInstallDirs)
+# Device firmware install location, relative to CMAKE_INSTALL_PREFIX.
+# The full path is compiled into the library, see lime::listFirmwareSearchPaths()
+set(LIMESUITENG_FIRMWARE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/firmware")
+set(LIMESUITENG_FIRMWARE_INSTALL_FULL_DIR "${CMAKE_INSTALL_FULL_LIBDIR}/firmware")
+
 ########################################################################
 ## compiler flags
 ########################################################################
 
 # GoogleTest requires at least C++14
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # set(CMAKE_C_STANDARD 17)
@@ -297,6 +311,15 @@ option(BUILD_DOCS "Generate documentation" ON)
 add_feature_info("BUILD_DOCS" BUILD_DOCS "Build documentation")
 if(BUILD_DOCS)
     add_subdirectory(docs/developer/)
+endif()
+
+########################################################################
+## Firmwares
+########################################################################
+option(INSTALL_FIRMWARE "Add device firmwares to host system" ON)
+add_feature_info("INSTALL_FIRMWARE" INSTALL_FIRMWARE "Install firmware files")
+if(INSTALL_FIRMWARE)
+    add_subdirectory(firmware)
 endif()
 
 #########################################################################

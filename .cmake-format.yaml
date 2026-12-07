@@ -3,14 +3,28 @@ parse:
   _help_additional_commands:
   - Specify structure for custom cmake functions
   additional_commands:
-    foo:
-      flags:
-      - BAR
-      - BAZ
+    # Source lists: one file per line once there is more than one file.
+    target_sources:
+      pargs: 1
       kwargs:
-        HEADERS: '*'
-        SOURCES: '*'
-        DEPENDS: '*'
+        PRIVATE: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        PUBLIC: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        INTERFACE: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+    add_executable:
+      pargs: [1, ['*', {flags: [WIN32, MACOSX_BUNDLE, EXCLUDE_FROM_ALL], max_pargs_hwrap: 1}]]
+    add_library:
+      pargs: [1, ['*', {flags: [EXCLUDE_FROM_ALL], max_pargs_hwrap: 1}]]
+      kwargs:
+        STATIC: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        SHARED: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        MODULE: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        OBJECT: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        INTERFACE: {pargs: [['*', {max_pargs_hwrap: 1}]]}
+        ALIAS: 1
+    set:
+      pargs: [1, ['*', {flags: [PARENT_SCOPE], max_pargs_hwrap: 1}]]
+      kwargs:
+        CACHE: {pargs: [['+', {flags: [FORCE]}]]}
   _help_override_spec:
   - Override configurations per-command where available
   override_spec: {}

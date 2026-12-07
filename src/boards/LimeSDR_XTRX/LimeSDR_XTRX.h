@@ -2,12 +2,15 @@
 #define LIME_LIMESDR_XTRX_H
 
 #include "boards/LMS7002M_SDRDevice.h"
+#include "limesuiteng/PPSDO.h"
 
 #include <vector>
 #include <mutex>
 #include <memory>
 
 namespace lime {
+
+class ITrimDAC;
 
 class LimePCIe;
 class ISerialPort;
@@ -23,9 +26,10 @@ class LimeSDR_XTRX : public LMS7002M_SDRDevice
     LimeSDR_XTRX() = delete;
     LimeSDR_XTRX(std::shared_ptr<ISPI> spiLMS7002M,
         std::shared_ptr<ISPI> spiFPGA,
-        std::shared_ptr<LimePCIe> sampleStream,
+        std::shared_ptr<LimePCIe> port,
         std::shared_ptr<ISerialPort> control,
-        double refClk = XTRX_DEFAULT_REFERENCE_CLOCK);
+        double refClk = XTRX_DEFAULT_REFERENCE_CLOCK,
+        uint32_t dmaChannel = 0);
     void SetSubDeviceIndex(uint32_t index);
 
     OpStatus Configure(const SDRConfig& config, uint8_t socIndex) override;
@@ -44,8 +48,12 @@ class LimeSDR_XTRX : public LMS7002M_SDRDevice
 
     ICSR* getICSR() override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
     OpStatus MemoryWrite(std::shared_ptr<DataStorage> storage, Region region, const void* data) override;
     OpStatus MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data) override;
 
@@ -97,8 +105,12 @@ class LimeSDR_XTRX : public LMS7002M_SDRDevice
 
     std::shared_ptr<ISPI> lms7002mPort;
     std::shared_ptr<ISPI> fpgaPort;
-    std::shared_ptr<LimePCIe> mStreamPort;
+    std::shared_ptr<LimePCIe> mPort; ///< the device, its sample data is streamed through DMA channel mDMAChannel
+    uint32_t mDMAChannel;
+    uint32_t mDMAChannelCount; ///< read from the gateware, 0 if the device can't stream
     std::shared_ptr<ISerialPort> mSerialPort;
+    std::unique_ptr<PPSDO> mPPSDO;
+    std::shared_ptr<ITrimDAC> mTrimDAC;
 
     bool mConfigInProgress;
     uint32_t mSubDeviceIndex;

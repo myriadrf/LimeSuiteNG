@@ -19,6 +19,7 @@
 #include "streaming/TRXLooper.h"
 #include "limesuiteng/ToString.h"
 
+#include "boards/CustomParameterTrimDAC.h"
 #include "DeviceTreeNode.h"
 
 #include <array>
@@ -140,6 +141,10 @@ LimeSDR::LimeSDR(std::shared_ptr<ISPI> spiLMS,
         std::make_shared<DataStorage>(this, eMemoryDevice::EEPROM, eepromMap);
 
     descriptor.customParameters.push_back(limesdrusb::CP_VCTCXO_DAC);
+    mTrimDAC = std::make_shared<CustomParameterTrimDAC>(
+        this, "VCTCXO"s, limesdrusb::CP_VCTCXO_DAC, descriptor.memoryDevices[ToString(eMemoryDevice::EEPROM)], "VCTCXO_DAC"s);
+    descriptor.socTree->children.push_back(
+        std::make_shared<DeviceTreeNode>(mTrimDAC.get(), ITrimDAC::DeviceTreeClass, "VCTCXO DAC"s));
     descriptor.customParameters.push_back(limesdrusb::CP_TEMPERATURE);
     descriptor.spiSlaveIds = { { "LMS7002M"s, limesdrusb::SPI_LMS7002M }, { "FPGA"s, limesdrusb::SPI_FPGA } };
 
@@ -391,8 +396,12 @@ OpStatus LimeSDR::CustomParameterRead(std::vector<CustomParameterIO>& parameters
     return LMS64CProtocol::CustomParameterRead(*mSerialPort, parameters, 0);
 }
 
-OpStatus LimeSDR::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus LimeSDR::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;

@@ -122,6 +122,7 @@ target_sources(
             dlgAbout_view.cpp
             dlgAbout.cpp
             numericSlider/numericSlider.cpp
+            numericSlider/numericSliderDouble.cpp
             fftviewer_wxgui/fftviewer_wxgui.cpp
             fftviewer_wxgui/fftviewer_frFFTviewer.cpp
             CommsToDevice.cpp
@@ -140,6 +141,7 @@ target_include_directories(limeGUI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} numericSl
 add_subdirectory(boards)
 add_subdirectory(chips)
 add_subdirectory(oglGraph)
+add_subdirectory(widgets)
 
 target_link_libraries(limeGUI PUBLIC limesuiteng ${wxWidgets_LIBRARIES})
 

@@ -60,6 +60,13 @@ target_sources(
             boards/LMS7002M_SDRDevice_GFIR_tests.cpp
             embedded/gfir_tests.cpp)
 
+if(UNIX)
+    target_sources(
+        ${TESTS_CONTAINER_TARGET}
+        PRIVATE chips/LA9310/M4_loader_tests.cpp
+                chips/LA9310/vspa_loader_tests.cpp)
+endif()
+
 add_subdirectory(embedded/lms7002m)
 
 ########################################################################
@@ -79,10 +86,12 @@ if(NOT MSVC)
 endif()
 
 target_compile_definitions(gtest-runner-hardware PRIVATE GTEST_LINKED_AS_SHARED_LIBRARY=0)
-target_link_libraries(
-    gtest-runner-hardware
-    PRIVATE limesuiteng limesuiteng-legacyapi taywee-args cli-shared
-    PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
+target_link_libraries(gtest-runner-hardware PRIVATE limesuiteng limesuiteng-legacyapi taywee-args cli-shared)
+# With shared libs GTest is already embedded in (and exported from) the limesuiteng library, linking a second
+# copy duplicates its global state, which is then destroyed twice at exit (pthread_key_delete fails)
+if(NOT BUILD_SHARED_LIBS)
+    target_link_libraries(gtest-runner-hardware PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
+endif()
 if(CMAKE_BINARY_DIR)
     set_target_properties(gtest-runner-hardware PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
@@ -101,3 +110,15 @@ endif()
 #         NAME ${LIME_TEST_SUITE_NAME}_coverage EXECUTABLE ${LIME_TEST_SUITE_NAME} EXCLUDE "/usr/*" "build/*" "external/*" "tests/*")
 #     target_link_libraries(${LIME_TEST_SUITE_NAME} PUBLIC gcov)
 # endif()
+
+########################################################################
+# limepcie driver dma-buf heap and outbound region test on an LA9310 device, it only needs the device and the limepcie
+# kernel module loaded
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(gtest-la9310-dmaheap comms/LA9310_DMAHeap_tests.cpp)
+    target_include_directories(gtest-la9310-dmaheap PRIVATE ${PROJECT_SOURCE_DIR})
+    target_link_libraries(gtest-la9310-dmaheap PRIVATE $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gtest_main>)
+    if(CMAKE_BINARY_DIR)
+        set_target_properties(gtest-la9310-dmaheap PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    endif()
+endif()

@@ -11,6 +11,7 @@
 #include "limesuiteng/SDRDescriptor.h"
 #include "limesuiteng/StreamConfig.h"
 #include "limesuiteng/LMS7002M.h"
+#include "limesuiteng/GPS.h"
 
 namespace lime {
 
@@ -28,7 +29,7 @@ class LMS7002M_SDRDevice : public SDRDevice
     const SDRDescriptor& GetDescriptor() const override;
 
     OpStatus Reset() override;
-    OpStatus GetGPSLock(GPS_Lock* status) override;
+    OpStatus GetGPSLock(GPS::Status* status) override;
 
     OpStatus EnableChannel(uint8_t moduleIndex, TRXDir trx, uint8_t channel, bool enable) override;
 
@@ -110,44 +111,19 @@ class LMS7002M_SDRDevice : public SDRDevice
     void StreamStop(uint8_t moduleIndex) override;
     void StreamDestroy(uint8_t moduleIndex) override;
 
-    uint32_t StreamRx(uint8_t moduleIndex,
-        complex32f_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamRx(uint8_t moduleIndex,
-        complex16_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamRx(uint8_t moduleIndex,
-        complex12_t* const* samples,
-        uint32_t count,
-        StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const complex32f_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const complex16_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
-    uint32_t StreamTx(uint8_t moduleIndex,
-        const complex12_t* const* samples,
-        uint32_t count,
-        const StreamMeta* meta,
-        std::chrono::microseconds timeout) override;
     void StreamStatus(uint8_t moduleIndex, StreamStats* rx, StreamStats* tx) override;
 
     void SetMessageLogCallback(LogCallbackType callback) override;
 
     void* GetInternalChip(uint32_t index) override;
+    IRFSOC* GetRFSOC(uint8_t moduleIndex) override;
 
-    OpStatus UploadMemory(
-        eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback) override;
+    OpStatus UploadMemory(eMemoryDevice device,
+        uint8_t moduleIndex,
+        const char* data,
+        size_t length,
+        UploadMemoryCallback callback,
+        const UploadMemoryOptions& options = {}) override;
 
     FPGA* GetFPGA();
 
@@ -171,7 +147,6 @@ class LMS7002M_SDRDevice : public SDRDevice
     SDRDescriptor mDeviceDescriptor;
 
   private:
-    OpStatus SetGenericRxGain(LMS7002M& device, LMS7002M::Channel channel, double value);
     OpStatus SetGenericTxGain(LMS7002M& device, LMS7002M::Channel channel, double value);
 
     // keyed by (moduleIndex, direction, channel) so multi-chip boards don't share entries

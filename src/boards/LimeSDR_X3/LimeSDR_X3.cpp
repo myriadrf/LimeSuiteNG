@@ -12,6 +12,7 @@
 #include "FPGA_X3.h"
 #include "protocols/LMS64CProtocol.h"
 #include "DSP/CFR/CrestFactorReduction.h"
+#include "boards/CustomParameterTrimDAC.h"
 #include "DeviceTreeNode.h"
 #include "limesuiteng/SDRDescriptor.h"
 #include "CommonFunctions.h"
@@ -162,16 +163,19 @@ OpStatus LimeSDR_X3::LMS1_UpdateFPGAInterface(void* userData)
 ///
 /// @param spiLMS7002M The communications port to the LMS7002M chips.
 /// @param spiFPGA The communications port to the device's FPGA.
-/// @param trxStreams The communications ports to send and receive sample data.
+/// @param port The device, RF module i streams its sample data through DMA channel i.
 /// @param control The serial port of the device for retrieving device firmware information.
-LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::vector<std::shared_ptr<LimePCIe>> trxStreams)
+LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::shared_ptr<LimePCIe> port)
     : LMS7002M_SDRDevice()
     , controlPort(controlPort)
-    , mTRXStreamPorts(trxStreams)
-    , mConfigInProgress(false)
+    , mPort(port)
+    , mDMAChannelCount(0)
     , mADF(std::make_unique<ADF4002>())
+    , mConfigInProgress(false)
 {
     mStreamers.resize(3);
+    if (mPort)
+        LimePCIeDMA::GetChannelCount(*mPort, mDMAChannelCount);
     /// Do not perform any unnecessary configuring to device in constructor, so you
     /// could read back it's state for debugging purposes
     SDRDescriptor& desc = mDeviceDescriptor;
@@ -260,6 +264,9 @@ LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::vector<std
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mADF.get(), "ADF4002"s));
 
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mClockGeneratorCDCM.get(), "CDCM6208"s));
+    mTrimDAC = std::make_shared<CustomParameterTrimDAC>(
+        this, "VCTCXO"s, limesdrx3::cp_vctcxo_dac, desc.memoryDevices[ToString(eMemoryDevice::EEPROM)], "VCTCXO_DAC"s);
+    desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mTrimDAC.get(), ITrimDAC::DeviceTreeClass, "VCTCXO DAC"s));
 }
 
 LimeSDR_X3::~LimeSDR_X3()
@@ -1110,8 +1117,12 @@ OpStatus LimeSDR_X3::CustomParameterRead(std::vector<CustomParameterIO>& paramet
     return LMS64CProtocol::CustomParameterRead(*controlPort, parameters, 0);
 }
 
-OpStatus LimeSDR_X3::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus LimeSDR_X3::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     int progMode;
     LMS64CProtocol::ALTERA_FPGA_GW_WR_targets target = LMS64CProtocol::ALTERA_FPGA_GW_WR_targets::FPGA;
@@ -1159,15 +1170,14 @@ OpStatus LimeSDR_X3::UploadTxWaveform(const StreamConfig& config, uint8_t module
 
 std::unique_ptr<lime::RFStream> LimeSDR_X3::StreamCreate(const StreamConfig& config, uint8_t moduleIndex)
 {
-    if (moduleIndex >= mTRXStreamPorts.size())
+    if (!mPort || moduleIndex >= mDMAChannelCount)
     {
-        lime::warning("X3 RF%i data stream is not available", 0);
+        lime::warning("X3 RF%i data stream is not available, the device has %u DMA channels", moduleIndex, mDMAChannelCount);
         return std::unique_ptr<RFStream>(nullptr);
     }
 
-    std::shared_ptr<LimePCIe> trxPort{ mTRXStreamPorts.at(moduleIndex) };
-    auto rxdma = std::make_shared<LimePCIeDMA>(trxPort, DataTransferDirection::DeviceToHost);
-    auto txdma = std::make_shared<LimePCIeDMA>(trxPort, DataTransferDirection::HostToDevice);
+    auto rxdma = std::make_shared<LimePCIeDMA>(mPort, moduleIndex, DataTransferDirection::DeviceToHost);
+    auto txdma = std::make_shared<LimePCIeDMA>(mPort, moduleIndex, DataTransferDirection::HostToDevice);
 
     std::unique_ptr<TRXLooper> streamer =
         std::make_unique<TRXLooper>(rxdma, txdma, mFPGA.get(), mLMSChips.at(moduleIndex).get(), moduleIndex);

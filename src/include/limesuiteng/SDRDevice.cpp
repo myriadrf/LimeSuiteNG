@@ -1,5 +1,7 @@
 #include "limesuiteng/SDRDevice.h"
 #include "limesuiteng/StreamConfig.h"
+#include "limesuiteng/IRFSOC.h"
+#include "limesuiteng/IRFChannel.h"
 
 #include "limesuiteng/Logger.h"
 
@@ -47,12 +49,12 @@ OpStatus SDRDevice::SPI(uint32_t chipSelect, const uint32_t* MOSI, uint32_t* MIS
     return ReportError(OpStatus::NotImplemented, "TransactSPI not implemented"s);
 }
 
-OpStatus SDRDevice::I2CWrite(int address, const uint8_t* data, uint32_t length)
+OpStatus SDRDevice::I2CWrite(uint32_t bus, uint32_t soc, uint32_t offset, uint8_t offset_len, const uint8_t* data, uint32_t length)
 {
     return ReportError(OpStatus::NotImplemented, "WriteI2C not implemented"s);
 }
 
-OpStatus SDRDevice::I2CRead(int addr, uint8_t* dest, uint32_t length)
+OpStatus SDRDevice::I2CRead(uint32_t bus, uint32_t soc, uint32_t offset, uint8_t offset_len, uint8_t* data, uint32_t length)
 {
     return ReportError(OpStatus::NotImplemented, "ReadI2C not implemented"s);
 }
@@ -91,8 +93,12 @@ void SDRDevice::SetMessageLogCallback(LogCallbackType callback)
 {
 }
 
-OpStatus SDRDevice::UploadMemory(
-    eMemoryDevice device, uint8_t moduleIndex, const char* data, size_t length, UploadMemoryCallback callback)
+OpStatus SDRDevice::UploadMemory(eMemoryDevice device,
+    uint8_t moduleIndex,
+    const char* data,
+    size_t length,
+    UploadMemoryCallback callback,
+    const UploadMemoryOptions& options)
 {
     return OpStatus::NotImplemented;
 }
@@ -129,9 +135,40 @@ OpStatus SDRDevice::WriteSerialNumber(uint64_t serialNumber)
     return OpStatus::NotImplemented;
 }
 
+OEMDataStorage* SDRDevice::GetOEMDataStorage()
+{
+    return nullptr;
+}
+
+OpStatus SDRDevice::ReadDeviceLog(std::string& log)
+{
+    return OpStatus::NotImplemented;
+}
+
 GPIO_Interface* SDRDevice::GetGPIOControls()
 {
     return nullptr;
+}
+
+IRFSOC* SDRDevice::GetRFSOC([[maybe_unused]] uint8_t moduleIndex)
+{
+    return nullptr;
+}
+
+IToneGenerator* SDRDevice::GetToneGenerator(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double* clockRate)
+{
+    if (clockRate)
+        *clockRate = 0;
+    IRFSOC* soc = GetRFSOC(moduleIndex);
+    if (!soc)
+        return nullptr;
+    IRFChannel* rfChannel = soc->GetChannel(trx, channel);
+    if (!rfChannel)
+        return nullptr;
+    // RF SoC tone generators sit in the digital signal processing path, which runs at the stream sample rate
+    if (clockRate)
+        *clockRate = GetSampleRate(moduleIndex, trx, channel);
+    return rfChannel->GetToneGenerator();
 }
 
 ICSR* SDRDevice::getICSR()
