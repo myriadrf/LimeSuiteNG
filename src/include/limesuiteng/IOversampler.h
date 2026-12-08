@@ -10,7 +10,7 @@ namespace lime {
 class IOversampler
 {
   public:
-    virtual ~IOversampler(){};
+    virtual ~IOversampler() {};
 
     /// @brief Sets the oversampling ratio.
     /// @param ratio The oversampling ratio, 1 means no oversampling (bypass), 0 is invalid.

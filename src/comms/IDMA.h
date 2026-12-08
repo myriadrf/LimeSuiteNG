@@ -20,7 +20,7 @@ class IDMA
         uint64_t transfersCompleted;
     };
 
-    virtual ~IDMA(){};
+    virtual ~IDMA() {};
     virtual OpStatus Initialize() = 0;
 
     /**

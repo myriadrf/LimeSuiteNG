@@ -267,7 +267,7 @@ class Soapy_limesuiteng : public SoapySDR::Device
         SettingsCache()
             : calibrationBandwidth(-1)
             , GFIRBandwidth(-1)
-            , DCTestAmplitude(0){};
+            , DCTestAmplitude(0) {};
         double calibrationBandwidth;
         double GFIRBandwidth;
         int DCTestAmplitude;

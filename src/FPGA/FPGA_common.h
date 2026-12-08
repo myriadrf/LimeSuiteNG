@@ -29,7 +29,7 @@ class FPGA
 {
   public:
     FPGA(std::shared_ptr<ISPI> fpgaSPI, std::shared_ptr<ISPI> lms7002mSPI);
-    virtual ~FPGA(){};
+    virtual ~FPGA() {};
 
     OpStatus StartStreaming();
     OpStatus StopStreaming();

@@ -12,8 +12,8 @@ class SDRDevice;
 struct OEMTestData {
     OEMTestData(const std::string& name)
         : name(name)
-        , passed(false){};
-    virtual ~OEMTestData(){};
+        , passed(false) {};
+    virtual ~OEMTestData() {};
     std::string name;
     bool passed;
 };
@@ -21,7 +21,7 @@ struct OEMTestData {
 class OEMTestReporter
 {
   public:
-    virtual ~OEMTestReporter(){};
+    virtual ~OEMTestReporter() {};
     virtual void OnStart(OEMTestData& test, const std::string& testName = std::string()) = 0;
     virtual void OnStepUpdate(OEMTestData& test, const std::string& text = std::string()) = 0;
     virtual void OnSuccess(OEMTestData& test) = 0;

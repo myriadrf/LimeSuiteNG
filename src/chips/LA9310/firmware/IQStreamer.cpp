@@ -259,7 +259,7 @@ class LA9310_Oversampler : public IOversampler
     {
     }
 
-    virtual ~LA9310_Oversampler(){};
+    virtual ~LA9310_Oversampler() {};
     OpStatus SetOversample(uint32_t ratio) override
     {
         if (ratio == 0)

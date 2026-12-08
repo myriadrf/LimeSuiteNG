@@ -12,7 +12,7 @@ namespace lime {
 class LIME_API GPS
 {
   public:
-    virtual ~GPS(){};
+    virtual ~GPS() {};
 
     enum class PPSmode { Disable = 0, AfterFirstFix = 1, Only3DFix, Only2D3DFix, Always };
     virtual OpStatus SetPPSConfig(PPSmode availability, std::chrono::milliseconds pulseWidth) = 0;

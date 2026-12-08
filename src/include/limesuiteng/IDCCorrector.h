@@ -12,7 +12,7 @@ class IDCCorrector
   public:
     enum class Type { Analog, Digital };
 
-    virtual ~IDCCorrector(){};
+    virtual ~IDCCorrector() {};
     virtual OpStatus Enabled(bool enable) = 0;
     virtual TriState IsEnabled() = 0;
 

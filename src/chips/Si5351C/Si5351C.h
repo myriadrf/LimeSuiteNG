@@ -29,7 +29,7 @@ struct Si5351_Channel {
         , phaseOffset(0)
         , powered(true)
         , inverted(false)
-        , int_mode(false){};
+        , int_mode(false) {};
     int outputDivider;
     unsigned long outputFreqHz;
     float multisynthDivider;

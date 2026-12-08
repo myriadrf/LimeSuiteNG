@@ -9,7 +9,7 @@ namespace lime {
 /// @brief Structure describing a device node in the device node tree.
 struct DeviceTreeNode {
     /// @brief Default constructor for the node.
-    DeviceTreeNode(){};
+    DeviceTreeNode() {};
 
     /// @brief The constructor for the device node.
     /// @param name The name of the node.

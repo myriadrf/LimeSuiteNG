@@ -11,7 +11,7 @@ namespace lime {
 class ISerialPort
 {
   public:
-    virtual ~ISerialPort(){};
+    virtual ~ISerialPort() {};
 
     /**
     @brief Writes the specified data into whatever device is implementing this interface.

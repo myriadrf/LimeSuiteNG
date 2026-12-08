@@ -8,11 +8,11 @@ class MemoryWindow
     MemoryWindow()
         : host_va(nullptr)
         , ep_pa(0)
-        , size(0){};
+        , size(0) {};
     MemoryWindow(void* host_va, size_t ep_pa, size_t size)
         : host_va(host_va)
         , ep_pa(ep_pa)
-        , size(size){};
+        , size(size) {};
 
     MemoryWindow subspan(size_t offset, size_t size)
     {
