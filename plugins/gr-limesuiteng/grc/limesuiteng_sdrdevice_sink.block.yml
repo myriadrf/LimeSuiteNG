@@ -157,3 +157,21 @@ templates:
   - set_antenna(${antenna})
   - set_gain_generic(${gain_generic})
   - set_nco_frequency(${nco_offset})
+
+documentation: |-
+  LimeSuiteNG based SDR device transmitter.
+
+  Without stream tags samples are transmitted continuously as soon as possible.
+
+  Timed bursts are controlled by stream tags on the first input (compatible with gr-uhd conventions):
+    tx_time - tuple (uint64 full seconds, double fractional seconds) or a double of seconds.
+              The tagged sample is transmitted at the given time, following samples are
+              transmitted contiguously after it until tx_eob.
+    tx_sob  - start of burst. Without tx_time the burst is transmitted as soon as possible.
+    tx_eob  - end of burst, tagged sample is the last one of the burst, partially filled
+              packets are flushed to the hardware.
+
+  Time is counted from the start of the stream in samples divided by sample rate,
+  the same time base as rx_time tags of the LimeSuiteNG Source, so transmission can be
+  scheduled relative to received samples (e.g. rx_time + 0.01 s).
+  Samples scheduled for time that has already passed are dropped by the hardware.

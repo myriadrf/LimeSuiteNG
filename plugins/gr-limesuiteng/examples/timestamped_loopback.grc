@@ -1,0 +1,584 @@
+options:
+  parameters:
+    author: Lime Microsystems
+    catch_exceptions: 'True'
+    category: '[GRC Hier Blocks]'
+    cmake_opt: ''
+    comment: ''
+    copyright: ''
+    description: Transmits timed bursts and measures their arrival with RX timestamps
+    gen_cmake: 'On'
+    gen_linking: dynamic
+    generate_options: qt_gui
+    hier_block_src_path: '.:'
+    id: timestamped_loopback
+    max_nouts: '0'
+    output_language: python
+    placement: (0,0)
+    qt_qss_theme: ''
+    realtime_scheduling: ''
+    run: 'True'
+    run_command: '{python} -u {filename}'
+    run_options: prompt
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    title: LimeSuiteNG timestamped TX/RX loopback
+    window_size: (1000,1000)
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+
+blocks:
+- name: avg_len
+  id: variable
+  parameters:
+    comment: Detector averaging; a multiple of samp_rate / tone_freq
+    value: '64'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [456, 16.0]
+    rotation: 0
+    state: enabled
+- name: burst_len
+  id: variable
+  parameters:
+    comment: Burst length in samples
+    value: int(2e-3 * samp_rate)
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 200.0]
+    rotation: 0
+    state: enabled
+- name: device
+  id: variable
+  parameters:
+    comment: ''
+    value: '"limepcie0"'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [40, 344.0]
+    rotation: 0
+    state: enabled
+- name: freq
+  id: variable
+  parameters:
+    comment: ''
+    value: 1e9
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [300, 12]
+    rotation: 0
+    state: enabled
+- name: lead_time
+  id: variable
+  parameters:
+    comment: 'How long before its start time a burst is scheduled.
+
+      Must exceed the TX path latency (host + DMA buffering).'
+    value: '0.05'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [336, 208.0]
+    rotation: 0
+    state: enabled
+- name: period
+  id: variable
+  parameters:
+    comment: Burst k starts at device time k * period seconds
+    value: '0.25'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 112.0]
+    rotation: 0
+    state: enabled
+- name: rx_gain
+  id: variable_qtgui_range
+  parameters:
+    comment: ''
+    gui_hint: 0,1,1,1
+    label: RX gain [dB]
+    min_len: '200'
+    orient: QtCore.Qt.Horizontal
+    rangeType: float
+    start: '0'
+    step: '1'
+    stop: '70'
+    value: '30'
+    widget: counter_slider
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [950, 12]
+    rotation: 0
+    state: enabled
+- name: samp_rate
+  id: variable
+  parameters:
+    comment: ''
+    value: 5e6
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [200, 12]
+    rotation: 0
+    state: enabled
+- name: threshold_db
+  id: variable_qtgui_range
+  parameters:
+    comment: ''
+    gui_hint: 1,0,1,2
+    label: Detection threshold [dBFS]
+    min_len: '200'
+    orient: QtCore.Qt.Horizontal
+    rangeType: float
+    start: '-90'
+    step: '1'
+    stop: '0'
+    value: '-40'
+    widget: counter_slider
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1100, 12]
+    rotation: 0
+    state: enabled
+- name: tone_freq
+  id: variable
+  parameters:
+    comment: Baseband offset of the burst tone, keeps it away from DC/LO leakage
+    value: samp_rate / 8
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [456, 112.0]
+    rotation: 0
+    state: enabled
+- name: tx_gain
+  id: variable_qtgui_range
+  parameters:
+    comment: ''
+    gui_hint: 0,0,1,1
+    label: TX gain [dB]
+    min_len: '200'
+    orient: QtCore.Qt.Horizontal
+    rangeType: float
+    start: '0'
+    step: '1'
+    stop: '70'
+    value: '30'
+    widget: counter_slider
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [800, 12]
+    rotation: 0
+    state: enabled
+- name: blocks_tag_debug_0
+  id: blocks_tag_debug
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: 'Prints rx_time tags: stream start,
+
+      discontinuities (overflows)'
+    display: 'True'
+    filter: '"rx_time"'
+    name: RX
+    num_inputs: '1'
+    type: complex
+    vlen: '1'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [328, 536.0]
+    rotation: 0
+    state: enabled
+- name: burst_det
+  id: epy_block
+  parameters:
+    _source_code: "\"\"\"\nTimed burst detector\n\nMeasures when the bursts of the\
+      \ RX paced timed burst generator arrive in the\nreceived stream. The input is\
+      \ mixed down by tone_freq and averaged over avg_len\nsamples (choose avg_len\
+      \ as a multiple of samp_rate/tone_freq, so DC and LO\nleakage are nulled). The\
+      \ output is the magnitude of that, in dBFS.\n\nA rising edge above the threshold\
+      \ is a burst. Its device timestamp comes from\nthe rx_time tags; it is compared\
+      \ with the nearest point of the burst grid\n(k * period). The offset is the\
+      \ loopback latency plus the detector's own delay:\nit has to be the same for\
+      \ every burst. Missed bursts, the offset jitter and RX\ntime discontinuities\
+      \ are reported. A \"burst\" tag is put on the detected sample\nso a time sink\
+      \ can trigger on it.\n\"\"\"\n\nimport numpy as np\nimport pmt\nfrom gnuradio\
+      \ import gr\n\nRX_TIME = pmt.intern(\"rx_time\")\nBURST = pmt.intern(\"burst\"\
+      )\n\n\nclass blk(gr.sync_block):\n    def __init__(self, samp_rate=5e6, period=0.25,\
+      \ tone_freq=625e3, avg_len=32,\n                 threshold_db=-30.0):\n    \
+      \    gr.sync_block.__init__(self, name=\"Timed burst detector\",\n         \
+      \                      in_sig=[np.complex64], out_sig=[np.float32])\n      \
+      \  self.samp_rate = float(samp_rate)\n        self.period_ticks = int(round(period\
+      \ * samp_rate))\n        self.step = -2 * np.pi * tone_freq / samp_rate\n  \
+      \      self.avg_len = int(avg_len)\n        self.threshold_db = threshold_db\n\
+      \n        self.phase = 0.0\n        self.tail = np.zeros(self.avg_len - 1, dtype=np.complex64)\n\
+      \        self.prev_above = False\n        self.holdoff_until = -1  # absolute\
+      \ item index\n        self.base = None\n\n        self.last_k = None\n     \
+      \   self.detected = 0\n        self.missed = 0\n        self.min_offset = None\n\
+      \        self.max_offset = None\n\n    @property\n    def threshold_db(self):\n\
+      \        return self._threshold_db\n\n    @threshold_db.setter\n    def threshold_db(self,\
+      \ value):\n        # a property, so the GRC callback that assigns it also updates\
+      \ the threshold\n        self._threshold_db = value\n        self.threshold\
+      \ = 10 ** (value / 20)\n\n    def work(self, input_items, output_items):\n \
+      \       inp = input_items[0]\n        out = output_items[0]\n        n = len(inp)\n\
+      \        nread = self.nitems_read(0)\n\n        # mix the tone down to DC and\
+      \ average it\n        phases = self.phase + self.step * np.arange(n)\n     \
+      \   self.phase = float((self.phase + self.step * n) % (2 * np.pi))\n       \
+      \ mixed = np.concatenate((self.tail, inp * np.exp(1j * phases).astype(np.complex64)))\n\
+      \        csum = np.concatenate(([0], np.cumsum(mixed.astype(np.complex128))))\n\
+      \        mag = np.abs(csum[self.avg_len:] - csum[:-self.avg_len]) / self.avg_len\n\
+      \        self.tail = mixed[len(mixed) - (self.avg_len - 1):]\n        out[:]\
+      \ = 20 * np.log10(np.maximum(mag, 1e-10))\n\n        tags = self.get_tags_in_window(0,\
+      \ 0, n, RX_TIME)\n\n        above = mag > self.threshold\n        rising = np.flatnonzero(above\
+      \ & ~np.concatenate(([self.prev_above], above[:-1])))\n        self.prev_above\
+      \ = bool(above[-1])\n\n        tag_i = 0\n        for i in rising:\n       \
+      \     # rx_time tags before the edge define its time base\n            while\
+      \ tag_i < len(tags) and tags[tag_i].offset - nread <= i:\n                self.update_base(tags[tag_i])\n\
+      \                tag_i += 1\n            index = nread + int(i)\n          \
+      \  if self.base is None or index < self.holdoff_until:\n                continue\n\
+      \            self.holdoff_until = index + self.period_ticks // 2\n         \
+      \   self.report(index + self.base, mag[i:i + self.avg_len].max())\n        \
+      \    self.add_item_tag(0, index, BURST, pmt.from_long(index + self.base))\n\
+      \        for tag in tags[tag_i:]:\n            self.update_base(tag)\n     \
+      \   return n\n\n    def update_base(self, tag):\n        seconds = (pmt.to_uint64(pmt.tuple_ref(tag.value,\
+      \ 0)) +\n                   pmt.to_double(pmt.tuple_ref(tag.value, 1)))\n  \
+      \      base = int(round(seconds * self.samp_rate)) - tag.offset\n        if\
+      \ self.base is not None and base != self.base:\n            print(f\"[burst\
+      \ det] RX time discontinuity of {base - self.base} samples \"\n            \
+      \      f\"at {seconds:.6f} s\")\n        self.base = base\n\n    def report(self,\
+      \ timestamp, level):\n        k = int(round(timestamp / self.period_ticks))\n\
+      \        offset = timestamp - k * self.period_ticks\n        if self.last_k\
+      \ is not None and k > self.last_k + 1:\n            self.missed += k - self.last_k\
+      \ - 1\n        self.last_k = k\n        self.detected += 1\n        self.min_offset\
+      \ = offset if self.min_offset is None else min(self.min_offset, offset)\n  \
+      \      self.max_offset = offset if self.max_offset is None else max(self.max_offset,\
+      \ offset)\n        print(f\"[burst det] burst {k}: at {timestamp / self.samp_rate:.6f}\
+      \ s, \"\n              f\"offset {offset:+d} samples ({offset / self.samp_rate\
+      \ * 1e6:+.2f} us), \"\n              f\"level {20 * np.log10(level):.1f} dBFS\
+      \ | detected {self.detected}, \"\n              f\"missed {self.missed}, jitter\
+      \ {self.max_offset - self.min_offset} samples\")\n"
+    affinity: ''
+    alias: ''
+    avg_len: avg_len
+    comment: 'Prints each burst''s arrival time, its offset
+
+      from k * period, missed bursts and jitter'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    period: period
+    samp_rate: samp_rate
+    threshold_db: threshold_db
+    tone_freq: tone_freq
+  states:
+    _io_cache: ('Timed burst detector', 'blk', [('samp_rate', '5000000.0'), ('period',
+      '0.25'), ('tone_freq', '625000.0'), ('avg_len', '32'), ('threshold_db', '-30.0')],
+      [('0', 'complex', 1)], [('0', 'float', 1)], '', ['avg_len', 'samp_rate', 'threshold_db'])
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [600, 416.0]
+    rotation: 0
+    state: enabled
+- name: burst_gen
+  id: epy_block
+  parameters:
+    _source_code: "\"\"\"\nRX paced timed burst generator\n\nSchedules tone bursts\
+      \ for the LimeSuiteNG Sink with tx_time/tx_sob/tx_eob tags.\nBursts are placed\
+      \ on a fixed grid of the device time base: burst k starts at\nsample timestamp\
+      \ k * period. The current device time is taken from the rx_time\ntags of the\
+      \ LimeSuiteNG Source, so the block is paced by the received stream and\nschedules\
+      \ each burst lead_time seconds before it has to go out.\nThe received samples\
+      \ are only used for timing and are discarded.\n\"\"\"\n\nimport math\nfrom collections\
+      \ import deque\n\nimport numpy as np\nimport pmt\nfrom gnuradio import gr\n\n\
+      RX_TIME = pmt.intern(\"rx_time\")\nTX_TIME = pmt.intern(\"tx_time\")\nTX_SOB\
+      \ = pmt.intern(\"tx_sob\")\nTX_EOB = pmt.intern(\"tx_eob\")\n\n\nclass blk(gr.basic_block):\n\
+      \    def __init__(self, samp_rate=5e6, period=0.25, burst_len=10000, lead_time=0.05,\n\
+      \                 tone_freq=625e3, amplitude=0.5):\n        gr.basic_block.__init__(self,\
+      \ name=\"RX paced timed burst generator\",\n                               \
+      \ in_sig=[np.complex64], out_sig=[np.complex64])\n        self.set_tag_propagation_policy(gr.TPP_DONT)\n\
+      \        self.samp_rate = float(samp_rate)\n        self.period_ticks = int(round(period\
+      \ * samp_rate))\n        self.lead_ticks = int(round(lead_time * samp_rate))\n\
+      \        burst_len = int(burst_len)\n        if self.period_ticks <= burst_len:\n\
+      \            raise ValueError(\"period must be longer than the burst\")\n\n\
+      \        # tone with short raised cosine ramps, so the burst edges don't splatter\n\
+      \        n = np.arange(burst_len)\n        envelope = np.ones(burst_len)\n \
+      \       ramp = min(16, burst_len // 4)\n        if ramp > 0:\n            edge\
+      \ = 0.5 - 0.5 * np.cos(np.pi * np.arange(ramp) / ramp)\n            envelope[:ramp]\
+      \ = edge\n            envelope[-ramp:] = edge[::-1]\n        self.burst = (amplitude\
+      \ * envelope *\n                      np.exp(2j * np.pi * tone_freq / samp_rate\
+      \ * n)).astype(np.complex64)\n\n        self.base = None    # device timestamp\
+      \ of input item 0\n        self.next_k = None  # index of the next burst to\
+      \ schedule\n        self.pending = deque()  # timestamps of bursts waiting to\
+      \ be output\n        self.pos = 0        # samples of pending[0] already output\n\
+      \        self.scheduled = 0\n        self.skipped = 0\n\n    def forecast(self,\
+      \ noutput_items, ninputs):\n        return [1] * ninputs\n\n    def general_work(self,\
+      \ input_items, output_items):\n        inp = input_items[0]\n        out = output_items[0]\n\
+      \        nread = self.nitems_read(0)\n\n        for tag in self.get_tags_in_window(0,\
+      \ 0, len(inp), RX_TIME):\n            seconds = (pmt.to_uint64(pmt.tuple_ref(tag.value,\
+      \ 0)) +\n                       pmt.to_double(pmt.tuple_ref(tag.value, 1)))\n\
+      \            ticks = int(round(seconds * self.samp_rate))\n            if self.base\
+      \ is not None and ticks - tag.offset != self.base:\n                print(f\"\
+      [burst gen] RX time jump of {ticks - tag.offset - self.base} samples\")\n  \
+      \          self.base = ticks - tag.offset\n        self.consume(0, len(inp))\n\
+      \n        if self.base is not None:\n            now = nread + len(inp) + self.base\
+      \  # device time of the next RX sample\n            if self.next_k is None:\n\
+      \                self.next_k = (now + self.lead_ticks) // self.period_ticks\
+      \ + 1\n            while self.next_k * self.period_ticks <= now + self.lead_ticks:\n\
+      \                start = self.next_k * self.period_ticks\n                self.next_k\
+      \ += 1\n                if start < now + self.lead_ticks // 2:\n           \
+      \         # RX fell behind, too late to schedule this one reliably\n       \
+      \             self.skipped += 1\n                    print(f\"[burst gen] skipped\
+      \ burst {self.next_k - 1}, \"\n                          f\"{self.skipped} skipped\
+      \ so far\")\n                    continue\n                self.pending.append(start)\n\
+      \n        produced = 0\n        nwritten = self.nitems_written(0)\n        while\
+      \ self.pending and produced < len(out):\n            start = self.pending[0]\n\
+      \            count = min(len(self.burst) - self.pos, len(out) - produced)\n\
+      \            out[produced:produced + count] = self.burst[self.pos:self.pos +\
+      \ count]\n            offset = nwritten + produced\n            if self.pos\
+      \ == 0:\n                seconds = start / self.samp_rate\n                full\
+      \ = int(seconds)\n                value = pmt.make_tuple(pmt.from_uint64(full),\
+      \ pmt.from_double(seconds - full))\n                self.add_item_tag(0, offset,\
+      \ TX_SOB, pmt.PMT_T)\n                self.add_item_tag(0, offset, TX_TIME,\
+      \ value)\n            self.pos += count\n            produced += count\n   \
+      \         if self.pos == len(self.burst):\n                self.add_item_tag(0,\
+      \ offset + count - 1, TX_EOB, pmt.PMT_T)\n                self.pending.popleft()\n\
+      \                self.pos = 0\n                self.scheduled += 1\n       \
+      \ return produced\n"
+    affinity: ''
+    alias: ''
+    amplitude: '0.1'
+    burst_len: burst_len
+    comment: 'Schedules a tone burst at every k * period
+
+      with tx_time / tx_sob / tx_eob tags,
+
+      paced by the rx_time of the received stream'
+    lead_time: lead_time
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    period: period
+    samp_rate: samp_rate
+    tone_freq: tone_freq
+  states:
+    _io_cache: ('RX paced timed burst generator', 'blk', [('samp_rate', '5000000.0'),
+      ('period', '0.25'), ('burst_len', '10000'), ('lead_time', '0.05'), ('tone_freq',
+      '625000.0'), ('amplitude', '0.5')], [('0', 'complex', 1)], [('0', 'complex',
+      1)], '', ['samp_rate'])
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [328, 336.0]
+    rotation: 0
+    state: enabled
+- name: limesuiteng_sdrdevice_sink_0
+  id: limesuiteng_sdrdevice_sink
+  parameters:
+    affinity: ''
+    alias: ''
+    antenna: '''auto'''
+    calibrate_dciq: Disabled
+    channel_indexes: '[0]'
+    chip_index: '0'
+    comment: ''
+    custom_config_file: ''
+    data_format: fc32
+    deviceHandleHint: device
+    gain_generic: tx_gain
+    gfir_bandwidth: '0'
+    link_format: i16
+    lpf: samp_rate
+    nco_offset: '0'
+    rf_freq: freq
+    rf_oversampling: auto
+    sample_rate: samp_rate
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [728, 288.0]
+    rotation: 0
+    state: enabled
+- name: limesuiteng_sdrdevice_source_0
+  id: limesuiteng_sdrdevice_source
+  parameters:
+    affinity: ''
+    alias: ''
+    antenna: '''auto'''
+    calibrate_dciq: Disabled
+    channel_indexes: '[0]'
+    chip_index: '0'
+    comment: 'rx_time tags: device time of the received samples'
+    custom_config_file: ''
+    data_format: fc32
+    deviceHandleHint: device
+    gain_generic: rx_gain
+    gfir_bandwidth: '0'
+    link_format: i16
+    lms7002m_gain_lna: '0'
+    lms7002m_gain_pga: '0'
+    lms7002m_gain_tia: '-3'
+    lpf: samp_rate
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    nco_offset: '0'
+    override_lms7002m_rx_gains: Disabled
+    rf_freq: freq
+    rf_oversampling: auto
+    sample_rate: samp_rate
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [40, 416.0]
+    rotation: 0
+    state: enabled
+- name: note_0
+  id: note
+  parameters:
+    alias: ''
+    comment: ''
+    note: Timestamped TX/RX test. Connect TX to RX with a cable and an attenuator
+      (30-40 dB), or rely on leakage between the ports. Bursts are sent at device
+      time k * period; the console shows when each one was received. The offset must
+      stay constant (jitter 0-1 samples) and no burst may be missed.
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [16, 180]
+    rotation: 0
+    state: enabled
+- name: qtgui_time_sink_x_0
+  id: qtgui_time_sink_x
+  parameters:
+    affinity: ''
+    alias: ''
+    alpha1: '1.0'
+    alpha10: '1.0'
+    alpha2: '1.0'
+    alpha3: '1.0'
+    alpha4: '1.0'
+    alpha5: '1.0'
+    alpha6: '1.0'
+    alpha7: '1.0'
+    alpha8: '1.0'
+    alpha9: '1.0'
+    autoscale: 'False'
+    axislabels: 'True'
+    color1: blue
+    color10: dark blue
+    color2: red
+    color3: green
+    color4: black
+    color5: cyan
+    color6: magenta
+    color7: yellow
+    color8: dark red
+    color9: dark green
+    comment: Triggered on the detector's "burst" tag
+    ctrlpanel: 'False'
+    entags: 'True'
+    grid: 'True'
+    gui_hint: 2,0,1,2
+    label1: RX
+    label10: Signal 10
+    label2: Signal 2
+    label3: Signal 3
+    label4: Signal 4
+    label5: Signal 5
+    label6: Signal 6
+    label7: Signal 7
+    label8: Signal 8
+    label9: Signal 9
+    legend: 'True'
+    marker1: '-1'
+    marker10: '-1'
+    marker2: '-1'
+    marker3: '-1'
+    marker4: '-1'
+    marker5: '-1'
+    marker6: '-1'
+    marker7: '-1'
+    marker8: '-1'
+    marker9: '-1'
+    name: '"Received burst (detector level, dBFS)"'
+    nconnections: '1'
+    size: int(3 * burst_len)
+    srate: samp_rate
+    stemplot: 'False'
+    style1: '1'
+    style10: '1'
+    style2: '1'
+    style3: '1'
+    style4: '1'
+    style5: '1'
+    style6: '1'
+    style7: '1'
+    style8: '1'
+    style9: '1'
+    tr_chan: '0'
+    tr_delay: 0.5 * burst_len / samp_rate
+    tr_level: '0.0'
+    tr_mode: qtgui.TRIG_MODE_TAG
+    tr_slope: qtgui.TRIG_SLOPE_POS
+    tr_tag: '"burst"'
+    type: float
+    update_time: '0.10'
+    width1: '1'
+    width10: '1'
+    width2: '1'
+    width3: '1'
+    width4: '1'
+    width5: '1'
+    width6: '1'
+    width7: '1'
+    width8: '1'
+    width9: '1'
+    ylabel: '"Level"'
+    ymax: '0'
+    ymin: '-100'
+    yunit: '"dBFS"'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [848, 424.0]
+    rotation: 0
+    state: enabled
+
+connections:
+- [burst_det, '0', qtgui_time_sink_x_0, '0']
+- [burst_gen, '0', limesuiteng_sdrdevice_sink_0, '0']
+- [limesuiteng_sdrdevice_source_0, '0', blocks_tag_debug_0, '0']
+- [limesuiteng_sdrdevice_source_0, '0', burst_det, '0']
+- [limesuiteng_sdrdevice_source_0, '0', burst_gen, '0']
+
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2

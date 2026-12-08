@@ -11,6 +11,7 @@
 #include "sdrdevice_manager.h"
 
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <sstream>
 #include <thread>
@@ -25,7 +26,15 @@
 #include "limesuiteng/StreamMeta.h"
 #include "limesuiteng/complex.h"
 
+#include <pmt/pmt.h>
+
 using namespace lime;
+
+namespace {
+const pmt::pmt_t RX_TIME_KEY = pmt::string_to_symbol("rx_time");
+const pmt::pmt_t RX_RATE_KEY = pmt::string_to_symbol("rx_rate");
+const pmt::pmt_t RX_FREQ_KEY = pmt::string_to_symbol("rx_freq");
+} // namespace
 
 static int GetDataFormatTypeSize(const std::string& formatname)
 {
@@ -86,7 +95,10 @@ sdrdevice_source_impl::sdrdevice_source_impl(const std::string& alias,
                            sampleRate,
                            rf_oversampling,
                            d_logger,
-                           d_debug_logger)
+                           d_debug_logger),
+      streamSampleRate(sampleRate),
+      expectedTimestamp(0),
+      needTimeTag(true)
 {
 }
 
@@ -95,7 +107,11 @@ sdrdevice_source_impl::~sdrdevice_source_impl()
     GR_LOG_DEBUG(d_debug_logger, __func__);
 }
 
-bool sdrdevice_source_impl::start() { return sdrdevice_block_base::start(); }
+bool sdrdevice_source_impl::start()
+{
+    needTimeTag = true;
+    return sdrdevice_block_base::start();
+}
 
 bool sdrdevice_source_impl::stop() { return sdrdevice_block_base::stop(); }
 
@@ -117,7 +133,10 @@ int sdrdevice_source_impl::work(int noutput_items,
         StartRFStreaming();
     }
 
-    StreamRxMeta meta;
+    if (needTimeTag)
+        streamSampleRate = GetStreamSampleRate();
+
+    StreamRxMeta meta{};
     int samplesRead;
     const size_t chCount = devContext->streamCfg.channels.at(direction).size();
 
@@ -137,7 +156,48 @@ int sdrdevice_source_impl::work(int noutput_items,
         GR_LOG_WARN(d_logger,
                     fmt::format("StreamRx {:d}/{:d}", samplesRead, noutput_items));
 
+    if (samplesRead > 0 && meta.hasTimestamp) {
+        const uint64_t timestamp = meta.timestamp.GetTicks();
+        const bool discontinuity = !needTimeTag && timestamp != expectedTimestamp;
+        if (discontinuity)
+            GR_LOG_DEBUG(
+                d_debug_logger,
+                fmt::format("Rx timestamp discontinuity: expected {:d}, got {:d}",
+                            expectedTimestamp,
+                            timestamp));
+
+        if (needTimeTag || discontinuity || loFrequencyChanged.exchange(false))
+            AddTimeTags(meta.timestamp);
+
+        needTimeTag = false;
+        expectedTimestamp = timestamp + samplesRead;
+    }
+
     return samplesRead;
+}
+
+void sdrdevice_source_impl::AddTimeTags(const lime::Timespec& timestamp)
+{
+    // Timespec fractional part is not guaranteed to be normalized, so split it here
+    // into whole and fractional seconds, as expected by the rx_time tag convention.
+    const double frac = timestamp.GetFracSeconds();
+    const double fracWhole = std::floor(frac);
+    const int64_t seconds = timestamp.GetSeconds() + static_cast<int64_t>(fracWhole);
+    const uint64_t fullSeconds = static_cast<uint64_t>(std::max<int64_t>(0, seconds));
+    const double fracSeconds = frac - fracWhole;
+
+    const pmt::pmt_t timeValue =
+        pmt::make_tuple(pmt::from_uint64(fullSeconds), pmt::from_double(fracSeconds));
+    const pmt::pmt_t rateValue = pmt::from_double(streamSampleRate);
+    const pmt::pmt_t freqValue = pmt::from_double(loFrequency.load());
+
+    const size_t chCount = devContext->streamCfg.channels.at(direction).size();
+    for (size_t i = 0; i < chCount; ++i) {
+        const uint64_t offset = nitems_written(i);
+        add_item_tag(i, offset, RX_TIME_KEY, timeValue, alias_pmt());
+        add_item_tag(i, offset, RX_RATE_KEY, rateValue, alias_pmt());
+        add_item_tag(i, offset, RX_FREQ_KEY, freqValue, alias_pmt());
+    }
 }
 
 void sdrdevice_source_impl::set_config_file(const std::string& file_path)

@@ -203,3 +203,16 @@ templates:
   - self.${id}.set_gain(0, 30+${lms7002m_gain_lna})
   - self.${id}.set_gain(2, ${lms7002m_gain_pga})
   - self.${id}.set_gain(3, 12+${lms7002m_gain_tia})
+
+documentation: |-
+  LimeSuiteNG based SDR device receiver.
+
+  Stream tags (added to every output, compatible with gr-uhd conventions):
+    rx_time - tuple (uint64 full seconds, double fractional seconds), time of the tagged sample
+    rx_rate - double, sample rate
+    rx_freq - double, LO frequency
+
+  Tags are added on the first received sample, after each timestamp discontinuity
+  (e.g. overflow or dropped packets) and after LO frequency changes.
+  Time is counted from the start of the stream in samples divided by sample rate,
+  it's the same time base that is used by the LimeSuiteNG Sink tx_time tags.

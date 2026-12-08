@@ -48,6 +48,15 @@ public:
     double set_gain_generic(double gain_dB) override;
     double set_nco_frequency(double frequency_offset_Hz) override;
     void set_calibration_enable(int flags) override;
+
+private:
+    double streamSampleRate;
+    /// True if the current burst was started at a tx_time timestamp, all following
+    /// chunks of the burst are then scheduled contiguously after it.
+    bool timedBurst;
+    /// Timestamp (in samples) of the next sample within a timed burst.
+    uint64_t nextTimestamp;
+    bool firstWork;
 };
 
 } // namespace limesuiteng

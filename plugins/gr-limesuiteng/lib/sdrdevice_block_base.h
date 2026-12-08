@@ -3,6 +3,7 @@
 
 #include <gnuradio/limesuiteng/sdrdevice_source.h>
 
+#include <atomic>
 #include <memory>
 
 #include "limesuiteng/types.h"
@@ -51,6 +52,10 @@ public:
 protected:
     void StartRFStreaming();
     void ReleaseResources();
+    /// @brief Returns sample rate the stream is actually running at, falls back to the
+    /// requested rate if the device can't report it.
+    double GetStreamSampleRate() const;
+
     uint32_t chipIndex;
     std::shared_ptr<sdrdevice_manager> devManager;
     std::shared_ptr<sdrdevice_context> devContext;
@@ -58,6 +63,10 @@ protected:
     bool autoAntenna;
     bool canWork;
 
+    /// Last requested LO frequency, reported in rx_freq stream tags.
+    std::atomic<double> loFrequency{ 0 };
+    /// Set when LO frequency changes, so the source can tag the change.
+    std::atomic<bool> loFrequencyChanged{ false };
 
     gr::logger_ptr baselogger;
     gr::logger_ptr debuglogger;

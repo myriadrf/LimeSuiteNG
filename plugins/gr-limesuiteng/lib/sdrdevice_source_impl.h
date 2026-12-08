@@ -14,6 +14,10 @@
 
 #include "sdrdevice_block_base.h"
 
+namespace lime {
+class Timespec;
+}
+
 namespace gr {
 namespace limesuiteng {
 
@@ -49,6 +53,17 @@ public:
     double set_gain(int type, double gain_value) override;
     double set_nco_frequency(double frequency_offset_Hz) override;
     void set_calibration_enable(int flags) override;
+
+private:
+    /// @brief Adds rx_time, rx_rate and rx_freq tags to all outputs at the current
+    /// write position.
+    void AddTimeTags(const lime::Timespec& timestamp);
+
+    double streamSampleRate;
+    /// Timestamp (in samples) expected for the next received buffer.
+    uint64_t expectedTimestamp;
+    /// Whether the next buffer has to be tagged regardless of timestamp continuity.
+    bool needTimeTag;
 };
 
 } // namespace limesuiteng

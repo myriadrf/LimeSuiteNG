@@ -166,6 +166,17 @@ void sdrdevice_block_base::StartRFStreaming()
     }
 }
 
+double sdrdevice_block_base::GetStreamSampleRate() const
+{
+    const double requested = devContext->streamCfg.hintSampleRate;
+    const auto& channels = devContext->streamCfg.channels.at(direction);
+    if (channels.empty())
+        return requested;
+    const double actual =
+        devContext->device->GetSampleRate(chipIndex, direction, channels.front());
+    return actual > 0 ? actual : requested;
+}
+
 bool sdrdevice_block_base::stop()
 {
     assert(devContext);
@@ -205,6 +216,8 @@ double sdrdevice_block_base::set_lo_frequency(double frequencyHz)
     if (!devContext)
         return frequencyHz;
 
+    loFrequency.store(frequencyHz);
+    loFrequencyChanged.store(true);
     for (const int ch : devContext->streamCfg.channels.at(direction)) {
         if (devContext->stream) {
             GR_LOG_DEBUG(debuglogger, fmt::format("{:s} {:f}", __func__, frequencyHz));
