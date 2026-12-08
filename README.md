@@ -12,10 +12,11 @@ Plugins for external software:
 * **SoapyLMS** LimeSDR devices support for SoapySDR;
 
 ## Supported devices
-* [LimeSDR-USB](https://wiki.myriadrf.org/LimeSDR-USB)
-* [LimeSDR Mini](https://wiki.myriadrf.org/LimeSDR-Mini)
-* [LimeSDR Mini v2](https://limesdr-mini.myriadrf.org/index.html)
-* [LimeSDR XTRX](https://limesdr-xtrx.myriadrf.org/)
+* [LimeSDR-USB](https://myriadrf.org/projects/limesdr-usb)
+* [LimeSDR Mini](https://myriadrf.org/projects/limesdr-mini)
+* [LimeSDR Mini v2](https://myriadrf.org/projects/limesdr-mini-2-0)
+* [LimeSDR XTRX](https://myriadrf.org/projects/limesdr-xtrx)
+* [LimeSDR Micro](https://myriadrf.org/projects/limesdr-micro)
 
 ## Installing
 
@@ -60,10 +61,6 @@ cmake --build build --config Release
 Optionally can be installed into system, installation requires to be ran with Administrative privileges
 cmake --install build --config Release
 ```
-
-## Documentation
-Information about LimeSDR boards:
-* https://wiki.myriadrf.org/LimeSDR
 
 ## Help and support
 The discourse forum is a good way to find help and discuss topics:
