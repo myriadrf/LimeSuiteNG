@@ -6,9 +6,23 @@ on:
     branches: [develop]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: formatting-${{ github.ref }}
+  cancel-in-progress: true
+
+# The formatting depends on the tool versions: clang-format is pinned to a major
+# version, because other ones format some constructs differently. Keep it in
+# step with apply-formatting.yml. cmake-format (cmakelang) is no longer
+# developed, so the distribution package does not change.
+env:
+  CLANG_FORMAT_VERSION: 18
+
 jobs:
   clang-format:
-    runs-on: [ubuntu-22.04]
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -18,21 +32,28 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -qq clang-format colordiff
+          sudo apt-get install -qq clang-format-$CLANG_FORMAT_VERSION colordiff
 
       - name: Run clang-format
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          export CLANG_FORMAT=clang-format-$CLANG_FORMAT_VERSION
+          export GIT_CLANG_FORMAT=git-clang-format-$CLANG_FORMAT_VERSION
           git config --local clangFormat.extensions c,h,cc,hh,cpp,hpp
-          clang-format --version
-          base_hash="${{ github.event.pull_request.base.sha }}"
+          $CLANG_FORMAT --version
           # if base is not provided, do whole source formatting
+          base_hash="$BASE_SHA"
           if [ "$base_hash" == "" ]; then
             base_hash=$(git rev-list --max-parents=0 HEAD)
           fi
-          ./clang-format-all.sh "$base_hash"
+          if ! ./clang-format-all.sh "$base_hash"; then
+            echo "::error::C/C++ sources are not formatted. Run the 'Apply formatting' workflow on the branch, or ./clang-format-all.sh locally with clang-format $CLANG_FORMAT_VERSION."
+            exit 1
+          fi
 
   cmake-format:
-    runs-on: [ubuntu-22.04]
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -45,20 +66,20 @@ jobs:
       - name: Run cmake-format
         run: |
           cmake-format --version
-          cmake-format --check $(find ${{github.workspace}} -name CMakeLists.txt)
-          code=$?
-          if [[ $code == 0 ]]; then
+          files=$(git ls-files '*CMakeLists.txt')
+          if cmake-format --check $files; then
             exit 0
           fi
 
           # show why the formatting changes, for some reason local formatting not always match repo formatting
-          cmake-format -i $(find ${{github.workspace}} -name CMakeLists.txt)
+          cmake-format -i $files
           git diff
+          echo "::error::CMakeLists.txt files are not formatted. Run the 'Apply formatting' workflow on the branch, or cmake-format -i on them locally."
           exit 1
 
   clang-tidy:
     if: false # skip job until it's properly setup to be runnable locally
-    runs-on: [ubuntu-22.04] # Change to ubuntu-latest when that changes over
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +96,8 @@ jobs:
           cmake -B build -S . -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           for file in $(find plugins/gr-limesdr/python/bindings -name "*.cc"); do echo "" > "$file"; done # Fail due to missing headers which get generated when compiling; replacing instead of deleting because missing files error out
           run-clang-tidy -warnings-as-errors '*' -p build/ -j $(nproc)
-  
+
       - name: Run clang-tidy (only library and GTest tests)
         run: |
-          cmake -B build -S . -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBUILD_SHARED_LIBS=0 -DENABLE_HEADERS=0 -DENABLE_USB_FTDI=0 -DENABLE_USB_FX3=0 -DENABLE_LITE_PCIE=0 -DENABLE_CLI=0 -DENABLE_GUI=0 -DENABLE_AMARISOFT_PLUGIN=0 -DENABLE_SOAPYSDR=0 -DENABLE_EXAMPLES=0 -DENABLE_UDEV_RULES=0 
+          cmake -B build -S . -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBUILD_SHARED_LIBS=0 -DENABLE_HEADERS=0 -DENABLE_USB_FTDI=0 -DENABLE_USB_FX3=0 -DENABLE_LITE_PCIE=0 -DENABLE_CLI=0 -DENABLE_GUI=0 -DENABLE_AMARISOFT_PLUGIN=0 -DENABLE_SOAPYSDR=0 -DENABLE_EXAMPLES=0 -DENABLE_UDEV_RULES=0
           run-clang-tidy -warnings-as-errors '*' -p build/ -j $(nproc)

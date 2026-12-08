@@ -56,7 +56,7 @@ class SPI_wxgui : public IModuleFrame
         const wxSize& size = wxDefaultSize,
         long styles = wxDEFAULT_DIALOG_STYLE);
     virtual bool Initialize(lime::SDRDevice* device);
-    virtual void Update(){};
+    virtual void Update() {};
 
   protected:
     std::vector<wxChoice*> mSPIselection;

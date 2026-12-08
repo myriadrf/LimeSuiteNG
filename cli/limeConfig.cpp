@@ -463,7 +463,7 @@ int main(int argc, char** argv)
                 const uint8_t ch = channels.front();
                 const double sampleRate =
                     samplerateFlag ? args::get(samplerateFlag) : device->GetSampleRate(moduleId, TRXDir::Rx, ch, nullptr);
-                const uint8_t oversample = rxoversampleFlag ? args::get(rxoversampleFlag)
+                const uint8_t oversample = rxoversampleFlag   ? args::get(rxoversampleFlag)
                                            : txoversampleFlag ? args::get(txoversampleFlag)
                                                               : 0;
                 check(device->SetSampleRate(moduleId, TRXDir::Rx, ch, sampleRate, oversample), "set sample rate"s);

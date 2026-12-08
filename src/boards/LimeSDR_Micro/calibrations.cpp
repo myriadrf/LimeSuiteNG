@@ -693,7 +693,7 @@ OpStatus LimeSDR_Micro::CalibrateRx()
 
     status = la9310_calibrate_iq_imbalance(&context, false, calibrationRF);
 
-RxCalibrationEndStage : {
+RxCalibrationEndStage: {
     lms7002m_save_chip_state(rfsoc, true);
     lms7002m_spi_write(rfsoc, 0x0020, x0020val);
     if (status != OpStatus::Success)
@@ -955,7 +955,7 @@ OpStatus LimeSDR_Micro::CalibrateTx()
     limesdrmicro_calibrate_tx_dc(&context, channel, calibrationRF);
 
     status = la9310_calibrate_iq_imbalance(&context, true, calibrationRF);
-TxCalibrationEnd : {
+TxCalibrationEnd: {
     lms7002m_save_chip_state(rfsoc, true);
     lms7002m_spi_write(rfsoc, 0x0020, x0020val);
     if (status != OpStatus::Success)

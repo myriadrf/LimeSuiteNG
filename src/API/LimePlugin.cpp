@@ -191,8 +191,7 @@ bool OnStreamStatusChange(bool isTx, const StreamStats* s, void* userData)
     {
         stringstream ss;
         ss << "Rx| Loss: "sv << status.rx.loss << " overrun: "sv << status.rx.overrun << " rate: "sv << status.rx.dataRate_Bps / 1e6
-           << " MB/s"sv
-           << "\nTx| Late: "sv << status.tx.loss << " underrun: "sv << status.tx.underrun << " rate: "sv
+           << " MB/s"sv << "\nTx| Late: "sv << status.tx.loss << " underrun: "sv << status.tx.underrun << " rate: "sv
            << status.tx.dataRate_Bps / 1e6 << " MB/s"sv;
         Log(LogLevel::Warning, "%s", ss.str().c_str());
         lastStreamUpdate = now;

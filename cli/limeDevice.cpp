@@ -28,16 +28,13 @@ void PrintDeviceDetails(SDRDevice* device)
         cout << '\t' << "UUID\t\t\t: " << OEMData::ToString(oemData.uuid) << endl;
     else
         cout << '\t' << "Serial number\t\t: " << d.serialNumber << endl;
-    cout << "\t"
-         << "SPI slave devices\t:" << endl;
+    cout << "\t" << "SPI slave devices\t:" << endl;
     for (const auto& nameIds : d.spiSlaveIds)
         cout << "\t\t\t\t  " << nameIds.first << endl;
-    cout << "\t"
-         << "Memory devices\t\t:" << endl;
+    cout << "\t" << "Memory devices\t\t:" << endl;
     for (const auto& mem : d.memoryDevices)
         cout << "\t\t\t\t  " << mem.first << endl;
-    cout << "\t"
-         << "GPS Lock:" << endl;
+    cout << "\t" << "GPS Lock:" << endl;
     GPS::Status gpsStatus;
     device->GetGPSLock(&gpsStatus);
     cout << gpsStatus.ToString();

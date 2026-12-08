@@ -52,9 +52,7 @@ template<class T> class PacketsFIFO
 
     PacketsFIFO(const PacketsFIFO& src) = delete;
 
-    virtual ~PacketsFIFO()
-    {
-    }
+    virtual ~PacketsFIFO() {}
 
     ///---------------------------------------------------------------------------
     /// @brief  Returns whether the queue is empty.
@@ -157,10 +155,7 @@ template<class T> class PacketsFIFO
     ///---------------------------------------------------------------------------
     /// @brief  Returns the maximum size of the queue.
     /// @return The maximum number of elements the queue can hold.
-    constexpr std::size_t max_size() const noexcept
-    {
-        return RingBufferSize - 1;
-    }
+    constexpr std::size_t max_size() const noexcept { return RingBufferSize - 1; }
 
     ///---------------------------------------------------------------------------
     /// @brief  Returns the actual number of elements in the queue.
@@ -200,10 +195,7 @@ template<class T> class PacketsFIFO
     std::mutex mwr;
     std::mutex mrd;
 
-    constexpr std::size_t getPositionAfter(std::size_t pos) const noexcept
-    {
-        return ((pos + 1 == RingBufferSize) ? 0 : pos + 1);
-    }
+    constexpr std::size_t getPositionAfter(std::size_t pos) const noexcept { return ((pos + 1 == RingBufferSize) ? 0 : pos + 1); }
 };
 
 } // namespace lime

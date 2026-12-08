@@ -831,7 +831,7 @@ lime_Result lms7002m_calibrate_rx(lms7002m_context* self, uint32_t bandwidthRF, 
     lms7002m_spi_modify_csr(self, LMS7002M_CMIX_BYP_RXTSP, 0);
     lms7002m_set_nco_frequency(self, false, 0, bandwidthRF / calibUserBwDivider + offsetNCO);
     lms7002m_calibrate_iq_imbalance(self, false);
-RxCalibrationEndStage : {
+RxCalibrationEndStage: {
     const uint16_t gcorri = lms7002m_spi_read_csr(self, LMS7002M_GCORRI_RXTSP);
     const uint16_t gcorrq = lms7002m_spi_read_csr(self, LMS7002M_GCORRQ_RXTSP);
     const uint16_t phaseOffset = lms7002m_spi_read_csr(self, LMS7002M_IQCORR_RXTSP);
@@ -1240,7 +1240,7 @@ lime_Result lms7002m_calibrate_tx(lms7002m_context* self, uint32_t bandwidthRF, 
     lms7002m_calibrate_tx_dc_auto(self);
     lms7002m_set_nco_frequency(self, false, 0, calibrationSXOffset_Hz - offsetNCO);
     lms7002m_calibrate_iq_imbalance(self, true);
-TxCalibrationEnd : {
+TxCalibrationEnd: {
     //analog dc is not overwritten by chip state restore
     const uint16_t gcorri = lms7002m_spi_read_csr(self, LMS7002M_GCORRI_TXTSP);
     const uint16_t gcorrq = lms7002m_spi_read_csr(self, LMS7002M_GCORRQ_TXTSP);

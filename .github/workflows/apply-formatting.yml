@@ -1,0 +1,94 @@
+# Applies the same formatting that formatting.yml checks and commits the result
+# back to the branch the workflow is run on.
+#
+# Run it from the Actions tab ("Run workflow", pick the branch), or with
+#   gh workflow run apply-formatting.yml --ref <branch> [-f base=<commit or branch>]
+#
+# Note: a push made with GITHUB_TOKEN does not trigger other workflows, so the
+# checks of an open pull request are not rerun automatically for the new commit.
+name: Apply formatting
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: >-
+          Commit or branch to format against: only lines changed since it are
+          formatted (like the pull request check). Empty formats the whole tree.
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-formatting-${{ github.ref }}
+  cancel-in-progress: false
+
+# Keep in step with formatting.yml
+env:
+  CLANG_FORMAT_VERSION: 18
+
+jobs:
+  apply-formatting:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Check that a branch was selected
+        if: github.ref_type != 'branch'
+        run: |
+          echo "::error::Run this workflow on a branch, not on '${{ github.ref }}'"
+          exit 1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -qq clang-format-$CLANG_FORMAT_VERSION cmake-format
+
+      - name: Apply clang-format
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          git config --local clangFormat.extensions c,h,cc,hh,cpp,hpp
+          clang-format-$CLANG_FORMAT_VERSION --version
+          if [ -z "$BASE" ]; then
+            base_hash=$(git rev-list --max-parents=0 HEAD)
+          elif git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            base_hash=$(git rev-parse "$BASE^{commit}")
+          elif git rev-parse --verify --quiet "origin/$BASE^{commit}" >/dev/null; then
+            base_hash=$(git rev-parse "origin/$BASE^{commit}")
+          else
+            echo "::error::Unknown base '$BASE'"
+            exit 1
+          fi
+          echo "Formatting lines changed since $base_hash"
+          # exits 1 when it changed files, other non-zero codes are errors
+          status=0
+          git-clang-format-$CLANG_FORMAT_VERSION --binary clang-format-$CLANG_FORMAT_VERSION \
+            --commit "$base_hash" || status=$?
+          if [ $status -gt 1 ]; then
+            exit $status
+          fi
+
+      - name: Apply cmake-format
+        run: |
+          cmake-format --version
+          cmake-format -i $(git ls-files '*CMakeLists.txt')
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "Sources are already formatted, nothing to commit."
+            exit 0
+          fi
+          git diff --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -a -m "Apply source formatting" \
+            -m "Automated commit by the '${{ github.workflow }}' workflow, run ${{ github.run_id }}."
+          git push origin "HEAD:refs/heads/${{ github.ref_name }}"
