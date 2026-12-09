@@ -18,6 +18,7 @@ set(CMAKE_BUILD_TYPE
 ########################################################################
 cmake_minimum_required(VERSION 3.15)
 
+# when changing version, update packaging scripts where version is hardcoded.
 project(
     gr-limesuiteng
     VERSION 1.1.0

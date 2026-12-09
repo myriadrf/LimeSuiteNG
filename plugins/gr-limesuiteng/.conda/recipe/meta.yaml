@@ -3,7 +3,7 @@
 
 package:
   name:  {{ name }}
-  version:  1.0.0
+  version:  1.1.0
 
 source:
   {% if local_build is defined %}
@@ -62,7 +62,7 @@ test:
     - if not exist %PREFIX%\\Library\\share\\gnuradio\\examples\\limesuiteng\\FM_receiver.grc exit 1 #[win]
     - if not exist %PREFIX%\\Library\\share\\gnuradio\\grc\\blocks\\limesuiteng_sdrdevice_source.block.yml exit 1 #[win]
     - if not exist %PREFIX%\\Library\\share\\gnuradio\\grc\\blocks\\limesuiteng_sdrdevice_sink.block.yml exit 1 #[win]
-    - if not exist %PREFIX%\\Library\\share\\gnuradio\\manifests\\limesuiteng\\MANIFEST-1.0.01.yml exit 1 #[win]
+    - if not exist %PREFIX%\\Library\\share\\gnuradio\\manifests\\limesuiteng\\MANIFEST-*.yml exit 1 #[win]
     - if not exist %PREFIX%\\Lib\\site-packages\\gnuradio\\limesuiteng\\limesuiteng_python.*.pyd exit 1 #[win]
     - if not exist %PREFIX%\\Lib\\site-packages\\gnuradio\\limesuiteng\\__init__.py exit 1 #[win]
     - if not exist %PREFIX%\\Library\\bin\\gnuradio-limesuiteng.dll exit 1 #[win]
@@ -77,7 +77,7 @@ test:
     - test -f $PREFIX/share/gnuradio/examples/limesuiteng/FM_receiver.grc #[linux]
     - test -f $PREFIX/share/gnuradio/grc/blocks/limesuiteng_sdrdevice_source.block.yml #[linux]
     - test -f $PREFIX/share/gnuradio/grc/blocks/limesuiteng_sdrdevice_sink.block.yml #[linux]
-    - test -f $PREFIX/share/gnuradio/manifests/limesuiteng/MANIFEST-1.0.01.yml #[linux]
+    - test -f $PREFIX/share/gnuradio/manifests/limesuiteng/MANIFEST-*.yml #[linux]
     - test -f $SP_DIR/gnuradio/limesuiteng/limesuiteng_python.*.so #[linux]
     - test -f $SP_DIR/gnuradio/limesuiteng/__init__.py #[linux]    
 
