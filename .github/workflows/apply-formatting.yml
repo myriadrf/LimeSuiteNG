@@ -28,6 +28,7 @@ concurrency:
 # Keep in step with formatting.yml
 env:
   CLANG_FORMAT_VERSION: 18
+  CMAKELANG_VERSION: 0.6.13
 
 jobs:
   apply-formatting:
@@ -48,7 +49,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -qq clang-format-$CLANG_FORMAT_VERSION cmake-format
+          sudo apt-get install -qq clang-format-$CLANG_FORMAT_VERSION python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmakelang"
+          "$RUNNER_TEMP/cmakelang/bin/pip" install -q "cmakelang[YAML]==$CMAKELANG_VERSION"
+          echo "$RUNNER_TEMP/cmakelang/bin" >> "$GITHUB_PATH"
 
       - name: Apply clang-format
         env:

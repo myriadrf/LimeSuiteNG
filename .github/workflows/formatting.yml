@@ -16,9 +16,11 @@ concurrency:
 # The formatting depends on the tool versions: clang-format is pinned to a major
 # version, because other ones format some constructs differently. Keep it in
 # step with apply-formatting.yml. cmake-format (cmakelang) is no longer
-# developed, so the distribution package does not change.
+# developed and newer Ubuntu releases dropped its package, so it is installed
+# from PyPI at its last version.
 env:
   CLANG_FORMAT_VERSION: 18
+  CMAKELANG_VERSION: 0.6.13
 
 jobs:
   clang-format:
@@ -61,7 +63,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -qq cmake-format
+          sudo apt-get install -qq python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmakelang"
+          "$RUNNER_TEMP/cmakelang/bin/pip" install -q "cmakelang[YAML]==$CMAKELANG_VERSION"
+          echo "$RUNNER_TEMP/cmakelang/bin" >> "$GITHUB_PATH"
 
       - name: Run cmake-format
         run: |
