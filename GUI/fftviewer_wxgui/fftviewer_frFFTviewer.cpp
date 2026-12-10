@@ -218,6 +218,15 @@ void fftviewer_frFFTviewer::StartStreaming()
         wxMessageBox(_("FFTviewer: Connection not initialized"), _("ERROR"));
         return;
     }
+
+    // Multi channel devices list every channel mask, so the selection index is the mask.
+    // Single channel devices list only "SISO Ch.A", at index 0.
+    const uint8_t channelsMask = cmbMode->GetCount() > 1 ? cmbMode->GetSelection() : 0x1;
+    if (channelsMask == 0)
+    {
+        wxMessageBox(_("FFTviewer: no channels selected"), _("ERROR"));
+        return;
+    }
     txtNyquistFreqMHz->Disable();
     spinFFTsize->Disable();
     sbStreamConfig->GetStaticBox()->Disable();
@@ -269,7 +278,7 @@ void fftviewer_frFFTviewer::StartStreaming()
         mFFTpanel->series[ch]->AssignValues(nullptr, nullptr, 0);
     }
 
-    mChannelsMask = cmbMode->GetSelection();
+    mChannelsMask = channelsMask;
     channelRelativeToAbsoluteIndex.clear();
 
     for (uint8_t i = 0; i < 32; ++i)
@@ -277,7 +286,7 @@ void fftviewer_frFFTviewer::StartStreaming()
         if (mChannelsMask & (1 << i))
             channelRelativeToAbsoluteIndex.push_back(i);
     }
-    threadProcessing = std::thread(StreamingLoop, this, fftSize, cmbMode->GetSelection(), 0);
+    threadProcessing = std::thread(StreamingLoop, this, fftSize, channelsMask, 0);
 
     btnStartStop->SetLabel(_("STOP"));
     mGUIupdater->Start(500);
@@ -689,8 +698,11 @@ void fftviewer_frFFTviewer::OnChannelVisibilityChange(wxCommandEvent& event)
 {
     bool visibilities[cMaxChCount];
 
+    // Multi channel devices list every channel mask, so the selection index is the mask.
+    // Single channel devices list only "A", at index 0.
+    const int visibilityMask = cmbChannelVisibility->GetCount() > 1 ? cmbChannelVisibility->GetSelection() : 0x1;
     for (int i = 0; i < cMaxChCount; ++i)
-        visibilities[i] = cmbChannelVisibility->GetSelection() & (1 << i);
+        visibilities[i] = visibilityMask & (1 << i);
 
     for (int i = 0; i < cMaxChCount; ++i)
     {
