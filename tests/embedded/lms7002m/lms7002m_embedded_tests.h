@@ -5,6 +5,7 @@
 #include "lms7002m/csr.h"
 
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 
 struct lms7002m_context;
@@ -54,6 +55,8 @@ class LMS7002M_SPI_STUB
     static int spi16_transact(const uint32_t* mosi, uint32_t* miso, uint32_t count, void* userData)
     {
         LMS7002M_SPI_STUB* self = reinterpret_cast<LMS7002M_SPI_STUB*>(userData);
+        if (self->onTransact)
+            self->onTransact(mosi, count);
         for (uint32_t i = 0; i < count; ++i)
         {
             if (mosi[i] & (1 << 31))
@@ -93,6 +96,8 @@ class LMS7002M_SPI_STUB
                 else
                     value = self->registers[0][addr];
 
+                if (self->onRead)
+                    value = self->onRead(addr, value);
                 if (miso)
                     miso[i] = value;
                 ++self->readCount;
@@ -102,6 +107,10 @@ class LMS7002M_SPI_STUB
     }
 
     std::unordered_map<uint16_t, uint16_t> registers[2];
+    /// optional hook to emulate read only/status registers: (address, stored value) -> returned value
+    std::function<uint16_t(uint16_t, uint16_t)> onRead;
+    /// optional hook to observe SPI transactions: (mosi words, count)
+    std::function<void(const uint32_t*, uint32_t)> onTransact;
     int32_t writeCount{ 0 };
     int32_t readCount{ 0 };
 };

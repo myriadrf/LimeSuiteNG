@@ -86,6 +86,7 @@ struct lms7002m_context* lms7002m_create(const lms7002m_hooks* hooks)
     }
     memset(self, 0, sizeof(lms7002m_context));
     self->reference_clock_hz = 30720000;
+    lms7002m_load_default_vco_csw_models(self);
 
     memcpy(&self->hooks, hooks, sizeof(lms7002m_hooks));
     return self;
@@ -97,7 +98,7 @@ void lms7002m_destroy(lms7002m_context* context)
         lms7002m_free(context);
 }
 
-static enum lms7002m_channel lms7002m_set_active_channel_readback(lms7002m_context* self, const enum lms7002m_channel channel)
+enum lms7002m_channel lms7002m_set_active_channel_readback(lms7002m_context* self, const enum lms7002m_channel channel)
 {
     enum lms7002m_channel prev_ch = lms7002m_get_active_channel(self);
     if (channel != prev_ch)
@@ -339,6 +340,18 @@ lime_Result lms7002m_tune_cgen_vco(lms7002m_context* self)
     return lime_Result_Error;
 }
 
+void lms7002m_cgen_batch_vco_frequency(spi_batch_t* batch, uint64_t vco_freq_hz, uint32_t refClk)
+{
+    uint16_t integerPart = vco_freq_hz / refClk;
+    const uint64_t remainder = vco_freq_hz - (uint64_t)integerPart * refClk;
+    // "Fixed point number" division, take only the fraction part
+    const uint32_t fractionalPart = ((remainder << 20) / refClk) & 0xFFFFF;
+    integerPart -= 1;
+    spi_batch_modify_csr(batch, LMS7002M_INT_SDM_CGEN, integerPart); //INT_SDM_CGEN
+    spi_batch_modify(batch, 0x0087, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM_CGEN[15:0]
+    spi_batch_modify(batch, 0x0088, 3, 0, fractionalPart >> 16); //FRAC_SDM_CGEN[19:16]
+}
+
 lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz)
 {
     if (freq_Hz == 0)
@@ -370,28 +383,40 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
         return lime_Result_Error;
     }
 
-    uint16_t integerPart = vco / refClk;
-    vco -= integerPart * refClk;
-    // "Fixed point number" division, take only the fraction part
-    uint32_t fractionalPart = (vco << 20) / refClk;
-    fractionalPart &= 0xFFFFF;
-
-    integerPart -= 1;
-
+    // CSW_VCO_CGEN prediction is written together with the dividers, so that the PLL switches directly to the new
+    // frequency without intermediate states. Shadowed registers take effect at the end of SPI transaction.
+    // Prediction depends on VCO bias current, ICT_VCO_CGEN shares the register with CSW_VCO_CGEN.
+    // The register is written back whole, so the batch does not read it again.
+    int16_t predicted_csw = -1;
+    uint16_t reg_csw = 0;
+    uint8_t ict_vco_cgen = 0;
+    if (self->cgen_csw_model.t_scale != 0)
+    {
+        reg_csw = lms7002m_spi_read(self, LMS7002M_CSW_VCO_CGEN.address);
+        ict_vco_cgen = (reg_csw >> LMS7002M_ICT_VCO_CGEN.lsb) & 0x1F;
+        predicted_csw = lms7002m_predict_cgen_csw(self, vco, ict_vco_cgen);
+        const uint16_t csw_mask = 0xFF << LMS7002M_CSW_VCO_CGEN.lsb;
+        reg_csw = (reg_csw & ~csw_mask) | ((predicted_csw << LMS7002M_CSW_VCO_CGEN.lsb) & csw_mask);
+    }
     spi_batch_t batch;
     spi_batch_init(&batch);
-    // shadowed registers take effect at the end of SPI transaction.
-    // write registers in same SPI transaction to avoid intermediate PLL state changes
-    spi_batch_modify_csr(&batch, LMS7002M_INT_SDM_CGEN, integerPart); //INT_SDM_CGEN
-    spi_batch_modify(&batch, 0x0087, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM_CGEN[15:0]
-    spi_batch_modify(&batch, 0x0088, 3, 0, fractionalPart >> 16); //FRAC_SDM_CGEN[19:16]
+    spi_batch_modify(&batch, LMS7002M_PD_VCO_CGEN.address, 2, 1, 0); // VCO and comparator on
+    lms7002m_cgen_batch_vco_frequency(&batch, vco, refClk);
     spi_batch_modify_csr(&batch, LMS7002M_DIV_OUTCH_CGEN, div_outch_cgen); //DIV_OUTCH_CGEN
+    if (predicted_csw >= 0)
+        spi_batch_modify(&batch, LMS7002M_CSW_VCO_CGEN.address, 15, 0, reg_csw);
     lms7002m_spi_batch_flush(&batch, self);
 
-    LMS7002M_LOG(self, lime_LogLevel_Debug, "INT %d, FRAC %d, DIV_OUTCH_CGEN %d", integerPart, fractionalPart, div_outch_cgen);
-    LMS7002M_LOG(self, lime_LogLevel_Debug, "CGEN_VCO %lu Hz, RefClk %u Hz", vco, refClk);
+    LMS7002M_LOG(self,
+        lime_LogLevel_Debug,
+        "CGEN_VCO %lu Hz, RefClk %u Hz, DIV_OUTCH_CGEN %d, ICT_VCO_CGEN %d, predicted CSW_VCO_CGEN %i",
+        (unsigned long)vco,
+        refClk,
+        div_outch_cgen,
+        ict_vco_cgen,
+        predicted_csw);
 
-    if (lms7002m_tune_cgen_vco(self) != lime_Result_Success)
+    if (lms7002m_tune_cgen_vco_with_model(self, predicted_csw) != lime_Result_Success)
     {
         LMS7002M_LOG(self, lime_LogLevel_Error, "%s:(%u Hz) failed", __func__, freq_Hz);
         return lime_Result_Error;
@@ -1027,39 +1052,33 @@ lime_Result lms7002m_tune_vco(lms7002m_context* self, enum lms7002m_vco_type mod
     return lime_Result_Success;
 }
 
-static lime_Result lms7002m_write_sx_registers(
-    lms7002m_context* self, const uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch)
+void lms7002m_sx_batch_vco_frequency(spi_batch_t* batch, uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch)
 {
     const uint64_t m_dThrF = 5500000000; // VCO frequency threshold to enable additional divider
-    const uint64_t divider = reference_clock_hz << (VCOfreq_hz > m_dThrF);
+    const uint64_t divider = (uint64_t)reference_clock_hz << (VCOfreq_hz > m_dThrF);
 
     uint16_t integerPart = VCOfreq_hz / divider;
     // "Fixed point number" division, take only the fraction part
     uint32_t fractionalPart = ((VCOfreq_hz - integerPart * divider) << 20) / divider;
     integerPart -= 4;
 
+    spi_batch_modify_csr(batch, LMS7002M_EN_INTONLY_SDM, 0);
+    spi_batch_modify_csr(batch, LMS7002M_INT_SDM, integerPart); //INT_SDM
+    spi_batch_modify(batch, 0x011D, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM[15:0]
+    spi_batch_modify(batch, 0x011E, 3, 0, (fractionalPart >> 16)); //FRAC_SDM[19:16]
+    spi_batch_modify_csr(batch, LMS7002M_DIV_LOCH, div_loch); //DIV_LOCH
+    spi_batch_modify_csr(batch, LMS7002M_EN_DIV2_DIVPROG, (VCOfreq_hz > m_dThrF)); //EN_DIV2_DIVPROG
+}
+
+lime_Result lms7002m_write_sx_registers(
+    lms7002m_context* self, const uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch)
+{
     spi_batch_t batch;
     spi_batch_init(&batch);
     // shadowed registers take effect at the end of SPI transaction.
     // write registers in same SPI transaction to avoid intermediate PLL state changes
-    spi_batch_modify_csr(&batch, LMS7002M_EN_INTONLY_SDM, 0);
-    spi_batch_modify_csr(&batch, LMS7002M_INT_SDM, integerPart); //INT_SDM
-    spi_batch_modify(&batch, 0x011D, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM[15:0]
-    spi_batch_modify(&batch, 0x011E, 3, 0, (fractionalPart >> 16)); //FRAC_SDM[19:16]
-    spi_batch_modify_csr(&batch, LMS7002M_DIV_LOCH, div_loch); //DIV_LOCH
-    spi_batch_modify_csr(&batch, LMS7002M_EN_DIV2_DIVPROG, (VCOfreq_hz > m_dThrF)); //EN_DIV2_DIVPROG
+    lms7002m_sx_batch_vco_frequency(&batch, VCOfreq_hz, reference_clock_hz, div_loch);
     lms7002m_spi_batch_flush(&batch, self);
-
-    LMS7002M_LOG(self,
-        lime_LogLevel_Debug,
-        "SX VCO:%lu Hz, RefClk:%u Hz, INT:%u, FRAC:%u, DIV_LOCH:%u, EN_DIV2_DIVPROG:%d",
-        VCOfreq_hz,
-        reference_clock_hz,
-        integerPart,
-        fractionalPart,
-        div_loch,
-        (VCOfreq_hz > m_dThrF));
-
     return lime_Result_Success;
 }
 
@@ -1117,61 +1136,73 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
     enum lms7002m_channel savedChannel =
         lms7002m_set_active_channel_readback(self, isTx ? LMS7002M_CHANNEL_SXT : LMS7002M_CHANNEL_SXR);
 
-    // turn on VCO and comparator
-    lms7002m_spi_modify_csr(self, LMS7002M_PD_VCO, 0);
-    lms7002m_spi_modify_csr(self, LMS7002M_PD_VCO_COMP, 0);
-
     const uint8_t preferred_vco_order[3] = { 2, 0, 1 };
-    uint8_t sel_vco;
+    uint8_t sel_vco = 0;
     canDeliverFrequency = false;
     uint8_t ict_vco = lms7002m_spi_read_csr(self, LMS7002M_ICT_VCO);
     do // if initial tune fails, attempt again with modified bias current
     {
-        for (int i = 0; i < 3; ++i)
-        {
-            sel_vco = preferred_vco_order[i];
-            if (!vco[sel_vco].canDeliverFrequency)
+        // VCOs with CSW prediction within the capacitor bank are tried first, in preferred order.
+        // VCOs without a model, or predicted out of range, are tried after them with exhaustive search.
+        uint8_t order[3];
+        int16_t predicted[3];
+        uint8_t count = 0;
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < 3; ++i)
             {
-                LMS7002M_LOG(self, lime_LogLevel_Debug, "%s skipped", vcoNames[sel_vco]);
-                continue;
+                const uint8_t v = preferred_vco_order[i];
+                if (!vco[v].canDeliverFrequency)
+                    continue;
+                const int16_t p = lms7002m_predict_sx_csw(self, isTx, v, vco[v].frequency, ict_vco);
+                if ((p >= 0) != (pass == 0))
+                    continue;
+                predicted[v] = p;
+                order[count++] = v;
             }
 
-            lms7002m_write_sx_registers(self, vco[sel_vco].frequency, refClk_Hz, vco[sel_vco].div_loch);
-            LMS7002M_LOG(self, lime_LogLevel_Debug, "Tuning %s %s (ICT_VCO:%d):", (isTx ? "Tx" : "Rx"), vcoNames[sel_vco], ict_vco);
+        for (int i = 0; i < count; ++i)
+        {
+            sel_vco = order[i];
+            // PLL dividers, SEL_VCO and CSW_VCO are shadowed registers that take effect at the end of SPI transaction,
+            // write them together, so that the PLL switches directly to the new frequency with the predicted CSW.
+            spi_batch_t batch;
+            spi_batch_init(&batch);
+            spi_batch_modify_csr(&batch, LMS7002M_PD_VCO, 0); // turn on VCO and comparator
+            spi_batch_modify_csr(&batch, LMS7002M_PD_VCO_COMP, 0);
+            lms7002m_sx_batch_vco_frequency(&batch, vco[sel_vco].frequency, refClk_Hz, vco[sel_vco].div_loch);
+            spi_batch_modify_csr(&batch, LMS7002M_SEL_VCO, sel_vco);
+            if (predicted[sel_vco] >= 0)
+                spi_batch_modify_csr(&batch, LMS7002M_CSW_VCO, predicted[sel_vco]);
+            lms7002m_spi_batch_flush(&batch, self);
+            LMS7002M_LOG(self,
+                lime_LogLevel_Debug,
+                "Tuning %s %s: VCO %lu Hz, DIV_LOCH %d, ICT_VCO %d, predicted CSW_VCO %i",
+                (isTx ? "Tx" : "Rx"),
+                vcoNames[sel_vco],
+                (unsigned long)vco[sel_vco].frequency,
+                vco[sel_vco].div_loch,
+                ict_vco,
+                predicted[sel_vco]);
 
-            lms7002m_spi_modify_csr(self, LMS7002M_SEL_VCO, sel_vco);
-            lime_Result status = lms7002m_tune_vco(self, isTx ? LMS7002M_VCO_SXT : LMS7002M_VCO_SXR);
-            if (status == lime_Result_Success)
+            if (lms7002m_tune_sx_vco_with_model(self, isTx, sel_vco, predicted[sel_vco], &vco[sel_vco].csw) == lime_Result_Success)
             {
-                vco[sel_vco].csw = lms7002m_spi_read_csr(self, LMS7002M_CSW_VCO);
                 canDeliverFrequency = true;
-                LMS7002M_LOG(self,
-                    lime_LogLevel_Debug,
-                    "%s : csw=%d %s",
-                    vcoNames[sel_vco],
-                    vco[sel_vco].csw,
-                    (status == lime_Result_Success ? "tune ok" : "tune fail"));
                 break;
             }
-            else
-                LMS7002M_LOG(self, lime_LogLevel_Debug, "%s : failed to lock", vcoNames[sel_vco]);
+            LMS7002M_LOG(self, lime_LogLevel_Debug, "%s : failed to lock", vcoNames[sel_vco]);
         }
 
         if (canDeliverFrequency)
         {
+            // SEL_VCO and CSW_VCO already hold the final values, tuning stops at the first locking VCO
             LMS7002M_LOG(self, lime_LogLevel_Debug, "Selected: %s, CSW_VCO: %i", vcoNames[sel_vco], vco[sel_vco].csw);
-            lms7002m_spi_modify_csr(self, LMS7002M_SEL_VCO, sel_vco);
-            lms7002m_spi_modify_csr(self, LMS7002M_CSW_VCO, vco[sel_vco].csw);
             break;
         }
-        else
-        {
-            if (ict_vco == 255)
-                break;
-            ict_vco = ict_vco + 32 > 255 ? 255 : ict_vco + 32; // retry with higher bias current
-            lms7002m_spi_modify_csr(self, LMS7002M_ICT_VCO, ict_vco);
-        }
-    } while (ict_vco <= 255);
+        if (ict_vco == 255)
+            break;
+        ict_vco = ict_vco + 32 > 255 ? 255 : ict_vco + 32; // retry with higher bias current
+        lms7002m_spi_modify_csr(self, LMS7002M_ICT_VCO, ict_vco);
+    } while (true);
 
     lms7002m_set_active_channel(self, savedChannel);
 

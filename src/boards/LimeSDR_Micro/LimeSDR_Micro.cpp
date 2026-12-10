@@ -18,6 +18,8 @@
 
 #include "boards/LimeSDR_Micro/LimeSDR_Micro.h"
 #include "chips/LA9310/firmware/LA9310_FW_Impl.h"
+#include "chips/LA9310/firmware/m4_commands.h"
+#include "limesuiteng/embedded/lms7002m/lms7002m.h"
 #include "chips/LA9310/M4_loader.h"
 #include "chips/LMS7002M/validation.h"
 #include "chips/LA9310/firmware/LA9310_GPS.h"
@@ -310,7 +312,10 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     desc.memoryDevices[ToString(eMemoryDevice::ARM_M4)] = std::make_shared<DataStorage>(this, eMemoryDevice::ARM_M4);
     desc.memoryDevices[ToString(eMemoryDevice::VSPA)] = std::make_shared<DataStorage>(this, eMemoryDevice::VSPA);
     {
-        const std::unordered_map<std::string, Region> eepromMap = { { "XO_DAC"s, { 0xFFFE, 2 } } };
+        const std::unordered_map<std::string, Region> eepromMap = {
+            { "XO_DAC"s, { LIMESDR_MICRO_EEPROM_XO_DAC_ADDRESS, 2 } },
+            { "VCO_CSW_MODELS"s, { LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_ADDRESS, LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_SIZE } },
+        };
         desc.memoryDevices[ToString(eMemoryDevice::EEPROM)] =
             std::make_shared<DataStorage>(this, eMemoryDevice::EEPROM, std::move(eepromMap));
     }
@@ -497,6 +502,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
     if (!fw)
         return ReportError(OpStatus::Error, "Firmware is not loaded");
     auto& rfsoc = mLMSChips.at(0);
+    LoadVCOCSWModels();
 
     if (cfg.referenceClockFreq > 0)
     {
@@ -560,6 +566,7 @@ const SDRDescriptor& LimeSDR_Micro::GetDescriptor() const
 
 OpStatus LimeSDR_Micro::Init()
 {
+    LoadVCOCSWModels();
     const bool skipTune = true;
     return InitLMS7002M(*mLMSChips.at(0), skipTune);
 }
@@ -827,6 +834,7 @@ IRFSOC* LimeSDR_Micro::GetRFSOC(uint8_t moduleIndex)
         return nullptr;
     if (!mRFSOC)
     {
+        LoadVCOCSWModels(); // the RF SoC interface tunes the LOs
         mRFSOC = std::make_unique<LimeSDR_Micro_RFSOC>(
             mLMSChips.at(0).get(),
             [this](TRXDir dir, uint8_t channel) {
@@ -1088,7 +1096,7 @@ OpStatus LimeSDR_Micro::UploadMemory(eMemoryDevice device,
         // The boot ROM reads the boot header at offset 0, an image without a valid one would leave the device unbootable
         const std::span<const char> image(data, length);
         M4_BootHeader header;
-        constexpr size_t maxImageSize = 65532; // Don't overwrite stored board parameters at the end of the EEPROM
+        constexpr size_t maxImageSize = LIMESDR_MICRO_EEPROM_BOARD_DATA_ADDRESS; // Don't overwrite the board data
         status = ParseM4BootImage(image, maxImageSize, header);
         if (status != OpStatus::Success)
             return status;
@@ -1124,8 +1132,57 @@ OpStatus LimeSDR_Micro::MemoryWrite(std::shared_ptr<DataStorage> storage, Region
     {
         return OpStatus::Error;
     }
-    return LMS64CProtocol::MemoryWrite(
-        *mSerialPort, LMS64CProtocol::MEMORY_WR_targets::EEPROM, region.address, data, region.size, 0);
+    OpStatus status =
+        LMS64CProtocol::MemoryWrite(*mSerialPort, LMS64CProtocol::MEMORY_WR_targets::EEPROM, region.address, data, region.size, 0);
+    // also after a failure, the region may be partially written
+    OnEEPROMWritten(region.address, region.size);
+    return status;
+}
+
+void LimeSDR_Micro::OnEEPROMWritten(uint32_t address, size_t length)
+{
+    constexpr uint32_t modelsBegin = LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_ADDRESS;
+    constexpr uint32_t modelsEnd = modelsBegin + LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_SIZE;
+    if (address >= modelsEnd || address + length <= modelsBegin)
+        return;
+    // the host loads the models again before the next configuration
+    mVCOCSWModelsLoadAttempted = false;
+    if (!fw)
+        return;
+    uint32_t loaded = 0;
+    if (fw->ReloadEEPROMData(loaded) == OpStatus::Success)
+        lime::debug("LimeSDR Micro M4: VCO CSW models from EEPROM 0x%02X", loaded);
+    else
+        lime::warning("LimeSDR Micro: M4 firmware did not reload the VCO CSW models, they take effect after its restart");
+}
+
+void LimeSDR_Micro::LoadVCOCSWModels()
+{
+    static_assert(LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_SIZE == LMS7002M_VCO_CSW_MODELS_SIZE);
+    // the first attempt only, a failed read is not repeated on every configuration
+    if (mVCOCSWModelsLoadAttempted || mLMSChips.empty())
+        return;
+    mVCOCSWModelsLoadAttempted = true;
+
+    std::array<uint8_t, LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_SIZE> data{};
+    const OpStatus status = LMS64CProtocol::MemoryRead(*mSerialPort,
+        LMS64CProtocol::MEMORY_WR_targets::EEPROM,
+        LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_ADDRESS,
+        data.data(),
+        data.size(),
+        0);
+    if (status != OpStatus::Success)
+        lime::warning("LimeSDR Micro: failed to read the VCO CSW models from EEPROM, using built-in defaults");
+
+    uint8_t stored = 0;
+    lms7002m_load_vco_csw_models(mLMSChips.at(0)->mC_impl, status == OpStatus::Success ? data.data() : nullptr, &stored);
+    lime::debug("LimeSDR Micro: VCO CSW models from EEPROM 0x%02X", stored);
+}
+
+OpStatus LimeSDR_Micro::SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double frequency)
+{
+    LoadVCOCSWModels();
+    return LMS7002M_SDRDevice::SetFrequency(moduleIndex, trx, channel, frequency);
 }
 
 OpStatus LimeSDR_Micro::MemoryRead(std::shared_ptr<DataStorage> storage, Region region, void* data)

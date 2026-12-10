@@ -119,6 +119,143 @@ lime_Result lms7002m_tune_vco(struct lms7002m_context* self, enum lms7002m_vco_t
 lime_Result lms7002m_set_frequency_sx(struct lms7002m_context* self, bool isTx, uint64_t freq_Hz);
 uint64_t lms7002m_get_frequency_sx(struct lms7002m_context* self, bool isTx);
 
+/// @brief Model predicting SX VCO CSW_VCO value from VCO frequency, used to speed up VCO tuning.
+///
+/// CSW_VCO capacitor banks are not exactly binary weighted, each code is mapped to effective capacitance index
+///   e(csw) = sum of weight[bit] for each set bit                                  (Q8)
+/// locking effective capacitance is approximated as smooth function of VCO frequency
+///   t = ((vco_freq_hz - center_mhz * 10^6) * t_scale) >> 32                       normalized frequency, Q15
+///   g = coef[0] + coef[1]*t + coef[2]*t^2 + coef[3]*t^3                          (Q8, Horner, products >> 15)
+/// VCO bias current shifts the locking range, with d = ict - ict_ref (ICT_VCO or ICT_VCO_CGEN):
+///   g += (ict_coef[0]*d + ict_coef[1]*d^2 + ict_coef[2]*d*t) >> 8               (ict_coef Q16, d*t product >> 15)
+/// predicted CSW is the median code of the locking window, codes with e(csw) within g +-(lock_width-1)/2, which keeps
+/// more margin from the locking interval edges than the closest code. Integer only evaluation.
+/// The prediction is written in the same SPI transaction as the PLL dividers (shadowed registers), so that the PLL
+/// switches directly to the new frequency, and is only verified. The locking interval is searched if it misses.
+/// Coefficients are produced by host side characterization (see limeVCOcal utility).
+struct lms7002m_vco_csw_model {
+    uint16_t center_mhz; ///< frequency normalization center, MHz
+    uint32_t t_scale; ///< 2^47 / half_span_hz; zero disables the model (exhaustive search is used)
+    int32_t coef[4]; ///< polynomial coefficients of g(f), Q8
+    uint16_t weight[8]; ///< effective capacitance of each CSW bit, Q8; all zero - ideal binary weights (256 << bit)
+    uint8_t lock_width; ///< typical width of locking CSW interval, used for search steps and margin check
+    uint8_t ict_ref; ///< VCO bias current the polynomial was fitted at
+    int32_t ict_coef[3]; ///< locking range shift with VCO bias current (d, d^2, d*t terms), Q16; all zero - none
+};
+
+/// @brief Sets CSW prediction model for SX VCO.
+/// Predicted CSW_VCO and SEL_VCO are written in the same SPI transaction as the SX PLL dividers.
+/// @param isTx Select SXT (true) or SXR (false)
+/// @param sel_vco VCO index 0:VCOL, 1:VCOM, 2:VCOH
+/// @param model model to use, NULL disables prediction for this VCO
+lime_Result lms7002m_set_vco_csw_model(
+    struct lms7002m_context* self, bool isTx, uint8_t sel_vco, const struct lms7002m_vco_csw_model* model);
+lime_Result lms7002m_get_vco_csw_model(
+    struct lms7002m_context* self, bool isTx, uint8_t sel_vco, struct lms7002m_vco_csw_model* model);
+
+/// @brief Sets CSW_VCO_CGEN prediction model for CGEN VCO.
+/// Predicted value is written in the same SPI transaction as the CGEN PLL dividers, so that the PLL switches
+/// directly to the new frequency. CSW_VCO_CGEN is searched only if the prediction does not lock.
+/// @param model model to use, NULL disables prediction (CSW_VCO_CGEN is searched after dividers change)
+lime_Result lms7002m_set_cgen_vco_csw_model(struct lms7002m_context* self, const struct lms7002m_vco_csw_model* model);
+lime_Result lms7002m_get_cgen_vco_csw_model(struct lms7002m_context* self, struct lms7002m_vco_csw_model* model);
+
+/// @brief Evaluates SX CSW prediction model.
+/// @param ict_vco VCO bias current, ICT_VCO register value
+/// @return predicted CSW_VCO, can be outside of [0:255] if frequency is outside of VCO range.
+int16_t lms7002m_predict_vco_csw(const struct lms7002m_vco_csw_model* model, uint64_t vco_freq_hz, uint8_t ict_vco);
+
+/// @brief Evaluates CGEN CSW prediction model.
+/// @param ict_vco_cgen VCO bias current, ICT_VCO_CGEN register value
+/// @return predicted CSW_VCO_CGEN, clamped to [0:255]
+int16_t lms7002m_predict_cgen_vco_csw(const struct lms7002m_vco_csw_model* model, uint64_t vco_freq_hz, uint8_t ict_vco_cgen);
+
+/// @brief Identifies the CSW prediction models of the chip, e.g. in their serialized form.
+enum lms7002m_vco_csw_model_id {
+    LMS7002M_VCO_CSW_MODEL_SXR_VCOL,
+    LMS7002M_VCO_CSW_MODEL_SXR_VCOM,
+    LMS7002M_VCO_CSW_MODEL_SXR_VCOH,
+    LMS7002M_VCO_CSW_MODEL_SXT_VCOL,
+    LMS7002M_VCO_CSW_MODEL_SXT_VCOM,
+    LMS7002M_VCO_CSW_MODEL_SXT_VCOH,
+    LMS7002M_VCO_CSW_MODEL_CGEN,
+    LMS7002M_VCO_CSW_MODEL_COUNT
+};
+
+/// @brief Model id of SX VCO.
+/// @param isTx Select SXT (true) or SXR (false)
+/// @param sel_vco VCO index 0:VCOL, 1:VCOM, 2:VCOH
+static inline uint8_t lms7002m_vco_csw_model_id_sx(bool isTx, uint8_t sel_vco)
+{
+    return (isTx ? LMS7002M_VCO_CSW_MODEL_SXT_VCOL : LMS7002M_VCO_CSW_MODEL_SXR_VCOL) + sel_vco;
+}
+
+/// @brief Serialized set of all CSW prediction models, e.g. for non-volatile storage on a board.
+///
+/// Fixed size, little endian:
+///   [0]        format version, LMS7002M_VCO_CSW_MODELS_VERSION
+///   [1]        stored models, bit per enum lms7002m_vco_csw_model_id. Models with a clear bit are not stored (zero
+///              filled), their built-in defaults are used.
+///   [2:365]    LMS7002M_VCO_CSW_MODEL_COUNT models in enum lms7002m_vco_csw_model_id order, 52 bytes each:
+///                [0:1] center_mhz  [2:5] t_scale  [6:21] coef[4]  [22:37] weight[8]
+///                [38] lock_width  [39] ict_ref  [40:51] ict_coef[3]
+///   [366:369]  CRC-32 (IEEE 802.3) of bytes [0:365]
+/// Erased (all 0xFF) or zeroed storage does not pass the version check. A stored model with t_scale 0 is valid and
+/// disables prediction for its VCO.
+#define LMS7002M_VCO_CSW_MODELS_SIZE 370
+#define LMS7002M_VCO_CSW_MODELS_VERSION 1
+
+/// @brief Serializes models.
+/// @param models LMS7002M_VCO_CSW_MODEL_COUNT models in enum lms7002m_vco_csw_model_id order
+/// @param stored bit per enum lms7002m_vco_csw_model_id, models to store, the others are not used
+/// @param data output, LMS7002M_VCO_CSW_MODELS_SIZE bytes
+lime_Result lms7002m_vco_csw_models_pack(const struct lms7002m_vco_csw_model* models, uint8_t stored, uint8_t* data);
+
+/// @brief Deserializes models, checks the format version and CRC.
+/// @param data LMS7002M_VCO_CSW_MODELS_SIZE bytes
+/// @param models output, LMS7002M_VCO_CSW_MODEL_COUNT models, those that are not stored are zeroed
+/// @param stored output, bit per enum lms7002m_vco_csw_model_id, models that are stored
+/// @return lime_Result_InvalidValue if the data is not valid, outputs are not modified then.
+lime_Result lms7002m_vco_csw_models_unpack(const uint8_t* data, struct lms7002m_vco_csw_model* models, uint8_t* stored);
+
+/// @brief Sets all CSW prediction models of the chip from serialized models. Models that are not stored, or all of them
+/// if the data is not valid, get their built-in defaults.
+/// @param data LMS7002M_VCO_CSW_MODELS_SIZE bytes, NULL to set the built-in defaults
+/// @param stored output, can be NULL: bit per enum lms7002m_vco_csw_model_id, models set from data
+/// @return lime_Result_InvalidValue if data is not valid (built-in defaults are set), lime_Result_Success otherwise
+lime_Result lms7002m_load_vco_csw_models(struct lms7002m_context* self, const uint8_t* data, uint8_t* stored);
+
+/// @brief Effective capacitance index of CSW code, Q8.
+int32_t lms7002m_vco_csw_effective(const struct lms7002m_vco_csw_model* model, uint8_t csw);
+
+/// @brief Characterization helper: programs SX PLL for given VCO frequency and records comparator
+/// values for every CSW_VCO code. Used to build CSW prediction models.
+/// @param isTx Select SXT (true) or SXR (false)
+/// @param sel_vco VCO index 0:VCOL, 1:VCOM, 2:VCOH
+/// @param vco_freq_hz VCO frequency
+/// @param cmphl output array of 256 elements, VCO_CMPHO:VCO_CMPLO values for each CSW_VCO
+/// @param settle_us settling time before each comparator read
+lime_Result lms7002m_scan_sx_vco_csw(
+    struct lms7002m_context* self, bool isTx, uint8_t sel_vco, uint64_t vco_freq_hz, uint8_t* cmphl, uint16_t settle_us);
+
+/// @brief Characterization helper: as lms7002m_scan_sx_vco_csw, but measures only CSW_VCO codes
+/// [csw_first:csw_last], cmphl elements outside of the range are not modified.
+lime_Result lms7002m_scan_sx_vco_csw_range(struct lms7002m_context* self,
+    bool isTx,
+    uint8_t sel_vco,
+    uint64_t vco_freq_hz,
+    uint8_t csw_first,
+    uint8_t csw_last,
+    uint8_t* cmphl,
+    uint16_t settle_us);
+
+/// @brief Characterization helper: programs CGEN PLL for given VCO frequency and records comparator
+/// values for every CSW_VCO_CGEN code. Used to build CGEN CSW prediction model.
+/// @param vco_freq_hz VCO frequency
+/// @param cmphl output array of 256 elements, VCO_CMPHO_CGEN:VCO_CMPLO_CGEN values for each CSW_VCO_CGEN
+/// @param settle_us settling time before each comparator read
+lime_Result lms7002m_scan_cgen_vco_csw(struct lms7002m_context* self, uint64_t vco_freq_hz, uint8_t* cmphl, uint16_t settle_us);
+
 lime_Result lms7002m_set_nco_frequency(struct lms7002m_context* self, bool isTx, const uint8_t index, uint32_t freq_Hz);
 uint32_t lms7002m_get_nco_frequency(struct lms7002m_context* self, bool isTx, const uint8_t index);
 
