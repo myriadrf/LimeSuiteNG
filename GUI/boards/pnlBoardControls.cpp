@@ -555,6 +555,10 @@ void pnlBoardControls::SetupControls(const std::string_view boardID)
             const auto& regions = mem.second->regions;
             for (const auto& region : regions)
             {
+                // the controls edit a region as a single integer, blobs (e.g. VCO_CSW_MODELS) don't fit
+                if (region.second.size <= 0 || size_t(region.second.size) > sizeof(long))
+                    continue;
+
                 MemoryParamGUI* gui = new MemoryParamGUI();
                 gui->title = new wxStaticText(pnlEEPROMControls, wxID_ANY, region.first);
                 gui->txtValue = new wxTextCtrl(pnlEEPROMControls, wxNewId(), _("0"), wxDefaultPosition, wxDefaultSize);
