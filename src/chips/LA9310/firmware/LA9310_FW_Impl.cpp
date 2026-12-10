@@ -510,4 +510,48 @@ OpStatus LA9310_FW_Impl::ReloadEEPROMData(uint32_t& vcoCswModels)
     return OpStatus::Success;
 }
 
+// Runs a bus speed command, its response starts with the lime_Result
+template<class Request, class Response>
+static OpStatus RunBusSpeedCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char* bus, const Request& request, Response& response)
+{
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*fw.pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
+    volatile la9310_sw_cmd_desc* desc = fw.CommandDescriptor();
+    if (!desc)
+        return OpStatus::NotConnected;
+
+    WriteCommandData(*desc, request);
+    desc->cmd = cmd;
+    desc->status = LA9310_SW_CMD_STATUS_POSTED;
+
+    // WaitForResponse() also reports a done command with a failed result as an error, only an error status means
+    // the firmware doesn't know the command
+    OpStatus result = fw.WaitForResponse();
+    if (result == OpStatus::Error && desc->status != LA9310_SW_CMD_STATUS_DONE)
+        return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support setting the %s speed", bus);
+    if (result != OpStatus::Success && result != OpStatus::Error)
+        return result;
+
+    ReadCommandData(*desc, response);
+    // lime_Result and OpStatus share values
+    return static_cast<OpStatus>(static_cast<int32_t>(response.result));
+}
+
+OpStatus LA9310_FW_Impl::SetSPISpeed(const spi_speed_payload& request, spi_speed_status_payload& status)
+{
+    return RunBusSpeedCommand(*this, LIME_M4_SPI_SPEED, "SPI", request, status);
+}
+
+OpStatus LA9310_FW_Impl::SetI2CSpeed(const i2c_speed_payload& request, i2c_speed_status_payload& status)
+{
+    return RunBusSpeedCommand(*this, LIME_M4_I2C_SPEED, "I2C", request, status);
+}
+
+OpStatus LA9310_FW_Impl::SetUARTSpeed(const uart_speed_payload& request, uart_speed_status_payload& status)
+{
+    return RunBusSpeedCommand(*this, LIME_M4_UART_SPEED, "UART", request, status);
+}
+
 } // namespace lime

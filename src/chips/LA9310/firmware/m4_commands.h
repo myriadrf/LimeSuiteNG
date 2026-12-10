@@ -4,19 +4,13 @@
 #include "gps_data.h"
 
 enum M4_Command {
-    // first commands with dedicated timers
-    LIME_M4_TX_DAC_ALLOWED,
-    LIME_M4_RO0_ADC_ALLOWED,
-    LIME_M4_RO1_ADC_ALLOWED,
-    LIME_M4_RX0_ADC_ALLOWED,
-    LIME_M4_RX1_ADC_ALLOWED,
-    LIME_M4_TX_BAND_SWITCH,
-    LIME_M4_PA_ENABLE,
-    LIME_M4_TX_WINDOW,
-    LIME_M4_TIMED_CMD_COUNT = LIME_M4_TX_WINDOW,
-    LIME_M4_SCHEDULE_CMD,
+    // 0 is no command, so that a cleared descriptor does nothing. 5..8 are free.
+    LIME_M4_EEPROM_RELOAD = 1, // rereads the data the firmware keeps from the EEPROM, after the host changed it. Takes ~40 ms
+    LIME_M4_SPI_SPEED = 2, // sets and reads the LMS7002M SPI speed and sample point, for testing; spi_speed_payload
+    LIME_M4_I2C_SPEED = 3, // sets and reads the I2C bus speed, for testing; i2c_speed_payload
+    LIME_M4_UART_SPEED = 4, // sets and reads the GPS UART baud rate, for testing; uart_speed_payload
 
-    LIME_M4_EMPTY, // 10
+    LIME_M4_EMPTY = 9,
     LIME_M4_LMS64C_PACKET,
     LIME_M4_SET_SYSTEM_CLOCK_FREQUENCY, // data[0]: DCS_CLK Hz, data[1]/data[2]: ADC/DAC half rate masks
     LIME_M4_GET_REFERENCE_CLOCK_FREQUENCY,
@@ -28,7 +22,7 @@ enum M4_Command {
     LIME_M4_HARDWARE_COUNTER_RESET,
     LIME_M4_DIGITAL_LOOPBACK,
 
-    LIME_M4_TX_SET_OVERSAMPLE, //20, unused
+    LIME_M4_TX_SET_OVERSAMPLE, // 19, unused
     LIME_M4_RX_SET_OVERSAMPLE, // unused
     LIME_M4_GET_FEATURES, // unused, the host finds the host interface through its table (la9310_host_if.h)
     LIME_M4_DMA,
@@ -42,7 +36,6 @@ enum M4_Command {
     LIME_M4_PPSDO_GET_STATUS,
     LIME_M4_PPSDO_CONFIG,
     LIME_M4_OTP_GET_LOCK_STATUS, // probes the EEPROM identification page lock, takes a few hundred microseconds
-    LIME_M4_EEPROM_RELOAD // rereads the data the firmware keeps from the EEPROM, after the host changed it. Takes ~40 ms
 };
 
 // EEPROM (M24512, 64 KiB) layout. The boot image starts at 0 and must end below the board data.
@@ -147,6 +140,74 @@ struct otp_lock_status_payload {
 struct eeprom_reload_payload {
     uint32_t result; // lime_Result
     uint32_t vco_csw_models; // bit per enum lms7002m_vco_csw_model_id: 1 loaded from the EEPROM, 0 built-in default
+};
+
+// LIME_M4_SPI_SPEED, LIME_M4_I2C_SPEED and LIME_M4_UART_SPEED request field values
+#define LIME_M4_BUS_KEEP 0 // leave the setting as it is
+#define LIME_M4_BUS_DEFAULT 0xFFFFFFFF // back to the firmware default
+// The bus settings stay until changed again or the firmware restarts, also over sample rate changes.
+
+// LMS7002M SPI MISO sampling, spi_speed_payload.sample
+enum spi_speed_sample {
+    SPI_SPEED_SAMPLE_KEEP = LIME_M4_BUS_KEEP,
+    SPI_SPEED_SAMPLE_CLASSIC = 1, // classic transfer format, sample on the SCK edge (firmware default)
+    SPI_SPEED_SAMPLE_MODIFIED_0 = 2, // modified transfer format (DSPI MCR[MTFE]), sample point 0 (SMPL_PT)
+    SPI_SPEED_SAMPLE_MODIFIED_1 = 3, // sample point 1 module clock later
+    SPI_SPEED_SAMPLE_MODIFIED_2 = 4, // sample point 2 module clocks later
+};
+
+// LIME_M4_SPI_SPEED request. Each field is LIME_M4_BUS_KEEP, LIME_M4_BUS_DEFAULT or a value.
+// The speed is an upper limit: SCK is the fastest speed the DSPI divider can make that is not above it.
+// The LMS7002M CGEN retuning of a sample rate change always runs at the default settings.
+struct spi_speed_payload {
+    uint32_t hz; // LMS7002M SPI SCK, 100 kHz to 50 MHz
+    uint32_t sample; // enum spi_speed_sample
+};
+
+// LIME_M4_SPI_SPEED response, the settings after the request. Nothing is changed if the result is not success.
+struct spi_speed_status_payload {
+    uint32_t result; // lime_Result
+    uint32_t hz; // actual SCK
+    uint32_t requested_hz;
+    uint32_t input_hz; // DSPI module clock
+    uint32_t sample; // enum spi_speed_sample
+};
+
+// LIME_M4_I2C_SPEED request, LIME_M4_BUS_KEEP, LIME_M4_BUS_DEFAULT or a value.
+// The speed is an upper limit: SCL is the fastest speed the I2C divider can make that is not above it.
+struct i2c_speed_payload {
+    uint32_t hz; // I2C SCL, 10 kHz to 1 MHz, and at least the I2C module clock / 15360 (16 kHz at 245.76 MHz)
+};
+
+// LIME_M4_I2C_SPEED response, the settings after the request. Nothing is changed if the result is not success.
+struct i2c_speed_status_payload {
+    uint32_t result; // lime_Result
+    uint32_t hz; // actual SCL
+    uint32_t requested_hz;
+    uint32_t input_hz; // I2C module clock
+};
+
+// LIME_M4_UART_SPEED request: the baud rate of the UART to the GPS module, LIME_M4_BUS_KEEP, LIME_M4_BUS_DEFAULT or a
+// rate. A rate is sent to the module (PMTK251), then the UART switches to it and the link is detected again, trying
+// that rate first (also when the link is lost later). LIME_M4_BUS_DEFAULT sends the module back to its default rate
+// (PMTK251,0) and detects it among the usual rates (9600, 115200).
+// Changing the rate needs a running link (lime_Result_NotConnected otherwise). The module takes 4800, 9600, 14400,
+// 19200, 38400, 57600, 115200, 230400, 460800 and 921600 (lime_Result_InvalidValue otherwise), and the UART clock
+// must make the rate within 3% (lime_Result_OutOfRange otherwise).
+struct uart_speed_payload {
+    uint32_t baudrate;
+};
+
+// LIME_M4_UART_SPEED response, the settings after the request. Nothing is changed if the result is not success.
+// The link detection runs after the command: link_state is GPS_LINK_DETECTING then, LIME_M4_GPS_GET_STATUS shows
+// the detected rate.
+struct uart_speed_status_payload {
+    uint32_t result; // lime_Result
+    uint32_t baudrate; // rate the UART is set to, 0 if none yet
+    uint32_t actual_baudrate; // what the UART divider makes of it
+    uint32_t requested_baudrate; // rate the link detection tries first, 0 if none
+    uint32_t input_hz; // UART module clock
+    uint32_t link_state; // gps_link_state_t
 };
 
 #endif
