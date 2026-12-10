@@ -64,6 +64,14 @@ static const std::shared_ptr<DataStorage> FindMemoryDeviceByName(SDRDevice* devi
     return std::make_shared<DataStorage>(nullptr, eMemoryDevice::COUNT);
 }
 
+/// @brief Whether programming the target loads the image straight into a running core, so it takes effect without a
+/// power cycle. The LimeSDR-Micro's M4 and VSPA images are loaded into the cores' memory, while its EEPROM, like the
+/// flash and EEPROM targets of the other boards, is only read at boot.
+static bool IsLoadedIntoRunningCore(eMemoryDevice target)
+{
+    return target == eMemoryDevice::ARM_M4 || target == eMemoryDevice::VSPA;
+}
+
 static auto lastProgressUpdate = std::chrono::steady_clock::now();
 bool progressCallBack(std::size_t bsent, std::size_t btotal, const std::string& statusMessage)
 {
@@ -236,8 +244,10 @@ int main(int argc, char** argv)
     }
     if (terminateProgress)
         cerr << "Programming aborted."sv << endl;
+    else if (IsLoadedIntoRunningCore(memorySelect->memoryDeviceType))
+        cerr << "Programming completed. The updated firmware is running."sv << endl;
     else
-        cerr << "Programming completed. Power cycle the device to boot updated gateware"sv << endl;
+        cerr << "Programming completed. Power cycle the device to boot the updated image."sv << endl;
 
     DeviceRegistry::freeDevice(device);
     return EXIT_SUCCESS;
