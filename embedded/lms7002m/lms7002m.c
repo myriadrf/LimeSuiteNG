@@ -1147,16 +1147,16 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
         uint8_t order[3];
         int16_t predicted[3];
         uint8_t count = 0;
+        for (int v = 0; v < 3; ++v)
+            predicted[v] = vco[v].canDeliverFrequency ? lms7002m_predict_sx_csw(self, isTx, v, vco[v].frequency, ict_vco) : -1;
         for (int pass = 0; pass < 2; ++pass)
             for (int i = 0; i < 3; ++i)
             {
                 const uint8_t v = preferred_vco_order[i];
                 if (!vco[v].canDeliverFrequency)
                     continue;
-                const int16_t p = lms7002m_predict_sx_csw(self, isTx, v, vco[v].frequency, ict_vco);
-                if ((p >= 0) != (pass == 0))
+                if ((predicted[v] >= 0) != (pass == 0))
                     continue;
-                predicted[v] = p;
                 order[count++] = v;
             }
 
