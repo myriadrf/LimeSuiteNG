@@ -18,6 +18,9 @@ struct i2c_speed_payload;
 struct i2c_speed_status_payload;
 struct uart_speed_payload;
 struct uart_speed_status_payload;
+struct sx_frequency_status_payload;
+struct lms7002m_poll_payload;
+struct lms7002m_poll_status_payload;
 
 namespace lime {
 
@@ -72,6 +75,17 @@ class LIME_API LA9310_FW_Impl : public LA9310
     /// GPS UART baud rate, also switches the GPS module. The link is detected again after the command returns.
     OpStatus SetUARTSpeed(const uart_speed_payload& request, uart_speed_status_payload& status);
     /// @}
+
+    /// @brief Tunes an LMS7002M synthesizer on the M4 (LIME_M4_SET_FREQUENCY_SX): the same as
+    /// LMS7002M_SDRDevice::SetFrequency(), with the firmware's VCO CSW models, without the SPI round trips to the host.
+    /// @param status Optional, the selected VCO and CSW and the M4's timing.
+    /// @return OpStatus::NotSupported if the firmware does not implement the command, the firmware's result otherwise.
+    OpStatus SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_frequency_status_payload* status = nullptr);
+
+    /// @brief For testing: writes LMS7002M registers on the M4, then records the changes of one register over time
+    /// (LIME_M4_LMS7002M_POLL, m4_commands.h describes the payloads).
+    /// @return OpStatus::NotSupported if the firmware does not implement the command, the firmware's result otherwise.
+    OpStatus LMS7002MPoll(const lms7002m_poll_payload& request, lms7002m_poll_status_payload& status);
 
     // private:
     OpStatus WaitForResponse();
