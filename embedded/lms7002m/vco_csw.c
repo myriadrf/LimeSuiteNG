@@ -382,9 +382,19 @@ static int16_t csw_window_median(const struct lms7002m_vco_csw_model* model, int
     return (d1 < 0 ? -d1 : d1) < (d0 < 0 ? -d0 : d0) ? middle1 : middle0;
 }
 
-// comparator settling after PLL dividers and CSW change written in the same transaction
+// Comparator settling. The comparators show the previous state for 10..30 us after a change and can toggle between
+// two states before they settle. Measured on SX (LimeSDR-Micro, M4 polling at ~3 us): after a PLL divider change with
+// the locked CSW written in the same transaction settled within 55 us (301 LO jumps), after a CSW change at a fixed
+// frequency within 58 us (VCOM at 5.46 GHz, single locking code), 44 us elsewhere. SPDUP_VCO does not shorten it.
+// CSW search measurement: settling time before each comparator read
+#define CSW_MEASURE_SETTLE_US 80
+// Lock confirmation of the CSW written together with the PLL dividers: comparator read after the settling time, then a
+// second read after the confirmation time, both must show lock (catches a reading in the middle of toggling).
+#define SX_SETTLE_US 80
+#define SX_CONFIRM_US 20
+// CGEN was not measured, keeps the earlier times
 #define CGEN_SETTLE_US 100
-#define SX_SETTLE_US 100
+#define CGEN_CONFIRM_US 100
 
 #define CSW_UNKNOWN 0xF
 #define CSW_NONE -1
@@ -413,7 +423,7 @@ static uint8_t csw_measure(csw_search_t* s, int16_t csw)
     const uint16_t mask = ((1 << (field->msb - field->lsb + 1)) - 1) << field->lsb;
     s->reg_csw = (s->reg_csw & ~mask) | ((csw << field->lsb) & mask);
     lms7002m_spi_write(s->self, field->address, s->reg_csw);
-    lms7002m_sleep(50);
+    lms7002m_sleep(CSW_MEASURE_SETTLE_US);
     cmphl = lms7002m_spi_read_bits(s->self, s->cmp_address, 13, 12);
     ++s->measurements;
 
@@ -649,6 +659,7 @@ static lime_Result verify_written_csw(struct lms7002m_context* self,
     uint16_t cmp_address,
     uint8_t lock_width,
     uint16_t settle_us,
+    uint16_t confirm_us,
     int16_t written_csw,
     uint8_t* final_csw)
 {
@@ -658,7 +669,7 @@ static lime_Result verify_written_csw(struct lms7002m_context* self,
     uint8_t cmphl = lms7002m_spi_read_bits(self, cmp_address, 13, 12);
     if (cmphl == CMP_LOCKED)
     {
-        lms7002m_sleep(settle_us);
+        lms7002m_sleep(confirm_us);
         cmphl = lms7002m_spi_read_bits(self, cmp_address, 13, 12);
     }
     if (cmphl == CMP_LOCKED)
@@ -710,6 +721,7 @@ lime_Result lms7002m_tune_sx_vco_with_model(
             LMS7002M_VCO_CMPHO.address,
             model->lock_width,
             SX_SETTLE_US,
+            SX_CONFIRM_US,
             written_csw,
             final_csw) == lime_Result_Success)
         return lime_Result_Success;
@@ -730,6 +742,7 @@ lime_Result lms7002m_tune_cgen_vco_with_model(struct lms7002m_context* self, int
             LMS7002M_VCO_CMPHO_CGEN.address,
             model->lock_width,
             CGEN_SETTLE_US,
+            CGEN_CONFIRM_US,
             written_csw,
             NULL) == lime_Result_Success)
         return lime_Result_Success;
