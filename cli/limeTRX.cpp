@@ -348,12 +348,27 @@ static void TransmitLoop(TransmitLoopArgs* args)
             }
             if (!args->loop && samplesRemaining <= samplesBatchSize)
                 txMeta.flags = StreamTxMeta::EndOfBurst;
-            int32_t samplesSent = args->stream->Transmit(txSamples, samplesToSend, &txMeta);
-
-            txMeta.flags &= ~StreamTxMeta::StartOfBurst; // clear start after first submit
-
-            txMeta.timestamp.AddTicks(samplesSent);
-            samplesRemaining -= samplesSent;
+            // Transmit can accept fewer samples than requested (0 when the FIFO push times out).
+            // Resend the tail of this chunk before reading the next one, otherwise the unsent
+            // samples are skipped and the file position no longer matches samplesRemaining.
+            int32_t chunkSent = 0;
+            while (chunkSent < samplesToSend)
+            {
+                complex16_t* offset[16];
+                for (int c = 0; c < args->channelCount; ++c)
+                    offset[c] = txSamples[c] + chunkSent;
+                const int32_t samplesSent = args->stream->Transmit(offset, samplesToSend - chunkSent, &txMeta);
+                if (samplesSent <= 0)
+                {
+                    if (args->terminate->load(std::memory_order_relaxed))
+                        break;
+                    continue;
+                }
+                txMeta.flags &= ~StreamTxMeta::StartOfBurst; // clear start after first submit
+                txMeta.timestamp.AddTicks(samplesSent);
+                chunkSent += samplesSent;
+            }
+            samplesRemaining -= chunkSent;
         }
     } while (args->loop && args->terminate->load(std::memory_order_relaxed) == false);
 }
@@ -786,12 +801,23 @@ int main(int argc, char** argv)
     stream.reset();
     DeviceRegistry::freeDevice(device);
 
-    rxFile.close();
-
+    int exitCode = EXIT_SUCCESS;
     if (!rxFilename.empty())
     {
+        rxFile.close();
+        if (!rxFile)
+        {
+            cerr << "Failed to write Rx output file: "sv << rxFilename << ".sigmf-data"sv << endl;
+            exitCode = EXIT_FAILURE;
+        }
+
         ofstream rxMetaFile;
         rxMetaFile.open(rxFilename + ".sigmf-meta", std::ofstream::out);
+        if (!rxMetaFile)
+        {
+            cerr << "Failed to open Rx metadata file: "sv << rxFilename << ".sigmf-meta"sv << endl;
+            return EXIT_FAILURE;
+        }
         auto& captures = rxmetadataJSON["captures"];
         for (auto& chunk : rxcaptures)
         {
@@ -811,7 +837,12 @@ int main(int argc, char** argv)
         }
         rxMetaFile << rxmetadataJSON.dump();
         rxMetaFile.close();
+        if (!rxMetaFile)
+        {
+            cerr << "Failed to write Rx metadata file: "sv << rxFilename << ".sigmf-meta"sv << endl;
+            exitCode = EXIT_FAILURE;
+        }
     }
 
-    return 0;
+    return exitCode;
 }
