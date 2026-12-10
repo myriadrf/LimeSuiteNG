@@ -82,17 +82,24 @@ static const CustomParameter cp_board_temperature = { "Board Temperature"s, 1, 0
 
 // Can't use hardware reset of LMS7002M as that would affect CGEN output, which is necessary for device to function.
 // Just do sofware writes of all necessary defaults
+// LMS7002M MCLK1 clocks the LA9310, so the M4 firmware owns the registers that make it: the MCLK1 source (0x002B),
+// the AFE power (0x0082) and CGEN (0x0086-0x008C). These values match the firmware's routing,
+// MCLK1 = TxTSPCLKA = CGEN, but InitLMS7002M() keeps the MCLK1 source and CGEN as the firmware has set them.
+// 0x0082 keeps both ADC1 and DAC1 powered, which suits both the current and the older (RxTSPCLKA) routing.
+// Its ISEL_DAC_AFE stays at the chip default (4): CalibrateTxGain() keeps it, and on channel A, which the LA9310 DAC
+// also drives, the lowest DAC current (0) lets DC grow with CG_IAMP_TBB until the loopback clips.
+// The firmware also filters these fields in every LMS7002M write from the host.
 static const std::vector<std::pair<uint16_t, uint16_t>> lms7002defaultsOverrides_LimeSDR_Micro = {
     { 0x0021, 0x0E9F },
     { 0x002A, 0x0086 },
-    { 0x002B, 0x001C },
+    { 0x002B, 0x0018 },
     { 0x002C, 0xFFFF },
     { 0x002E, 0x0000 },
     { 0x0081, 0x0000 },
-    { 0x0082, 0x800F },
+    { 0x0082, 0x800B },
     { 0x0084, 0x0400 },
     { 0x0085, 0x0001 },
-    { 0x0086, 0x4101 },
+    { 0x0086, 0x4901 },
     { 0x008A, 0x0514 },
     { 0x008C, 0x267B },
     { 0x0092, 0x0001 },
@@ -337,8 +344,43 @@ LimeSDR_Micro::~LimeSDR_Micro()
 {
 }
 
+/// @brief Calculates the MCLK1 frequency, which is the LA9310 DCS_CLK, from the LMS7002M clock routing.
+///
+/// The M4 firmware chooses the routing, older firmware used RxTSPCLKA with CGEN = MCLK1 * 4, newer uses TxTSPCLKA
+/// with CGEN = MCLK1.
+static double GetMCLK1Frequency(LMS7002M& lms)
+{
+    const uint8_t mclk1src = lms.Get_SPI_Reg_bits(MCLK1SRC, true);
+    const bool fromRx = (mclk1src & 1) != 0;
+    double frequency = lms.GetReferenceClk_TSP(fromRx ? TRXDir::Rx : TRXDir::Tx);
+    // MCLK1SRC 0 and 1 are the TSP clocks after their dividers, which divide by 2 * (N + 1) when enabled
+    if (mclk1src < 2 && lms.Get_SPI_Reg_bits(fromRx ? RXDIVEN : TXDIVEN, true))
+        frequency /= 2 * (lms.Get_SPI_Reg_bits(fromRx ? RXTSPCLKA_DIV : TXTSPCLKA_DIV, true) + 1);
+    return frequency;
+}
+
+/// @brief Keeps the fields of a default register value that make MCLK1, at the values the chip has now.
+///
+/// MCLK1 clocks the LA9310, if it stopped the device would halt. The M4 firmware owns these fields, and the defaults
+/// must work with any firmware's MCLK1 routing.
+/// @return false if the register must not be written at all.
+static bool KeepMCLK1Fields(uint16_t address, uint16_t& value, uint16_t x002B)
+{
+    if (address >= EN_G_CGEN.address && address <= CP2_CGEN.address)
+        return false; // CGEN is the LA9310 system clock, the firmware sets it (SetSampleRate)
+
+    if (address == MCLK1SRC.address)
+    {
+        const uint16_t mask = ((1u << (MCLK1SRC.msb - MCLK1SRC.lsb + 1)) - 1) << MCLK1SRC.lsb;
+        value = (value & ~mask) | (x002B & mask);
+    }
+    return true;
+}
+
 static OpStatus InitLMS7002M(LMS7002M& lms, bool skipTune = false)
 {
+    const uint16_t x002B = lms.SPI_read(MCLK1SRC.address, true);
+
     std::vector<uint16_t> addrs;
     addrs.reserve(limesdrmicro::lms7002defaultsOverrides_LimeSDR_Micro.size() + 2);
     std::vector<uint16_t> values;
@@ -349,8 +391,11 @@ static OpStatus InitLMS7002M(LMS7002M& lms, bool skipTune = false)
 
     for (const auto& val : limesdrmicro::lms7002defaultsOverrides_LimeSDR_Micro)
     {
+        uint16_t value = val.second;
+        if (!KeepMCLK1Fields(val.first, value, x002B))
+            continue;
         addrs.push_back(val.first);
-        values.push_back(val.second);
+        values.push_back(value);
     }
     addrs.push_back(0x0020);
     values.push_back(0xFFFD); // back to A channel only
@@ -617,6 +662,9 @@ double LimeSDR_Micro::GetClockFreq(uint8_t clk_id, uint8_t channel)
 
 OpStatus LimeSDR_Micro::SetClockFreq(uint8_t clk_id, double freq, uint8_t channel)
 {
+    // CGEN makes MCLK1, which clocks the LA9310: only the M4 firmware may change it, through SetSampleRate()
+    if (static_cast<LMS7002M::ClockID>(clk_id) == LMS7002M::ClockID::CLK_CGEN)
+        return ReportError(OpStatus::NotSupported, "LimeSDR-Micro CGEN is the system clock, set the sample rate instead");
     auto& chip = mLMSChips.at(channel / 2);
     return chip->SetClockFreq(static_cast<LMS7002M::ClockID>(clk_id), freq);
 }
@@ -1317,8 +1365,7 @@ double LimeSDR_Micro::GetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t cha
 {
     // sampling rate is dictated by LMS7002M MCLK1, and LA9310 ADC/DAC clock divider
     auto& rfsoc = mLMSChips.at(0);
-    const double cgenFrequency = rfsoc->GetFrequencyCGEN();
-    const double MCLK1_frequency = cgenFrequency / 4;
+    const double MCLK1_frequency = GetMCLK1Frequency(*rfsoc);
 
     uint8_t adcRate, dacRate;
     fw->GetADCDACRates(&adcRate, &dacRate);

@@ -8,6 +8,29 @@ using namespace lime;
 using namespace lime::LMS7002MCSR_Data;
 using namespace std::literals::string_literals;
 
+/// Frequency of the TxTSP NCO test tone that CalibrateTxGain() measures through the TBB loopback
+static constexpr double txGainToneFrequency = 0.5e6;
+
+/// @brief Chooses the RxTSP decimation (HBD_OVR_RXTSP) for the Tx gain calibration.
+///
+/// The RSSI is measured after the decimation filters, so the test tone has to stay well within their passband.
+/// Decimation by 4 is used when the RxTSP clock allows it, a lower one or bypass otherwise. On boards where CGEN must
+/// stay as it is, RxTSP can run at a few MHz only (LimeSDR-Micro: CGEN makes MCLK1 = DCS_CLK, RxTSP = CGEN / 4).
+/// @param rxTSPClock_Hz The RxTSP clock frequency.
+/// @return The HBD_OVR_RXTSP value: decimation 2^(value + 1), 7 for bypass.
+static uint8_t CalibrateTxGainDecimation(double rxTSPClock_Hz)
+{
+    // decimated sample rate of at least 4 times the tone, so it is at most at 1/4 of the sample rate
+    constexpr double minSampleRate = 4 * txGainToneFrequency;
+    for (uint8_t hbd = 1;; --hbd)
+    {
+        if (rxTSPClock_Hz / (2 << hbd) >= minSampleRate)
+            return hbd;
+        if (hbd == 0)
+            return 7; // bypass; at even lower clocks the tone aliases, which the RSSI (signal power) is insensitive to
+    }
+}
+
 OpStatus LMS7002M::CalibrateTxGainSetup()
 {
     int mac = Get_SPI_Reg_bits(LMS7002MCSR::MAC);
@@ -25,7 +48,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     Modify_SPI_Reg_bits(LMS7002MCSR::EN_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::AGC_MODE_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::AGC_AVG_RXTSP, 1);
-    Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, 1);
+    Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, CalibrateTxGainDecimation(GetReferenceClk_TSP(TRXDir::Rx)));
     Modify_SPI_Reg_bits(LMS7002MCSR::CMIX_BYP_RXTSP, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::AGC_BYP_RXTSP, 0);
 
@@ -119,7 +142,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     else
         tsgValue = 0x7FFF;
     LoadDC_REG_IQ(TRXDir::Tx, tsgValue, tsgValue);
-    SetNCOFrequency(TRXDir::Tx, 0, 0.5e6);
+    SetNCOFrequency(TRXDir::Tx, 0, txGainToneFrequency);
     Modify_SPI_Reg_bits(LMS7002MCSR::CMIX_BYP_TXTSP, 0);
 
     return OpStatus::Success;
@@ -147,7 +170,11 @@ OpStatus LMS7002M::CalibrateTxGain()
     status = CalibrateTxGainSetup();
     if (status == OpStatus::Success)
     {
-        lime::debug("Calibrating CG_IAMP_TBB:"s);
+        lime::debug("Calibrating CG_IAMP_TBB: CGEN %.3f MHz, TxTSP %.3f MHz, RxTSP %.3f MHz, HBD_OVR_RXTSP %i",
+            GetFrequencyCGEN() / 1e6,
+            GetReferenceClk_TSP(TRXDir::Tx) / 1e6,
+            GetReferenceClk_TSP(TRXDir::Rx) / 1e6,
+            Get_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP));
         Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, cg_iamp);
         uint32_t previousRSSI = GetRSSI();
         lime::debug("CG_IAMP_TBB(%i) RSSI:0x%08X  approx. %+2.2f dBFS", cg_iamp, previousRSSI, chip_rssi_to_dbfs(previousRSSI));
