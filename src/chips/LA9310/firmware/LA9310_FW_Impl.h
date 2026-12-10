@@ -12,6 +12,12 @@
 struct la9310_sw_cmd_desc;
 struct gps_status_payload;
 struct ppsdo_status_payload;
+struct spi_speed_payload;
+struct spi_speed_status_payload;
+struct i2c_speed_payload;
+struct i2c_speed_status_payload;
+struct uart_speed_payload;
+struct uart_speed_status_payload;
 
 namespace lime {
 
@@ -53,6 +59,19 @@ class LIME_API LA9310_FW_Impl : public LA9310
     /// @param vcoCswModels Bit per lms7002m_vco_csw_model_id, set for the models the firmware loaded from the EEPROM.
     /// @return OpStatus::NotSupported if the firmware does not implement the command.
     OpStatus ReloadEEPROMData(uint32_t& vcoCswModels);
+
+    /// @brief Bus speed settings, for testing: each sets the bus speed and reads back the resulting settings.
+    /// Fields of the request that are LIME_M4_BUS_KEEP stay as they are, all zero only reads the settings
+    /// (m4_commands.h describes the payloads).
+    /// @return OpStatus::NotSupported if the firmware does not implement the command, the firmware's result otherwise.
+    /// @{
+    /// LMS7002M SPI speed and sample point
+    OpStatus SetSPISpeed(const spi_speed_payload& request, spi_speed_status_payload& status);
+    /// I2C bus speed
+    OpStatus SetI2CSpeed(const i2c_speed_payload& request, i2c_speed_status_payload& status);
+    /// GPS UART baud rate, also switches the GPS module. The link is detected again after the command returns.
+    OpStatus SetUARTSpeed(const uart_speed_payload& request, uart_speed_status_payload& status);
+    /// @}
 
     // private:
     OpStatus WaitForResponse();
