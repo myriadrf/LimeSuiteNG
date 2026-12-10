@@ -1,6 +1,8 @@
 add_library(
     lms7002m
     STATIC lms7002m.c
+           vco_csw.c
+           vco_scan.c
            calibrations.c
            privates.c
            save_state.c

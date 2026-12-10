@@ -51,6 +51,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     const SDRDescriptor& GetDescriptor() const override;
 
     OpStatus Init() override;
+    OpStatus SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double frequency) override;
     OpStatus Reset() override;
     OpStatus GetGPSLock(GPS::Status* status) override;
 
@@ -194,6 +195,12 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     OpStatus LMSSetPath(TRXDir dir, uint8_t chan, uint8_t path);
     OpStatus LMS1_SetSampleRate(double f_Hz, uint8_t rxDecimation, uint8_t txInterpolation);
     static OpStatus LMS1_UpdateFPGAInterface(void* userData);
+    /// @brief Loads the LMS7002M VCO CSW prediction models stored in the EEPROM into the host's LMS7002M driver, only
+    /// on the first call after the device is opened or the models in the EEPROM were changed, so that opening the device
+    /// does not read the EEPROM. Models without a valid record keep the built-in defaults.
+    void LoadVCOCSWModels();
+    /// @brief Tells the M4 firmware and the host's model cache that the EEPROM region was written.
+    void OnEEPROMWritten(uint32_t address, size_t length);
 
     enum class ePathLMS1_Tx : uint8_t { NONE, BAND1, BAND2 };
 
@@ -215,6 +222,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     std::unique_ptr<LimeSDR_Micro_RFSOC> mRFSOC; ///< created on first GetRFSOC()
 
     bool mConfigInProgress;
+    bool mVCOCSWModelsLoadAttempted{ false };
 };
 
 } // namespace lime

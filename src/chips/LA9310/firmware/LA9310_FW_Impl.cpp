@@ -481,4 +481,33 @@ OpStatus LA9310_FW_Impl::GetOTPLockStatus(bool& locked)
     return OpStatus::Success;
 }
 
+OpStatus LA9310_FW_Impl::ReloadEEPROMData(uint32_t& vcoCswModels)
+{
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
+    volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
+    if (!desc)
+        return OpStatus::NotConnected;
+
+    desc->cmd = LIME_M4_EEPROM_RELOAD;
+    desc->status = LA9310_SW_CMD_STATUS_POSTED;
+
+    OpStatus status = WaitForResponse();
+    if (status == OpStatus::Error)
+        return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support reloading the EEPROM data");
+    if (status != OpStatus::Success)
+        return status;
+
+    eeprom_reload_payload response{};
+    ReadCommandData(*desc, response);
+    // lime_Result and OpStatus share values
+    const int32_t result = static_cast<int32_t>(response.result);
+    if (result != 0)
+        return ReportError(static_cast<OpStatus>(result), "LA9310 M4: failed to reload the EEPROM data");
+    vcoCswModels = response.vco_csw_models;
+    return OpStatus::Success;
+}
+
 } // namespace lime

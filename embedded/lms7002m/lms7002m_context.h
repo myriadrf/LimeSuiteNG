@@ -15,6 +15,8 @@ typedef struct lms7002m_context {
     // calibration save/restore scratch, per chip so contexts don't clobber each other
     uint16_t chip_state_0x0020;
     uint16_t chip_state_data[359]; // UPDATE IF THE SAVED RANGES CHANGE
+    struct lms7002m_vco_csw_model sx_csw_model[2][3]; ///< [SXR, SXT][VCOL, VCOM, VCOH]
+    struct lms7002m_vco_csw_model cgen_csw_model;
 } lms7002m_context;
 
 #ifdef __cplusplus

@@ -48,6 +48,12 @@ class LIME_API LA9310_FW_Impl : public LA9310
     /// @return OpStatus::NotSupported if the firmware does not implement the check.
     OpStatus GetOTPLockStatus(bool& locked);
 
+    /// @brief Makes the firmware read again the data it keeps from the EEPROM (LMS7002M VCO CSW models), call it after
+    /// changing that data in the EEPROM.
+    /// @param vcoCswModels Bit per lms7002m_vco_csw_model_id, set for the models the firmware loaded from the EEPROM.
+    /// @return OpStatus::NotSupported if the firmware does not implement the command.
+    OpStatus ReloadEEPROMData(uint32_t& vcoCswModels);
+
     // private:
     OpStatus WaitForResponse();
     /// @brief The M4 firmware's host command descriptor, null (and logs an error) if the firmware doesn't provide it.

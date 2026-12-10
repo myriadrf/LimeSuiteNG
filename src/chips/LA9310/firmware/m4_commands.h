@@ -41,8 +41,20 @@ enum M4_Command {
     LIME_M4_GPS_SEND,
     LIME_M4_PPSDO_GET_STATUS,
     LIME_M4_PPSDO_CONFIG,
-    LIME_M4_OTP_GET_LOCK_STATUS // probes the EEPROM identification page lock, takes a few hundred microseconds
+    LIME_M4_OTP_GET_LOCK_STATUS, // probes the EEPROM identification page lock, takes a few hundred microseconds
+    LIME_M4_EEPROM_RELOAD // rereads the data the firmware keeps from the EEPROM, after the host changed it. Takes ~40 ms
 };
+
+// EEPROM (M24512, 64 KiB) layout. The boot image starts at 0 and must end below the board data.
+// Board data:
+//   0xFC00 LMS7002M VCO CSW prediction models, all of them in one block with a single CRC, format defined by
+//          lms7002m_vco_csw_models_pack(). Models that are not stored, or all of them if the block is not valid (e.g.
+//          erased), select the built-in defaults.
+//   0xFFFE XO DAC value, 16 bits, host byte order
+#define LIMESDR_MICRO_EEPROM_BOARD_DATA_ADDRESS 0xFC00
+#define LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_ADDRESS 0xFC00
+#define LIMESDR_MICRO_EEPROM_VCO_CSW_MODELS_SIZE 370 // LMS7002M_VCO_CSW_MODELS_SIZE
+#define LIMESDR_MICRO_EEPROM_XO_DAC_ADDRESS 0xFFFE
 
 struct tx_dac_allowed_payload {
     uint64_t vspa_cmd;
@@ -129,6 +141,12 @@ struct gps_send_payload {
 struct otp_lock_status_payload {
     uint32_t result; // lime_Result
     uint32_t locked; // 1 if the OTP (EEPROM identification page) is permanently write protected, valid on success
+};
+
+// LIME_M4_EEPROM_RELOAD response
+struct eeprom_reload_payload {
+    uint32_t result; // lime_Result
+    uint32_t vco_csw_models; // bit per enum lms7002m_vco_csw_model_id: 1 loaded from the EEPROM, 0 built-in default
 };
 
 #endif
