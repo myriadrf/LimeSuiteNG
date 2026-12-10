@@ -223,6 +223,8 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
 
     bool mConfigInProgress;
     bool mVCOCSWModelsLoadAttempted{ false };
+    /// The M4 firmware tunes the synthesizers (LIME_M4_SET_FREQUENCY_SX), cleared when the firmware doesn't support it
+    bool mM4SetFrequencySX{ true };
 };
 
 } // namespace lime

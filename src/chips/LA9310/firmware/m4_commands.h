@@ -4,11 +4,13 @@
 #include "gps_data.h"
 
 enum M4_Command {
-    // 0 is no command, so that a cleared descriptor does nothing. 5..8 are free.
+    // 0 is no command, so that a cleared descriptor does nothing. 7..8 are free.
     LIME_M4_EEPROM_RELOAD = 1, // rereads the data the firmware keeps from the EEPROM, after the host changed it. Takes ~40 ms
     LIME_M4_SPI_SPEED = 2, // sets and reads the LMS7002M SPI speed and sample point, for testing; spi_speed_payload
     LIME_M4_I2C_SPEED = 3, // sets and reads the I2C bus speed, for testing; i2c_speed_payload
     LIME_M4_UART_SPEED = 4, // sets and reads the GPS UART baud rate, for testing; uart_speed_payload
+    LIME_M4_SET_FREQUENCY_SX = 5, // tunes an LMS7002M synthesizer (SXR/SXT) on the M4; sx_frequency_payload
+    LIME_M4_LMS7002M_POLL = 6, // writes LMS7002M registers, then records the changes of one, for testing; lms7002m_poll_payload
 
     LIME_M4_EMPTY = 9,
     LIME_M4_LMS64C_PACKET,
@@ -140,6 +142,60 @@ struct otp_lock_status_payload {
 struct eeprom_reload_payload {
     uint32_t result; // lime_Result
     uint32_t vco_csw_models; // bit per enum lms7002m_vco_csw_model_id: 1 loaded from the EEPROM, 0 built-in default
+};
+
+// LIME_M4_SET_FREQUENCY_SX request. Tunes the synthesizer to frequency_hz with lms7002m_set_frequency_sx() and the
+// firmware's VCO CSW models (from the EEPROM, or the built-in defaults), then enables the SX TDD mode if the other
+// synthesizer is within 20 Hz of the frequency and disables it otherwise, the same as the host's SetFrequency().
+// Uses the firmware's reference clock (LIME_M4_SET_REFERENCE_CLOCK_FREQUENCY). Restores the LMS7002M MAC.
+struct sx_frequency_payload {
+    uint32_t is_tx; // 0 SXR, 1 SXT
+    uint32_t reserved; // 0
+    uint64_t frequency_hz;
+};
+
+// LIME_M4_SET_FREQUENCY_SX response
+struct sx_frequency_status_payload {
+    uint32_t result; // lime_Result
+    uint32_t sel_vco; // SEL_VCO after tuning: 0 VCOL, 1 VCOM, 2 VCOH
+    uint32_t csw_vco; // CSW_VCO after tuning
+    uint32_t tdd; // 1 if the SX TDD mode got enabled
+    uint32_t tune_cycles; // M4 core clock cycles of the synthesizer tuning
+    uint32_t total_cycles; // M4 core clock cycles of the whole command, without the readback of this response
+    uint32_t core_clock_hz; // M4 core clock (half of the LA9310 platform clock)
+    uint32_t spi_frames; // LMS7002M SPI accesses of the tuning
+    uint32_t spi_cycles; // M4 core clock cycles spent in them
+    uint32_t sleep_cycles; // M4 core clock cycles spent in the driver's delays (settling times)
+};
+
+#define LMS7002M_POLL_MAX_WRITES 16
+#define LMS7002M_POLL_MAX_CHANGES 12
+#define LMS7002M_POLL_MAX_DURATION_US 10000
+
+// LIME_M4_LMS7002M_POLL request, for measuring settling times (e.g. the VCO comparators). Writes the frames back to
+// back, each with its own chip select, then reads poll_address continuously for duration_us. The firmware does nothing
+// else meanwhile.
+struct lms7002m_poll_payload {
+    uint32_t write_count; // at most LMS7002M_POLL_MAX_WRITES
+    uint32_t frames[LMS7002M_POLL_MAX_WRITES]; // LMS7002M SPI frames: bit 31 set (write), address 30:16, data 15:0
+    uint16_t poll_address;
+    uint16_t poll_mask; // bits of the polled register that are compared and recorded
+    uint32_t duration_us; // at most LMS7002M_POLL_MAX_DURATION_US
+};
+
+// LIME_M4_LMS7002M_POLL response. Times are M4 core clock cycles from the end of the last written frame (when the
+// shadowed registers take effect) to the end of the read.
+struct lms7002m_poll_status_payload {
+    uint32_t result; // lime_Result
+    uint32_t core_clock_hz;
+    uint32_t reads;
+    uint32_t changes; // number of reads with a value that differs from the previous read, also the ones not stored
+    uint32_t last_change_cycles; // time of the last change, 0 if none
+    uint32_t reserved;
+    struct {
+        uint32_t cycles;
+        uint32_t value; // masked
+    } sample[LMS7002M_POLL_MAX_CHANGES]; // the first read, then the first changes
 };
 
 // LIME_M4_SPI_SPEED, LIME_M4_I2C_SPEED and LIME_M4_UART_SPEED request field values

@@ -510,9 +510,9 @@ OpStatus LA9310_FW_Impl::ReloadEEPROMData(uint32_t& vcoCswModels)
     return OpStatus::Success;
 }
 
-// Runs a bus speed command, its response starts with the lime_Result
+// Runs a command whose response starts with the lime_Result
 template<class Request, class Response>
-static OpStatus RunBusSpeedCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char* bus, const Request& request, Response& response)
+static OpStatus RunResultCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char* name, const Request& request, Response& response)
 {
     // one command at a time, the descriptor is shared by every program that uses the device
     const LimePCIe::InterfaceClaim claim(*fw.pcie, PCIeInterface::Control);
@@ -530,7 +530,7 @@ static OpStatus RunBusSpeedCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char*
     // the firmware doesn't know the command
     OpStatus result = fw.WaitForResponse();
     if (result == OpStatus::Error && desc->status != LA9310_SW_CMD_STATUS_DONE)
-        return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support setting the %s speed", bus);
+        return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support the %s command", name);
     if (result != OpStatus::Success && result != OpStatus::Error)
         return result;
 
@@ -541,17 +541,61 @@ static OpStatus RunBusSpeedCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char*
 
 OpStatus LA9310_FW_Impl::SetSPISpeed(const spi_speed_payload& request, spi_speed_status_payload& status)
 {
-    return RunBusSpeedCommand(*this, LIME_M4_SPI_SPEED, "SPI", request, status);
+    return RunResultCommand(*this, LIME_M4_SPI_SPEED, "SPI speed", request, status);
 }
 
 OpStatus LA9310_FW_Impl::SetI2CSpeed(const i2c_speed_payload& request, i2c_speed_status_payload& status)
 {
-    return RunBusSpeedCommand(*this, LIME_M4_I2C_SPEED, "I2C", request, status);
+    return RunResultCommand(*this, LIME_M4_I2C_SPEED, "I2C speed", request, status);
 }
 
 OpStatus LA9310_FW_Impl::SetUARTSpeed(const uart_speed_payload& request, uart_speed_status_payload& status)
 {
-    return RunBusSpeedCommand(*this, LIME_M4_UART_SPEED, "UART", request, status);
+    return RunResultCommand(*this, LIME_M4_UART_SPEED, "UART speed", request, status);
+}
+
+OpStatus LA9310_FW_Impl::SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_frequency_status_payload* status)
+{
+    // one command at a time, the descriptor is shared by every program that uses the device
+    const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
+    if (!claim)
+        return OpStatus::NotConnected;
+    volatile la9310_sw_cmd_desc* desc = CommandDescriptor();
+    if (!desc)
+        return OpStatus::NotConnected;
+
+    const sx_frequency_payload request{ isTx ? 1u : 0u, 0, frequency_hz };
+    WriteCommandData(*desc, request);
+    desc->cmd = LIME_M4_SET_FREQUENCY_SX;
+    desc->status = LA9310_SW_CMD_STATUS_POSTED;
+
+    // WaitForResponse() also reports a done command with a failed result as an error, only an error status means
+    // the firmware doesn't know the command
+    OpStatus result = WaitForResponse();
+    if (result == OpStatus::Error && desc->status != LA9310_SW_CMD_STATUS_DONE)
+        return OpStatus::NotSupported; // the caller falls back to tuning from the host, no error report
+    if (result != OpStatus::Success && result != OpStatus::Error)
+        return result;
+
+    sx_frequency_status_payload response{};
+    ReadCommandData(*desc, response);
+    if (status)
+        *status = response;
+    // lime_Result and OpStatus share values
+    const int32_t lime_result = static_cast<int32_t>(response.result);
+    if (lime_result != 0)
+        return ReportError(static_cast<OpStatus>(lime_result),
+            "LA9310 M4: failed to set %s LO to %llu Hz",
+            isTx ? "Tx" : "Rx",
+            static_cast<unsigned long long>(frequency_hz));
+    return OpStatus::Success;
+}
+
+OpStatus LA9310_FW_Impl::LMS7002MPoll(const lms7002m_poll_payload& request, lms7002m_poll_status_payload& status)
+{
+    static_assert(sizeof(lms7002m_poll_payload) <= sizeof(la9310_sw_cmd_desc::data));
+    static_assert(sizeof(lms7002m_poll_status_payload) <= sizeof(la9310_sw_cmd_desc::data));
+    return RunResultCommand(*this, LIME_M4_LMS7002M_POLL, "LMS7002M poll", request, status);
 }
 
 } // namespace lime
