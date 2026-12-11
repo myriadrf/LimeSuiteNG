@@ -4,6 +4,7 @@
 #include <thread>
 #include <cassert>
 #include <cinttypes>
+#include <mutex>
 
 #ifdef __GNUC__
     #ifdef __GNUC__
@@ -25,6 +26,13 @@ namespace lime {
 
 static libusb_context* gContextLibUsb{ nullptr };
 static std::atomic<int> activeUSBconnections{ 0 };
+
+// The libusb event thread is needed only to complete asynchronous transfers (data streaming).
+// Synchronous transfers handle libusb events themselves, so the thread runs only while
+// asynchronous transfer contexts exist.
+static std::mutex gEventThreadMutex;
+static int gAsyncContextCount{ 0 };
+static std::atomic<bool> gEventThreadRun{ false };
 static std::thread gUSBProcessingThread; // single thread for processing USB callbacks
 
 static void HandleLibusbEvents(libusb_context* context)
@@ -33,12 +41,40 @@ static void HandleLibusbEvents(libusb_context* context)
     tv.tv_sec = 0;
     tv.tv_usec = 100000;
 
-    while (activeUSBconnections > 0)
+    while (gEventThreadRun)
     {
         int returnCode = libusb_handle_events_timeout_completed(context, &tv, nullptr);
         if (returnCode != 0)
             lime::error("libusb_handle_events: %s", libusb_strerror(static_cast<libusb_error>(returnCode)));
     }
+}
+
+static void AsyncContextRefCountIncrement()
+{
+    std::lock_guard<std::mutex> lock(gEventThreadMutex);
+    if (++gAsyncContextCount != 1 || !gContextLibUsb)
+        return;
+
+    gEventThreadRun = true;
+    gUSBProcessingThread = std::thread(HandleLibusbEvents, gContextLibUsb);
+    SetOSThreadPriority(ThreadPriority::HIGHEST, ThreadPolicy::REALTIME, &gUSBProcessingThread);
+#ifdef __linux__
+    char threadName[16] = "limeUSB"; // limited to 16 chars, including null byte.
+    pthread_setname_np(gUSBProcessingThread.native_handle(), threadName);
+#endif
+}
+
+static void AsyncContextRefCountDecrement()
+{
+    std::lock_guard<std::mutex> lock(gEventThreadMutex);
+    if (--gAsyncContextCount != 0 || !gUSBProcessingThread.joinable())
+        return;
+
+    gEventThreadRun = false;
+#if defined(LIBUSB_API_VERSION) && (LIBUSB_API_VERSION >= 0x01000105)
+    libusb_interrupt_event_handler(gContextLibUsb); // wake the thread instead of waiting out its poll timeout
+#endif
+    gUSBProcessingThread.join();
 }
 
 static int SessionRefCountIncrement()
@@ -55,24 +91,14 @@ static int SessionRefCountIncrement()
             LIBUSB_OPTION_LOG_LEVEL,
             LIBUSB_LOG_LEVEL_INFO); // Set verbosity level to info, as suggested in the documentation
 #endif
-        if (gContextLibUsb)
-        {
-            gUSBProcessingThread = std::thread(HandleLibusbEvents, gContextLibUsb);
-            SetOSThreadPriority(ThreadPriority::HIGHEST, ThreadPolicy::REALTIME, &gUSBProcessingThread);
-#ifdef __linux__
-            char threadName[16] = "limeUSB"; // limited to 16 chars, including null byte.
-            pthread_setname_np(gUSBProcessingThread.native_handle(), threadName);
-#endif
-        }
     }
     return activeUSBconnections;
 }
 
 static int SessionRefCountDecrement()
 {
-    if (--activeUSBconnections == 0 && gUSBProcessingThread.joinable())
+    if (--activeUSBconnections == 0 && gContextLibUsb)
     {
-        gUSBProcessingThread.join();
         libusb_exit(gContextLibUsb);
         gContextLibUsb = nullptr;
     }
@@ -368,6 +394,7 @@ int32_t UnixUsb::ControlTransfer(
 
 void* UnixUsb::AllocateAsyncContext()
 {
+    AsyncContextRefCountIncrement();
     return new AsyncContext();
 }
 
@@ -425,6 +452,7 @@ void UnixUsb::FreeAsyncContext(void* context)
     assert(context);
     AsyncContext* xfer = reinterpret_cast<AsyncContext*>(context);
     delete xfer;
+    AsyncContextRefCountDecrement();
 }
 
 OpStatus UnixUsb::ClaimInterface(int32_t interface_number)
