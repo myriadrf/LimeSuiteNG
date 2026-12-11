@@ -11,7 +11,9 @@ namespace LMS7002MCSR_Data {
 /// @brief The structure defining an LMS7002M chip register.
 struct CSRegister : public lime::Register {
     constexpr CSRegister()
-        : CSRegister(0, 0, 0, 0, 0, 0){};
+        : CSRegister(0, 0, 0, 0, 0, 0)
+    {
+    }
 
     /// @copydoc lime::Register::Register(uint16_t,uint8_t,uint8_t)
     /// @param defaultValue The default value of the register.
@@ -21,7 +23,9 @@ struct CSRegister : public lime::Register {
         : lime::Register(address, msb, lsb)
         , defaultValue(defaultValue)
         , name(name)
-        , tooltip(tooltip){};
+        , tooltip(tooltip)
+    {
+    }
 
     uint16_t defaultValue; ///< The default value of the parameter.
     const char* name; ///< The name of the parameter.

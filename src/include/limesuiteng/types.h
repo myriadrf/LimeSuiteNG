@@ -56,7 +56,9 @@ template<class T> struct Range {
     constexpr Range(T min = 0, T max = 0, T step = 1)
         : min(min)
         , max(max)
-        , step(step){};
+        , step(step)
+    {
+    }
     T min; ///< The minimum value of the range
     T max; ///< The maximum value of the range
     T step; ///< The step of the range (or 0.0 for any step)

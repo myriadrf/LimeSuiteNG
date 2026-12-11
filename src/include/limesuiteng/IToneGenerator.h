@@ -8,7 +8,7 @@ namespace lime {
 class IToneGenerator
 {
   public:
-    virtual ~IToneGenerator(){};
+    virtual ~IToneGenerator() {}
 
     virtual OpStatus Enabled(bool enabled) = 0;
 

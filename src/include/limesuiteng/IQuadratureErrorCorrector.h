@@ -9,7 +9,7 @@ namespace lime {
 class IQuadratureErrorCorrector
 {
   public:
-    virtual ~IQuadratureErrorCorrector(){};
+    virtual ~IQuadratureErrorCorrector() {}
 
     /// @brief Enables or bypasses both the gain and the phase correction.
     virtual OpStatus Enabled(bool enable) = 0;

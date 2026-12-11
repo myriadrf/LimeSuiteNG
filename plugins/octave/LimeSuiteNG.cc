@@ -625,7 +625,7 @@ void FreeResources()
 class ResourceDeallocator
 {
 public:
-    ResourceDeallocator() {};
+    ResourceDeallocator() {}
     ~ResourceDeallocator()
     {
         FreeResources();

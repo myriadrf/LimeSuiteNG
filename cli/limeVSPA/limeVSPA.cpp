@@ -47,10 +47,9 @@ typedef enum {
 
 #define QUOTE(name) #name
 
-#define KeyValue(prefix, value) \
-    { \
-        prefix##value, "\"" QUOTE(value) "\"" \
-    }
+// clang-format off: clang-format 18.1.3 and 18.1.8 lay out this macro differently
+#define KeyValue(prefix, value) { prefix##value, "\"" QUOTE(value) "\"" }
+// clang-format on
 
 using namespace std;
 using namespace lime;

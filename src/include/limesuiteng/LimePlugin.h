@@ -15,7 +15,7 @@
 class LIME_API LimeSettingsProvider
 {
   public:
-    virtual ~LimeSettingsProvider(){};
+    virtual ~LimeSettingsProvider() {}
 
     /// @brief Gets the given parameter as a string.
     /// @param dest The variable to store the result to.

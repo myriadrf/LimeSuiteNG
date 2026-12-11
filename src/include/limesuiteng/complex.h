@@ -26,7 +26,9 @@ struct complex12_t : public complex16_t {
     /// @param real The I (real) component of the number.
     /// @param imag The Q (imaginary) component of the number.
     constexpr complex12_t(int16_t real, int16_t imag)
-        : complex16_t(real, imag){};
+        : complex16_t(real, imag)
+    {
+    }
 };
 static_assert(std::is_trivially_copyable<complex12_t>::value == true, "complex12_t is not trivially copyable");
 

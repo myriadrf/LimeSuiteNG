@@ -14,7 +14,7 @@ namespace lime {
 class LIME_API PPSDO
 {
   public:
-    virtual ~PPSDO(){};
+    virtual ~PPSDO() {}
 
     struct Config {
         /// Frequency of the clock counted between PPS pulses, in Hz.
