@@ -68,8 +68,30 @@ bool FuzzyHandleMatch(const DeviceHandle& handle, const std::string_view text)
     return false;
 }
 
+// The argument as a handle, a bare argument (e.g. "/dev/limepcie0") taken as the address
+static DeviceHandle AddressHint(const std::string_view hintArguments)
+{
+    DeviceHandle hint(std::string{ hintArguments });
+    if (hint.addr.empty() && hint.media.empty() && hint.serial.empty())
+    {
+        hint.addr = hint.name;
+        hint.name.clear();
+    }
+    return hint;
+}
+
 static SDRDevice* ConnectUsingNameHint(const std::string_view hintArguments)
 {
+    // An address that a registry entry recognizes on its own is connected to without enumerating the devices
+    const DeviceHandle addressHint = AddressHint(hintArguments);
+    if (!addressHint.addr.empty() && !DeviceRegistry::identify(addressHint).empty())
+    {
+        SDRDevice* device = DeviceRegistry::makeDevice(addressHint);
+        if (!device)
+            std::cerr << "Failed to connect to: "sv << addressHint.Serialize() << std::endl;
+        return device;
+    }
+
     auto handles = DeviceRegistry::enumerate();
     if (handles.empty())
     {

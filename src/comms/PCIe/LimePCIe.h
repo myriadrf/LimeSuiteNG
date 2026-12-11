@@ -110,8 +110,23 @@ class LIME_API LimePCIe
         LA9310 = 2, ///< LA9310 based boards.
     };
 
+    /// @brief A device node of the limepcie driver and what sysfs tells about it, without opening it.
+    struct DeviceNode {
+        std::string path; ///< The device node, /dev/limepcie<N>.
+        Backend backend{ Backend::Unknown }; ///< The backend that serves it (sysfs attribute "backend").
+        uint16_t vendorId{ 0 }; ///< The PCI vendor ID of the device.
+        uint16_t deviceId{ 0 }; ///< The PCI device ID of the device.
+    };
+
     /// @brief Gets the device nodes (/dev/limepcie<N>) of the limepcie driver's devices served by the given backend.
     static std::vector<std::string> GetPCIeDeviceList(Backend backend);
+    /// @brief Gets every device node of the limepcie driver, sorted by path, read from sysfs only.
+    static std::vector<DeviceNode> GetDeviceNodes();
+    /// @brief Looks up a single device node from sysfs only.
+    /// @param path The node, either its path (/dev/limepcie<N>) or its bare name (limepcie<N>).
+    /// @param node Receives the node's description, with path set to the full path.
+    /// @return True if the limepcie driver has such a node.
+    static bool GetDeviceNode(const std::string& path, DeviceNode& node);
 
     LimePCIe();
     virtual ~LimePCIe();

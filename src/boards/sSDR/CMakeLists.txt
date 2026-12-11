@@ -1,1 +1,4 @@
-target_sources(limesuiteng PRIVATE sSDR.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE sSDR.cpp
+            DeviceFactorySSDR.cpp)

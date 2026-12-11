@@ -40,7 +40,20 @@ class LIME_API DeviceRegistry
     static std::vector<DeviceHandle> enumerate(const DeviceHandle& hint);
 
     /*!
+     * Identify the device at the hint's address without communicating with it,
+     * using only what the operating system tells about it (such as the vendor and product IDs
+     * of a /dev node), and without enumerating any other device.
+     * Fields that are only known by communicating with the device (such as the serial number,
+     * or the name of a device that has to be probed) are left empty.
+     * \param hint A connection handle with the addr field filled-in, e.g. "addr=/dev/limepcie0"
+     * \return The handles of the registry entries that serve the device (at most one), empty if none
+     */
+    static std::vector<DeviceHandle> identify(const DeviceHandle& hint);
+
+    /*!
      * Create a connection from an identifying handle.
+     * If an entry identifies the device at handle.addr (see identify()), the connection is made
+     * by that entry alone, otherwise the handle is used as a hint to enumerate the devices.
      * Returns a null pointer when no factories are available.
      * \param handle A connection handle with fields filled-in
      * \return A pointer to a connection instance (or null)
@@ -95,6 +108,24 @@ class LIME_API DeviceRegistryEntry
      * \return A list of handles which can be used to make a connection.
      */
     virtual std::vector<DeviceHandle> enumerate(const DeviceHandle& hint) = 0;
+
+    /*!
+     * Identify the device at hint.addr without communicating with it.
+     * Entries for boards that the operating system can tell apart (by their own vendor and
+     * product IDs) return the board's handle, so it can be made without an enumeration.
+     * Entries that have to probe a device return a handle for it as well, with the fields that
+     * need probing left empty, so that the registry asks only this entry to enumerate it.
+     * Only hint.addr is matched, the registry compares the rest of the hint.
+     * The default implementation identifies nothing.
+     * \param hint A connection handle with the addr field filled-in.
+     * \return The handles of the device at hint.addr if this entry serves it, empty otherwise.
+     */
+    virtual std::vector<DeviceHandle> identify(const DeviceHandle& hint);
+
+    /*!
+     * \return The name this entry was registered with.
+     */
+    const std::string& name() const { return _name; }
 
     /*!
      * A factory function creates a SDRDevice from a device handle.

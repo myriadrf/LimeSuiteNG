@@ -14,8 +14,8 @@ target_sources(
 if(LIMESUITENG_PCIE)
     target_sources(
         limesuiteng
-        PRIVATE DeviceFactoryPCIe.cpp
-                DeviceFactoryLA9310.cpp)
+        PRIVATE PCIeBoardFactory.cpp
+                DeviceFactoryPCIe.cpp)
     add_subdirectory(LimeSDR_X3)
     add_subdirectory(LimeSDR_XTRX)
     add_subdirectory(MMX8)
@@ -23,9 +23,12 @@ if(LIMESUITENG_PCIE)
     add_subdirectory(sSDR)
 endif()
 
+if(LIMESUITENG_USB_FX3 OR LIMESUITENG_USB_FTDI)
+    target_sources(limesuiteng PRIVATE USBDeviceFactory.cpp)
+endif()
+
 if(LIMESUITENG_USB_FX3)
     add_subdirectory(LimeSDR)
-    target_sources(limesuiteng PRIVATE DeviceFactoryFX3.cpp)
 endif()
 
 if(LIMESUITENG_USB_FTDI)

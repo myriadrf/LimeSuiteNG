@@ -4,16 +4,24 @@
 #cmakedefine01 LIMESUITENG_PCIE
 #cmakedefine01 LIMESUITENG_shiva
 
-void __loadFX3();
+// Board specific factories identify their boards by IDs that the system exposes without communicating with the
+// device (PCI or USB vendor and product IDs). The probing factories take the devices whose IDs several boards
+// share, and ask them which board they are.
+void __loadLimeSDR();
 void __loadFTDI();
-void __loadDeviceFactoryPCIe();
+void __loadLimeSDR_XTRX();
+void __loadLimeSDR_X3();
+void __loadLimeSDR_MMX8();
+void __loadsSDR();
+void __loadLimeSDR_Micro();
+void __loadDeviceFactoryLitePCIe();
 void __loadDeviceFactoryLA9310();
 void __loadDeviceFactoryPCIe_shiva();
 
 void __loadBoardSupport()
 {
 #if LIMESUITENG_USB_FX3
-    __loadFX3();
+    __loadLimeSDR();
 #endif
 
 #if LIMESUITENG_USB_FTDI
@@ -21,7 +29,12 @@ void __loadBoardSupport()
 #endif
 
 #if LIMESUITENG_PCIE
-    __loadDeviceFactoryPCIe();
+    __loadLimeSDR_XTRX();
+    __loadLimeSDR_X3();
+    __loadLimeSDR_MMX8();
+    __loadsSDR();
+    __loadLimeSDR_Micro();
+    __loadDeviceFactoryLitePCIe();
     __loadDeviceFactoryLA9310();
 #endif
 }

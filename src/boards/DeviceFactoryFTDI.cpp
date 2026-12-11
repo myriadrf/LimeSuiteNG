@@ -19,41 +19,12 @@ void __loadFTDI(void) // TODO: fixme replace with LoadLibrary/dlopen
     static DeviceFactoryFTDI FTDISupport; // Self register on initialization
 }
 
-// Device identifier vendor ID and product ID pairs.
-static const std::set<IUSB::VendorProductId> ids{ { 0x0403, 0x601F } };
+// The FTDI FT601 vendor ID and product ID, which the LimeSDR Mini (v1, v2) and the LimeNET Micro share.
+static const std::set<IUSB::VendorProductId> ftdiIds{ { 0x0403, 0x601F } };
 
 DeviceFactoryFTDI::DeviceFactoryFTDI()
-    : DeviceRegistryEntry("FTDI"s)
+    : USBDeviceFactory("FTDI"s, ftdiIds, [] { return std::make_unique<FT601>(); })
 {
-}
-
-std::vector<DeviceHandle> DeviceFactoryFTDI::enumerate(const DeviceHandle& hint)
-{
-    std::vector<DeviceHandle> handles;
-    if (!hint.media.empty() && hint.media.find("USB"sv) == std::string::npos)
-        return handles;
-
-    FT601 usb;
-    std::vector<USBDescriptor> deviceList = usb.enumerateDevices(ids);
-
-    if (deviceList.empty())
-        return handles;
-
-    for (auto& dev : deviceList)
-    {
-        if (ids.find({ dev.vid, dev.pid }) == ids.end())
-            continue;
-        DeviceHandle handle;
-        handle.name = dev.product;
-        handle.serial = dev.serial;
-        handle.addr = intToHex(dev.vid) + ':' + intToHex(dev.pid);
-        handle.media = ToString(dev.speed);
-
-        if (handle.IsEqualIgnoringEmpty(hint))
-            handles.push_back(handle);
-    }
-
-    return handles;
 }
 
 static SDRDevice* make_LimeSDR_Mini(const DeviceHandle& handle, uint16_t vid, uint16_t pid)
@@ -106,21 +77,13 @@ static SDRDevice* make_LimeNET_Micro(const DeviceHandle& handle, uint16_t vid, u
 
 SDRDevice* DeviceFactoryFTDI::make(const DeviceHandle& handle)
 {
-    const auto splitPos = handle.addr.find(':');
-
-    uint16_t vid = 0;
-    uint16_t pid = 0;
-
-    if (splitPos != std::string::npos)
-    {
-        vid = std::stoi(handle.addr.substr(0, splitPos), nullptr, 16);
-        pid = std::stoi(handle.addr.substr(splitPos + 1), nullptr, 16);
-    }
-
-    if (ids.find({ vid, pid }) == ids.end())
+    IUSB::VendorProductId id{};
+    if (!GetIds(handle, id))
         return nullptr;
+    const uint16_t vid = id.vendorId;
+    const uint16_t pid = id.productId;
 
-    // read info what kind of board it is
+    // The boards share the USB IDs, ask the board what it is
     LMS64CProtocol::FirmwareInfo fw{};
     {
         auto usbComms = std::make_shared<FT601>();

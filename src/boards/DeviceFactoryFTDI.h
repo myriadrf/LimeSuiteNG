@@ -2,18 +2,18 @@
 
 #include <cstdint>
 
-#include "limesuiteng/DeviceRegistry.h"
+#include "USBDeviceFactory.h"
 
 namespace lime {
 
 class DeviceHandle;
 
-/** @brief A class for LimeSDR Mini device registry entry. */
-class DeviceFactoryFTDI : public DeviceRegistryEntry
+/** @brief The registry entry for the FTDI FT601 based boards (LimeSDR Mini, LimeNET Micro). They share the USB
+    vendor and product IDs, so the device is asked which board it is (GET_INFO) before it's made. */
+class DeviceFactoryFTDI : public USBDeviceFactory
 {
   public:
     DeviceFactoryFTDI();
-    std::vector<DeviceHandle> enumerate(const DeviceHandle& hint) override;
     SDRDevice* make(const DeviceHandle& handle) override;
 };
 

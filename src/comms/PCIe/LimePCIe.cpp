@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <cinttypes>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <string_view>
 #include <thread>
 
 #ifdef __unix__
@@ -50,20 +52,73 @@ static const char* BackendName(LimePCIe::Backend backend)
     }
 }
 
-std::vector<std::string> LimePCIe::GetPCIeDeviceList(Backend backend)
+static constexpr std::string_view sysfsClass = "/sys/class/limepcie";
+
+static LimePCIe::Backend BackendFromName(const std::string& name)
+{
+    for (auto backend : { LimePCIe::Backend::LitePCIe, LimePCIe::Backend::LA9310 })
+        if (name == BackendName(backend))
+            return backend;
+    return LimePCIe::Backend::Unknown;
+}
+
+// Reads a PCI ID attribute of the PCI device, such as "0x2058"
+static uint16_t ReadPCIId(const std::filesystem::path& attribute)
+{
+    std::ifstream file(attribute);
+    std::string text;
+    if (!(file >> text))
+        return 0;
+    return static_cast<uint16_t>(std::strtoul(text.c_str(), nullptr, 16));
+}
+
+// Reads the description of /sys/class/limepcie/<name>, false if the node does not exist
+static bool ReadDeviceNode(const std::string& name, LimePCIe::DeviceNode& node)
+{
+    const std::filesystem::path sysfsNode = std::filesystem::path(sysfsClass) / name;
+    std::ifstream backendAttribute(sysfsNode / "backend");
+    std::string backendName;
+    if (!(backendAttribute >> backendName))
+        return false;
+    node.path = "/dev/"s + name;
+    node.backend = BackendFromName(backendName);
+    // "device" links to the PCI device, the parent of the node
+    node.vendorId = ReadPCIId(sysfsNode / "device" / "vendor");
+    node.deviceId = ReadPCIId(sysfsNode / "device" / "device");
+    return true;
+}
+
+std::vector<LimePCIe::DeviceNode> LimePCIe::GetDeviceNodes()
 {
     // Every device has a single node, /dev/limepcie<N>, its sysfs attribute "backend" tells which backend serves it
-    std::vector<std::string> devices;
+    std::vector<DeviceNode> nodes;
     std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator("/sys/class/limepcie", ec))
+    for (const auto& entry : std::filesystem::directory_iterator(sysfsClass, ec))
     {
-        std::ifstream backendAttribute(entry.path() / "backend");
-        std::string backendName;
-        if (!(backendAttribute >> backendName) || backendName != BackendName(backend))
-            continue;
-        devices.push_back("/dev/"s + entry.path().filename().string());
+        DeviceNode node;
+        if (ReadDeviceNode(entry.path().filename().string(), node))
+            nodes.push_back(node);
     }
-    std::sort(devices.begin(), devices.end());
+    std::sort(nodes.begin(), nodes.end(), [](const DeviceNode& a, const DeviceNode& b) { return a.path < b.path; });
+    return nodes;
+}
+
+bool LimePCIe::GetDeviceNode(const std::string& path, DeviceNode& node)
+{
+    const std::filesystem::path nodePath(path);
+    const std::string name = nodePath.filename().string();
+    // Accept /dev/limepcie<N> and limepcie<N>, nothing else names the node
+    if (name.empty() || (nodePath != name && nodePath != "/dev/"s + name))
+        return false;
+    return ReadDeviceNode(name, node);
+}
+
+std::vector<std::string> LimePCIe::GetPCIeDeviceList(Backend backend)
+{
+    std::vector<std::string> devices;
+    for (const DeviceNode& node : GetDeviceNodes())
+        if (node.backend == backend)
+            devices.push_back(node.path);
     return devices;
 }
 
