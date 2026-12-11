@@ -89,6 +89,17 @@ static OpStatus ReadFirmwareInfo(LimePCIe::Backend backend, const std::string& p
     }
 }
 
+OpStatus lime::ReadPCIeFirmwareInfo(LimePCIe::Backend backend, const std::string& path, PCIeProbeResult& result)
+{
+    LMS64CProtocol::FirmwareInfo fw{};
+    const OpStatus status = ReadFirmwareInfo(backend, path, fw);
+    if (status != OpStatus::Success)
+        return status;
+    result.boardId = static_cast<eLMS_DEV>(fw.deviceId);
+    result.serial = intToHex(fw.boardSerialNumber);
+    return OpStatus::Success;
+}
+
 /// The hint without the fields that are only known by communicating with the device.
 static DeviceHandle WithoutProbedFields(const DeviceHandle& hint, bool nameIsProbed)
 {
@@ -180,10 +191,10 @@ SDRDevice* PCIeBoardFactory::make(const DeviceHandle& handle)
 /*******************************************************************
  * PCIeProbingFactory
  ******************************************************************/
-PCIeProbingFactory::PCIeProbingFactory(const std::string& registryName, LimePCIe::Backend backend, eLMS_DEV fallbackBoardId)
+PCIeProbingFactory::PCIeProbingFactory(const std::string& registryName, LimePCIe::Backend backend, PCIeProbe probe)
     : DeviceRegistryEntry(registryName)
     , backend(backend)
-    , fallbackBoardId(fallbackBoardId)
+    , probe(std::move(probe))
 {
 }
 
@@ -194,28 +205,28 @@ bool PCIeProbingFactory::Serves(const LimePCIe::DeviceNode& node) const
 
 std::shared_ptr<const PCIeBoardDescriptor> PCIeProbingFactory::Probe(const std::string& path, DeviceHandle& handle) const
 {
-    LMS64CProtocol::FirmwareInfo fw{};
-    const OpStatus status = ReadFirmwareInfo(backend, path, fw);
-
-    std::shared_ptr<const PCIeBoardDescriptor> board;
-    if (status == OpStatus::Success)
+    PCIeProbeResult result;
+    const OpStatus status = probe(path, result);
+    if (status != OpStatus::Success)
     {
-        handle.serial = intToHex(fw.boardSerialNumber);
-        board = FindBoard(backend, static_cast<eLMS_DEV>(fw.deviceId));
-        if (!board)
-            lime::warning("%s: %s reports an unsupported device ID (%i)", name().c_str(), path.c_str(), fw.deviceId);
-    }
-    else if (fallbackBoardId != LMS_DEV_UNKNOWN)
-    {
-        board = FindBoard(backend, fallbackBoardId);
-        lime::debug(
-            "%s: %s did not identify itself, assuming %s", name().c_str(), path.c_str(), board ? board->name.c_str() : "nothing");
-    }
-    else
         lime::warning("%s: failed to identify %s (%s)", name().c_str(), path.c_str(), ToString(status).c_str());
+        return nullptr;
+    }
 
-    if (board)
-        handle.name = board->name;
+    if (result.boardId == LMS_DEV_UNKNOWN)
+    {
+        lime::warning("%s: %s could not be identified", name().c_str(), path.c_str());
+        return nullptr;
+    }
+
+    const auto board = FindBoard(backend, result.boardId);
+    if (!board)
+    {
+        lime::warning("%s: %s is an unsupported board (device ID %i)", name().c_str(), path.c_str(), result.boardId);
+        return nullptr;
+    }
+    handle.name = board->name;
+    handle.serial = result.serial;
     return board;
 }
 

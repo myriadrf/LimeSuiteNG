@@ -59,17 +59,26 @@ class PCIeBoardFactory : public DeviceRegistryEntry
     const PCIeBoardDescriptor board;
 };
 
+/// @brief What a probe found out about a device.
+struct PCIeProbeResult {
+    eLMS_DEV boardId{ LMS_DEV_UNKNOWN }; ///< The board, LMS_DEV_UNKNOWN if it can't be told.
+    std::string serial; ///< The serial number, empty if unknown.
+};
+
+/// @brief Asks the device at a limepcie node which board it is.
+using PCIeProbe = std::function<OpStatus(const std::string& path, PCIeProbeResult& result)>;
+
 /// @brief The registry entry for the devices of a limepcie backend that have a generic PCI ID (one that no
 /// PCIeBoardFactory claims, e.g. the FPGA or SoC vendor's default). Which board it is can only be found by
-/// asking the device (GET_INFO), then the registered board with that ID makes it.
+/// asking the device, then the registered board with that ID makes it. Devices that the probe can't identify
+/// are skipped.
 class PCIeProbingFactory : public DeviceRegistryEntry
 {
   public:
     /// @param registryName The unique name of the registry entry.
     /// @param backend The backend whose devices to probe.
-    /// @param fallbackBoardId The board to assume if the device does not answer (e.g. its firmware is not
-    /// loaded yet), LMS_DEV_UNKNOWN to skip such devices.
-    PCIeProbingFactory(const std::string& registryName, LimePCIe::Backend backend, eLMS_DEV fallbackBoardId = LMS_DEV_UNKNOWN);
+    /// @param probe Identifies a device of the backend.
+    PCIeProbingFactory(const std::string& registryName, LimePCIe::Backend backend, PCIeProbe probe);
 
     std::vector<DeviceHandle> enumerate(const DeviceHandle& hint) override;
     std::vector<DeviceHandle> identify(const DeviceHandle& hint) override;
@@ -81,8 +90,12 @@ class PCIeProbingFactory : public DeviceRegistryEntry
     std::shared_ptr<const PCIeBoardDescriptor> Probe(const std::string& path, DeviceHandle& handle) const;
 
     const LimePCIe::Backend backend;
-    const eLMS_DEV fallbackBoardId;
+    const PCIeProbe probe;
 };
+
+/// @brief Asks the firmware of the device at a limepcie node for its GET_INFO (board ID and serial number).
+/// An LA9310 answers only while its M4 firmware runs.
+OpStatus ReadPCIeFirmwareInfo(LimePCIe::Backend backend, const std::string& path, PCIeProbeResult& result);
 
 /// @brief Opens a limepcie device node for a board's make function.
 /// @return The opened port, null (with an error reported) on failure.

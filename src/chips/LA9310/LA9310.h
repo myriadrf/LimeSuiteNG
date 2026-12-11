@@ -76,7 +76,12 @@ class LIME_API LA9310
     ~LA9310();
 
     void GetADCDACRates(uint8_t* adc_rate_mask, uint8_t* dac_rate_mask);
+    /// @brief Whether an M4 firmware has completed the boot handshake (scratch register LA9310_BOOT_HSHAKE_SCRATCH_REG).
     bool IsM4CoreProgrammed();
+    /// @brief Whether RCW has completed. The M4 firmware completes it in its reset handshake, when the platform
+    /// switches from the PCIe clock, so a firmware has run (and may still run) if it's complete. The VSPA must not
+    /// be accessed until then.
+    bool IsRCWComplete() const { return IsClockEnabled(); }
 
     /// @brief Boots the Arm M4 core, which has to be waiting for a firmware image.
     OpStatus LoadM4Firmware(std::span<const char> firmware);
