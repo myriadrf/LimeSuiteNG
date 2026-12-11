@@ -140,6 +140,33 @@ template<class T> class PacketsFIFO
     }
 
     ///---------------------------------------------------------------------------
+    /// @brief Pops an element from the queue, waiting for one until the timeout expires or abort becomes true.
+    /// @param element The returned element.
+    /// @param timeout The longest time to wait for.
+    /// @param abort Stops the wait when it becomes true. Call wakeReader() after setting it.
+    /// @return True when succeeded, false when the queue is empty.
+    bool pop(T* element, std::chrono::microseconds timeout, const std::atomic<bool>& abort)
+    {
+        std::unique_lock<std::mutex> lk(mwr);
+        if (!canRead.wait_for(lk, timeout, [&] { return !empty() || abort.load(std::memory_order_relaxed); }) || empty())
+            return false;
+
+        const std::size_t readPosition = m_readPosition.load();
+        *element = (m_ringBuffer[readPosition]);
+        m_readPosition.store(getPositionAfter(readPosition));
+        canWrite.notify_one();
+        return true;
+    }
+
+    ///---------------------------------------------------------------------------
+    /// @brief Wakes a reader waiting in pop(), so that it rechecks its abort flag.
+    void wakeReader()
+    {
+        std::lock_guard<std::mutex> lk(mwr);
+        canRead.notify_all();
+    }
+
+    ///---------------------------------------------------------------------------
     /// @brief Clears the content from the queue.
     void clear() noexcept
     {

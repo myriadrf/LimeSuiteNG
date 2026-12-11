@@ -345,6 +345,8 @@ void TRXLooper::Stop()
     if (mTx.stage.load(std::memory_order_relaxed) != Stream::ReadyStage::Disabled)
     {
         mTx.terminate.store(true, std::memory_order_relaxed);
+        if (mTx.fifo)
+            mTx.fifo->wakeReader(); // the Tx loop may be waiting for samples
         lime::debug("TRXLooper: wait for Tx loop end."s);
         {
             std::unique_lock lck{ mTx.mutex };
@@ -1356,7 +1358,7 @@ void TRXLooper::TransmitPacketsLoop()
         {
             if (!srcPkt)
             {
-                if (!fifo->pop(&srcPkt, true, chrono::microseconds(100000)))
+                if (!fifo->pop(&srcPkt, chrono::microseconds(100000), mTx.terminate))
                 {
                     std::this_thread::yield();
                     break;
@@ -1525,6 +1527,8 @@ void TRXLooper::TxTeardown()
         }
 
         mTx.terminate.store(true, std::memory_order_relaxed);
+        if (mTx.fifo)
+            mTx.fifo->wakeReader();
         try
         {
             if (mTx.thread.joinable())

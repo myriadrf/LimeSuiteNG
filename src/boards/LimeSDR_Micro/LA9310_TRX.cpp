@@ -400,6 +400,8 @@ void LA9310_TRX::Stop()
     if (mTx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
     {
         mTx.terminate.store(true, std::memory_order_relaxed);
+        if (mTx.fifo)
+            mTx.fifo->wakeReader(); // the Tx loop may be waiting for samples
         {
             std::unique_lock lck{ mTx.mutex };
             while (mTx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
@@ -1378,7 +1380,7 @@ void LA9310_TRX::TransmitPacketsLoop()
         {
             if (!srcPkt)
             {
-                if (!fifo->pop(&srcPkt, true, chrono::microseconds(100000)))
+                if (!fifo->pop(&srcPkt, chrono::microseconds(100000), mTx.terminate))
                 {
                     std::this_thread::yield();
                     break;
@@ -1542,6 +1544,8 @@ void LA9310_TRX::TxTeardown()
         }
 
         mTx.terminate.store(true, std::memory_order_relaxed);
+        if (mTx.fifo)
+            mTx.fifo->wakeReader();
         try
         {
             if (mTx.thread.joinable())
