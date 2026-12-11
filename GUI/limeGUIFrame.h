@@ -29,6 +29,8 @@
 #include <wx/choice.h>
 
 #include <map>
+#include <memory>
+#include <vector>
 #include "IModuleFrame.h"
 #include "ISOCPanel.h"
 #include "DeviceConnectionPanel.h"
@@ -40,6 +42,10 @@ class lms7002_mainPanel;
 class fftviewer_frFFTviewer;
 class LMS_Programming_wxgui;
 class pnlBoardControls;
+
+namespace lime {
+class LimeRFE_8001P;
+}
 
 class limeGUIFrame : public wxFrame
 {
@@ -54,6 +60,7 @@ class limeGUIFrame : public wxFrame
     void OnModuleClose(wxCloseEvent& event);
     void OnShowModule(wxCommandEvent& event);
     void OnDeviceDisconnect();
+    void OnAttachLimeRFE_8001P(wxCommandEvent& event);
 
     void DeviceTreeSelectionChanged(wxTreeEvent& event);
     void GrowToFitContent();
@@ -91,6 +98,8 @@ class limeGUIFrame : public wxFrame
     LMS_Programming_wxgui* programmer;
     pnlBoardControls* boardControlsGui;
     lime::DeviceConnectionPanel* pnlDeviceConnection;
+    /// LimeRFE-8001P boards daisy chained to lmsControl's I2C, shown in its device tree
+    std::vector<std::unique_ptr<lime::LimeRFE_8001P>> mAttachedLimeRFE;
 };
 
 #endif // LIME_GUI_FRAME_H
