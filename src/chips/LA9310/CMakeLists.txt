@@ -15,4 +15,6 @@ set(LA9310_SOURCES
 add_subdirectory(firmware)
 add_subdirectory(vspa)
 
-target_sources(limesuiteng PRIVATE ${LA9310_SOURCES})
+target_sources(
+    limesuiteng
+    PRIVATE ${LA9310_SOURCES})

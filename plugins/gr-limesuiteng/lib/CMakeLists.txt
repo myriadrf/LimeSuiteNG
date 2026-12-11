@@ -11,22 +11,15 @@
 ########################################################################
 include(GrPlatform) #define LIB_SUFFIX
 
-list(APPEND limesuiteng_sources sdrdevice_manager.cc sdrdevice_source_impl.cc sdrdevice_sink_impl.cc sdrdevice_block_base.cc)
-
-set(limesuiteng_sources
-    "${limesuiteng_sources}"
-    PARENT_SCOPE)
-if(NOT limesuiteng_sources)
-    message(STATUS "No C++ sources... skipping lib/")
-    return()
-endif(NOT limesuiteng_sources)
-
-add_library(gnuradio-limesuiteng SHARED ${limesuiteng_sources})
-
-target_link_libraries(
+add_library(
     gnuradio-limesuiteng
-    PUBLIC gnuradio::gnuradio-runtime
-    PRIVATE limesuiteng::limesuiteng)
+    SHARED
+        sdrdevice_manager.cc
+        sdrdevice_source_impl.cc
+        sdrdevice_sink_impl.cc
+        sdrdevice_block_base.cc)
+
+target_link_libraries(gnuradio-limesuiteng PUBLIC gnuradio::gnuradio-runtime PRIVATE limesuiteng::limesuiteng)
 target_include_directories(
     gnuradio-limesuiteng
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>

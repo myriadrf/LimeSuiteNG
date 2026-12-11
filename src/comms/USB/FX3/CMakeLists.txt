@@ -9,17 +9,15 @@ if(WIN32)
             cyapi
             URL "https://downloads.myriadrf.org/project/limesuite/appveyor/FX3SDK.zip"
             URL_HASH SHA1=f24fd11fcac1099312fe6fb534145169dc35a75a
-            SOURCE_DIR ${PROJECT_BINARY_DIR}/_deps/fx3sdk EXCLUDE_FROM_ALL)
+            SOURCE_DIR ${PROJECT_BINARY_DIR}/_deps/fx3sdk
+            EXCLUDE_FROM_ALL)
         fetchcontent_makeavailable(cyapi)
         # repeat CyAPI search with the downloaded path
         set(FX3_SDK_PATH ${PROJECT_BINARY_DIR}/_deps/fx3sdk)
         find_package(CyAPI)
     endif()
 
-    set_package_properties(
-        CyAPI PROPERTIES
-        TYPE RECOMMENDED
-        PURPOSE "Adds USB communication support for Cypress FX3 chip")
+    set_package_properties(CyAPI PROPERTIES TYPE RECOMMENDED PURPOSE "Adds USB communication support for Cypress FX3 chip")
     set(FX3_FOUND ${CYAPI_FOUND})
     set(FX3_INCLUDE_DIRS ${CYAPI_INCLUDE_DIRS})
     set(FX3_LIBRARIES ${CYAPI_LIBRARIES})
@@ -46,5 +44,6 @@ endif()
 
 target_sources(
     limesuiteng
-    PRIVATE FX3.cpp
-            FX3_SerialPort.cpp)
+    PRIVATE
+        FX3.cpp
+        FX3_SerialPort.cpp)

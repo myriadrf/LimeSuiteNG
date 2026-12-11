@@ -28,7 +28,7 @@ concurrency:
 # Keep in step with formatting.yml
 env:
   CLANG_FORMAT_VERSION: 18
-  CMAKELANG_VERSION: 0.6.13
+  CMAKEFMT_VERSION: 2.4.0
 
 jobs:
   apply-formatting:
@@ -50,9 +50,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -qq clang-format-$CLANG_FORMAT_VERSION python3-venv
-          python3 -m venv "$RUNNER_TEMP/cmakelang"
-          "$RUNNER_TEMP/cmakelang/bin/pip" install -q "cmakelang[YAML]==$CMAKELANG_VERSION"
-          echo "$RUNNER_TEMP/cmakelang/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/cmakefmt"
+          "$RUNNER_TEMP/cmakefmt/bin/pip" install -q "cmakefmt==$CMAKEFMT_VERSION"
+          echo "$RUNNER_TEMP/cmakefmt/bin" >> "$GITHUB_PATH"
 
       - name: Apply clang-format
         env:
@@ -79,10 +79,10 @@ jobs:
             exit $status
           fi
 
-      - name: Apply cmake-format
+      - name: Apply cmakefmt
         run: |
-          cmake-format --version
-          cmake-format -i $(git ls-files '*CMakeLists.txt')
+          cmakefmt --version
+          cmakefmt -i $(git ls-files '*CMakeLists.txt')
 
       - name: Commit and push
         run: |

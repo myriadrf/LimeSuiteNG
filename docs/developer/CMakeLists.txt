@@ -9,8 +9,8 @@ add_feature_info("BUILD_DOCS_DOXYGEN" BUILD_DOCS_DOXYGEN "Build Doxygen based do
 if(BUILD_DOCS_DOXYGEN)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/DoxygenConfig.in ${CMAKE_CURRENT_BINARY_DIR}/DoxygenConfig @ONLY)
     add_custom_target(
-        doxygen ALL
-        ${DOXYGEN_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/DoxygenConfig
+        doxygen
+        ALL ${DOXYGEN_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/DoxygenConfig
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Generating Doxygen documentation"
         VERBATIM)

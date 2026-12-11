@@ -1,1 +1,3 @@
-target_sources(limesuiteng PRIVATE CrestFactorReduction.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE CrestFactorReduction.cpp)

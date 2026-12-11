@@ -6,9 +6,7 @@ project("limesuiteng-amarisoft-plugin")
 
 message(STATUS "##### <${PROJECT_NAME}> #####")
 
-set(CMAKE_CONFIGURATION_TYPES
-    "Debug;Release;RelWithDebInfo"
-    CACHE STRING INTERNAL FORCE)
+set(CMAKE_CONFIGURATION_TYPES "Debug;Release;RelWithDebInfo" CACHE STRING INTERNAL FORCE)
 
 #is this processor x86? set variable X86
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "i686.*|i386.*|x86.*|amd64.*|AMD64.*")
@@ -18,7 +16,9 @@ else()
 endif()
 
 set(AMARISOFT_PLUGIN_TARGET_NAME trx_limesuite)
-add_library(${AMARISOFT_PLUGIN_TARGET_NAME} SHARED trx_limesuite.cpp)
+add_library(
+    ${AMARISOFT_PLUGIN_TARGET_NAME}
+    SHARED trx_limesuite.cpp)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${AMARISOFT_PLUGIN_TARGET_NAME} PRIVATE -Wall -Wpedantic)

@@ -1,8 +1,6 @@
 if(WIN32 AND NOT MINGW)
     #select which FTDI D3XX driver library to build against
-    set(LIMESUITENG_FTDI_DRIVER
-        "WU_FTD3XX"
-        CACHE STRING "FTDI D3XX driver library to use (FTD3XX or WU_FTD3XX)")
+    set(LIMESUITENG_FTDI_DRIVER "WU_FTD3XX" CACHE STRING "FTDI D3XX driver library to use (FTD3XX or WU_FTD3XX)")
     set_property(CACHE LIMESUITENG_FTDI_DRIVER PROPERTY STRINGS FTD3XX WU_FTD3XX)
 
     #default is to use static libs
@@ -48,15 +46,11 @@ if(WIN32 AND NOT MINGW)
 
     #when using static libs specify FTD3XX_STATIC
     if(FTD3XX_STATIC)
-        set(FTDI_LIBRARIES
-            ${FTD3XX_STATIC_LIB}
-            setupapi)
+        set(FTDI_LIBRARIES ${FTD3XX_STATIC_LIB} setupapi)
         target_compile_definitions(limesuiteng PRIVATE FTD3XX_STATIC)
     else()
         #when using dynamic libs install the dll to bin/
-        set(FTDI_LIBRARIES
-            ${FTD3XX_DYNAMIC_LIB}
-            setupapi)
+        set(FTDI_LIBRARIES ${FTD3XX_DYNAMIC_LIB} setupapi)
         install(FILES ${FTD3XX_DLL} DESTINATION bin)
     endif()
 
@@ -83,5 +77,6 @@ endif()
 
 target_sources(
     limesuiteng
-    PRIVATE FT601.cpp
-            FTDI_SerialPort.cpp)
+    PRIVATE
+        FT601.cpp
+        FTDI_SerialPort.cpp)

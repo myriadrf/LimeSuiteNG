@@ -12,7 +12,9 @@ set(LMS7002M_SOURCES
     MCU_BD.cpp
     MCU_File.cpp)
 
-target_sources(limesuiteng PRIVATE ${LMS7002M_SOURCES})
+target_sources(
+    limesuiteng
+    PRIVATE ${LMS7002M_SOURCES})
 target_link_libraries(limesuiteng PRIVATE lms7002m)
 target_link_libraries(limesuiteng PRIVATE lms_gfir)
 

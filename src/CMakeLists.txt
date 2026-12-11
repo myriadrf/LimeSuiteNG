@@ -4,18 +4,17 @@ endif()
 
 include(FeatureSummary)
 include(CMakeDependentOption)
-project(
-    "liblimesuiteng"
-    VERSION 0.4.0
-    DESCRIPTION "Core library for interacting with LimeSDR based devices"
-    LANGUAGES C CXX)
+project("liblimesuiteng" VERSION 0.4.0 DESCRIPTION "Core library for interacting with LimeSDR based devices" LANGUAGES C CXX)
 checkdebianchangelogversion(${PROJECT_NAME})
 
 option(INSTALL_DEVELOPMENT "Install limesuiteng headers & development files" ON)
 
-add_library(limesuiteng)
+add_library(
+    limesuiteng)
 # namespaced target for use in plugins build
-add_library(limesuiteng::limesuiteng ALIAS limesuiteng)
+add_library(
+    limesuiteng::limesuiteng
+    ALIAS limesuiteng)
 
 # the ABI compatibility number should be incremented when the ABI changes
 # the format is to use the same major and minor, but to have an incrementing
@@ -36,9 +35,7 @@ endif()
 
 set_target_properties(
     limesuiteng
-    PROPERTIES POSITION_INDEPENDENT_CODE TRUE
-               SOVERSION ${LIMESUITENG_SOVER}
-               DEFINE_SYMBOL "LIME_DLL_EXPORTS")
+    PROPERTIES POSITION_INDEPENDENT_CODE TRUE SOVERSION ${LIMESUITENG_SOVER} DEFINE_SYMBOL "LIME_DLL_EXPORTS")
 
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(limesuiteng PUBLIC "LIME_DLL")
@@ -79,22 +76,23 @@ install(
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/SystemResources.in.cpp ${CMAKE_CURRENT_BINARY_DIR}/SystemResources.cpp @ONLY)
 target_sources(
     limesuiteng
-    PRIVATE CommonFunctions.cpp
-            OEMTesting.cpp
-            logger/Logger.cpp
-            logger/LoggerCString.cpp
-            protocols/LMS64CProtocol.cpp
-            protocols/LMSBoards.cpp
-            FPGA/FPGA_common.cpp
-            FPGA/PPSDO_FPGA.cpp
-            FPGA/WriteRegistersBatch.cpp
-            threadHelper/threadHelper.cpp
-            API/LimePlugin.cpp
-            include/limesuiteng/SDRDevice.cpp
-            utilities/toString.cpp
-            utilities/WorkerThread.cpp
-            interface/GPS.cpp
-            ${CMAKE_CURRENT_BINARY_DIR}/SystemResources.cpp)
+    PRIVATE
+        CommonFunctions.cpp
+        OEMTesting.cpp
+        logger/Logger.cpp
+        logger/LoggerCString.cpp
+        protocols/LMS64CProtocol.cpp
+        protocols/LMSBoards.cpp
+        FPGA/FPGA_common.cpp
+        FPGA/PPSDO_FPGA.cpp
+        FPGA/WriteRegistersBatch.cpp
+        threadHelper/threadHelper.cpp
+        API/LimePlugin.cpp
+        include/limesuiteng/SDRDevice.cpp
+        utilities/toString.cpp
+        utilities/WorkerThread.cpp
+        interface/GPS.cpp
+        ${CMAKE_CURRENT_BINARY_DIR}/SystemResources.cpp)
 
 if(NOT MSVC)
     set_source_files_properties(include/limesuiteng/SDRDevice.cpp PROPERTIES COMPILE_FLAGS -Wno-deprecated-declarations)
@@ -117,21 +115,16 @@ if(NOT HAVE_CXX_ATOMICS_WITHOUT_LIB OR NOT HAVE_CXX_ATOMICS64_WITHOUT_LIB)
 endif()
 
 find_package(Threads REQUIRED)
-target_link_libraries(
-    limesuiteng
-    PUBLIC Threads::Threads
-    PRIVATE $<BUILD_INTERFACE:rang> $<BUILD_INTERFACE:cpp-feather-ini-parser>)
+target_link_libraries(limesuiteng PUBLIC Threads::Threads PRIVATE $<BUILD_INTERFACE:rang> $<BUILD_INTERFACE:cpp-feather-ini-parser>)
 
 target_include_directories(
     limesuiteng
     PRIVATE threadHelper
-    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}> # so that GUI build can access internal headers
-           $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>
-           $<INSTALL_INTERFACE:include>)
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}> # so that GUI build can access internal headers
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include> $<INSTALL_INTERFACE:include>)
 
-if(CMAKE_BUILD_TYPE STREQUAL "Debug"
-   AND ENABLE_CODE_COVERAGE
-   AND (NOT MSVC))
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND ENABLE_CODE_COVERAGE AND (NOT MSVC))
     include(CodeCoverage)
     append_coverage_compiler_flags_to_target(limesuiteng)
 
@@ -158,15 +151,9 @@ add_subdirectory(examples)
 
 add_feature_info("INSTALL_DEVELOPMENT" INSTALL_DEVELOPMENT "Install limesuiteng headers & development files")
 if(INSTALL_DEVELOPMENT)
-    install(
-        FILES ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng.pc
-        COMPONENT dev
-        DESTINATION lib${LIB_SUFFIX}/pkgconfig)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/limesuiteng.pc COMPONENT dev DESTINATION lib${LIB_SUFFIX}/pkgconfig)
 
-    install(
-        FILES ${PROJECT_BINARY_DIR}/limesuitengConfigVersion.cmake
-        COMPONENT dev
-        DESTINATION lib${LIB_SUFFIX}/cmake/limesuiteng)
+    install(FILES ${PROJECT_BINARY_DIR}/limesuitengConfigVersion.cmake COMPONENT dev DESTINATION lib${LIB_SUFFIX}/cmake/limesuiteng)
 
     install(
         EXPORT limesuitengTarget

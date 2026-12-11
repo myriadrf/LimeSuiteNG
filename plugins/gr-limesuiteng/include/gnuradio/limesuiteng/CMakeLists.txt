@@ -9,7 +9,4 @@
 ########################################################################
 # Install public header files
 ########################################################################
-install(
-    FILES api.h sdrdevice_source.h sdrdevice_sink.h
-    DESTINATION include/gnuradio/limesuiteng
-    COMPONENT gr-limesuiteng)
+install(FILES api.h sdrdevice_source.h sdrdevice_sink.h DESTINATION include/gnuradio/limesuiteng COMPONENT gr-limesuiteng)

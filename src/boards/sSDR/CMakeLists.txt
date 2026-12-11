@@ -1,4 +1,5 @@
 target_sources(
     limesuiteng
-    PRIVATE sSDR.cpp
-            DeviceFactorySSDR.cpp)
+    PRIVATE
+        sSDR.cpp
+        DeviceFactorySSDR.cpp)

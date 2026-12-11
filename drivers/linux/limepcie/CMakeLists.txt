@@ -9,15 +9,8 @@ include(CMakeDependentOption)
 file(READ "${CMAKE_CURRENT_LIST_DIR}/VERSION" LIMEPCIE_VERSION_RAW)
 string(STRIP "${LIMEPCIE_VERSION_RAW}" LIMEPCIE_VERSION)
 
-project(
-    limepcie
-    VERSION ${LIMEPCIE_VERSION}
-    DESCRIPTION "Linux kernel module for LimeSDR PCIe based devices"
-    LANGUAGES C)
-set(CMAKE_MODULE_PATH
-    ${CMAKE_MODULE_PATH}
-    "${CMAKE_CURRENT_LIST_DIR}/cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/../cmake")
+project(limepcie VERSION ${LIMEPCIE_VERSION} DESCRIPTION "Linux kernel module for LimeSDR PCIe based devices" LANGUAGES C)
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_LIST_DIR}/cmake" "${CMAKE_CURRENT_LIST_DIR}/../cmake")
 checkdebianchangelogversion(${PROJECT_NAME}-dkms)
 include(add_kernel_module)
 
@@ -89,17 +82,8 @@ set(LIMEPCIE_SOURCES
     la9310/bsp/la9310_host_if.h)
 
 add_kernel_module(
-    NAME
-    limepcie
-    VERSION
-    ${PROJECT_VERSION}
-    GITHASH
-    ${GITHASH}
-    SOURCES
-    ${LIMEPCIE_SOURCES}
-    CONFIGURED_FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/${OBJECTS_DIR}/version.h
-    ${CMAKE_CURRENT_BINARY_DIR}/${OBJECTS_DIR}/dkms.conf)
+    NAME limepcie VERSION ${PROJECT_VERSION} GITHASH ${GITHASH} SOURCES ${LIMEPCIE_SOURCES} CONFIGURED_FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/${OBJECTS_DIR}/version.h ${CMAKE_CURRENT_BINARY_DIR}/${OBJECTS_DIR}/dkms.conf)
 
 option(LIMEPCIE_INSTALL "Install Linux LimePCIe kernel module" ON)
 add_feature_info("LIMEPCIE_INSTALL" LIMEPCIE_INSTALL "Install limepcie kernel module to system")

@@ -31,16 +31,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(CMAKE_BUILD_TYPE "Release")
         message(STATUS "Build type not specified: defaulting to release.")
     endif(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE
-        ${CMAKE_BUILD_TYPE}
-        CACHE STRING "")
+    set(CMAKE_BUILD_TYPE ${CMAKE_BUILD_TYPE} CACHE STRING "")
 
     option(BUILD_SHARED_LIBS "Build shared library" ON)
 
     # Include modules for finding CyAPI
-    set(CMAKE_MODULE_PATH
-        ${CMAKE_MODULE_PATH}
-        "${CMAKE_SOURCE_DIR}/cmake/Modules/")
+    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
 
     message(STATUS "Make sure that BUILD_SHARED_LIBS option matches BUILD_SHARED_LIBS option when LimeSuite was built")
     message(STATUS "Only LimeSuite source and build directories should be needed, everything else is found automatically")
@@ -48,30 +44,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     ########################################################################
     # Find LimeSuite
     ########################################################################
-    find_path(
-        LIMESUITE_BUILD_DIR
-        NAMES limesuiteng
-        PATHS
-        NO_DEFAULT_PATH)
-    find_path(
-        LIMESUITE_SOURCE_DIR
-        PATHS
-        NO_DEFAULT_PATH)
+    find_path(LIMESUITE_BUILD_DIR NAMES limesuiteng PATHS NO_DEFAULT_PATH)
+    find_path(LIMESUITE_SOURCE_DIR PATHS NO_DEFAULT_PATH)
 
-    find_path(
-        LIMESUITE_INCLUDE_DIR
-        NAMES LimeSuite.h
-        HINTS ${LIMESUITE_SOURCE_DIR}/src/lime)
+    find_path(LIMESUITE_INCLUDE_DIR NAMES LimeSuite.h HINTS ${LIMESUITE_SOURCE_DIR}/src/lime)
 
-    find_path(
-        LIMESUITENG_INCLUDE_DIR
-        NAMES limesuiteng/SDRDevice.h
-        HINTS ${LIMESUITE_SOURCE_DIR}/src/include)
+    find_path(LIMESUITENG_INCLUDE_DIR NAMES limesuiteng/SDRDevice.h HINTS ${LIMESUITE_SOURCE_DIR}/src/include)
 
-    find_library(
-        LIMESUITE_LIB
-        NAMES LimeSuiteNG limesuiteng
-        HINTS ${LIMESUITE_BUILD_DIR}/src)
+    find_library(LIMESUITE_LIB NAMES LimeSuiteNG limesuiteng HINTS ${LIMESUITE_BUILD_DIR}/src)
 else()
     set(LIMESUITE_LIB limesuiteng)
 endif()
@@ -81,12 +61,13 @@ endif()
 ########################################################################
 add_library(
     ExtIO_LimeSDR
-    SHARED ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.def
-           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.cpp
-           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.h
-           ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.rc
-           ${PROJECT_SOURCE_DIR}/src/LC_ExtIO_Types.h
-           ${PROJECT_SOURCE_DIR}/src/resource.h)
+    SHARED
+        ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.def
+        ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.cpp
+        ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.h
+        ${PROJECT_SOURCE_DIR}/src/ExtIO_LimeSDR.rc
+        ${PROJECT_SOURCE_DIR}/src/LC_ExtIO_Types.h
+        ${PROJECT_SOURCE_DIR}/src/resource.h)
 # Add Limesuite libraries
 target_link_libraries(ExtIO_LimeSDR PUBLIC ${LIMESUITE_LIB})
 target_include_directories(ExtIO_LimeSDR PUBLIC ${LIMESUITE_INCLUDE_DIR} ${LIMESUITENG_INCLUDE_DIR})
@@ -99,14 +80,8 @@ target_compile_options(ExtIO_LimeSDR PRIVATE /Wall /permissive-)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(BUILD_SHARED_LIBS STREQUAL "OFF")
         # Find FTD3XX
-        find_path(
-            FTD3XX_INCLUDE_DIR
-            NAMES FTD3XX.h
-            HINTS ${LIMESUITE_SOURCE_DIR}/external/FTD3XXLibrary)
-        find_library(
-            FTD3XX_LIB_STATIC
-            NAMES FTD3XX.lib
-            HINTS ${FTD3XX_INCLUDE_DIR}/Win32/Static)
+        find_path(FTD3XX_INCLUDE_DIR NAMES FTD3XX.h HINTS ${LIMESUITE_SOURCE_DIR}/external/FTD3XXLibrary)
+        find_library(FTD3XX_LIB_STATIC NAMES FTD3XX.lib HINTS ${FTD3XX_INCLUDE_DIR}/Win32/Static)
 
         # Find CyAPI
         include(FindCyAPI)

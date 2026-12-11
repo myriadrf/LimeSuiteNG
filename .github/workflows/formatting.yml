@@ -15,12 +15,11 @@ concurrency:
 
 # The formatting depends on the tool versions: clang-format is pinned to a major
 # version, because other ones format some constructs differently. Keep it in
-# step with apply-formatting.yml. cmake-format (cmakelang) is no longer
-# developed and newer Ubuntu releases dropped its package, so it is installed
-# from PyPI at its last version.
+# step with apply-formatting.yml. cmakefmt is installed from PyPI at a pinned
+# version for the same reason (config in .cmakefmt.yaml).
 env:
   CLANG_FORMAT_VERSION: 18
-  CMAKELANG_VERSION: 0.6.13
+  CMAKEFMT_VERSION: 2.4.0
 
 jobs:
   clang-format:
@@ -54,7 +53,7 @@ jobs:
             exit 1
           fi
 
-  cmake-format:
+  cmakefmt:
     runs-on: ubuntu-latest
 
     steps:
@@ -64,22 +63,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -qq python3-venv
-          python3 -m venv "$RUNNER_TEMP/cmakelang"
-          "$RUNNER_TEMP/cmakelang/bin/pip" install -q "cmakelang[YAML]==$CMAKELANG_VERSION"
-          echo "$RUNNER_TEMP/cmakelang/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/cmakefmt"
+          "$RUNNER_TEMP/cmakefmt/bin/pip" install -q "cmakefmt==$CMAKEFMT_VERSION"
+          echo "$RUNNER_TEMP/cmakefmt/bin" >> "$GITHUB_PATH"
 
-      - name: Run cmake-format
+      - name: Run cmakefmt
         run: |
-          cmake-format --version
-          files=$(git ls-files '*CMakeLists.txt')
-          if cmake-format --check $files; then
+          cmakefmt --version
+          if cmakefmt --check --diff --report-format github $(git ls-files '*CMakeLists.txt'); then
             exit 0
           fi
-
-          # show why the formatting changes, for some reason local formatting not always match repo formatting
-          cmake-format -i $files
-          git diff
-          echo "::error::CMakeLists.txt files are not formatted. Run the 'Apply formatting' workflow on the branch, or cmake-format -i on them locally."
+          echo "::error::CMakeLists.txt files are not formatted. Run the 'Apply formatting' workflow on the branch, or cmakefmt -i on them locally (cmakefmt $CMAKEFMT_VERSION)."
           exit 1
 
   clang-tidy:

@@ -13,7 +13,9 @@ if(TARGET OpenGL::GL) # GLEW header needs GL/gl.h
             EXCLUDE_FROM_ALL CONFIGURE_COMMAND "" BUILD_COMMAND "")
         fetchcontent_makeavailable(GLEW_download)
         fetchcontent_getproperties(GLEW_download SOURCE_DIR GLEW_PATH)
-        add_library(glew-internal STATIC ${GLEW_PATH}/src/glew.c)
+        add_library(
+            glew-internal
+            STATIC ${GLEW_PATH}/src/glew.c)
         target_include_directories(glew-internal PUBLIC ${GLEW_PATH}/include ${OPENGL_INCLUDE_DIR})
         target_compile_definitions(glew-internal PUBLIC GLEW_STATIC GLEW_NO_GLU)
 
@@ -23,7 +25,9 @@ if(TARGET OpenGL::GL) # GLEW header needs GL/gl.h
 
         # compile only when other targets link to it
         set_target_properties(glew-internal PROPERTIES EXCLUDE_FROM_ALL TRUE EXCLUDE_FROM_DEFAULT_BUILD TRUE)
-        add_library(GLEW::GLEW ALIAS glew-internal)
+        add_library(
+            GLEW::GLEW
+            ALIAS glew-internal)
     endif()
 else()
     message(FATAL_ERROR "OpenGL/GL not found!")
@@ -33,16 +37,15 @@ message(STATUS "OPENGL_LIBRARIES: ${OPENGL_LIBRARIES}")
 
 target_sources(
     limeGUI
-    PRIVATE dlgMarkers.cpp
-            GLFont.cpp
-            OpenGLGraph.cpp)
+    PRIVATE
+        dlgMarkers.cpp
+        GLFont.cpp
+        OpenGLGraph.cpp)
 
 target_include_directories(limeGUI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OPENGL_INCLUDE_DIR})
 
 if(APPLE)
-    set(GL_LIBS
-        "-framework OpenGL"
-        "-framework GLUT")
+    set(GL_LIBS "-framework OpenGL" "-framework GLUT")
 elseif(UNIX)
     set(GL_LIBS ${OPENGL_LIBRARIES})
 endif()

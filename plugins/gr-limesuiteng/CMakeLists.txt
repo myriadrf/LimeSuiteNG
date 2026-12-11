@@ -9,9 +9,7 @@
 # Select the release build type by default to get optimization flags.
 # This has to come before project() which otherwise initializes it.
 # Build type can still be overridden by setting -DCMAKE_BUILD_TYPE=
-set(CMAKE_BUILD_TYPE
-    "Release"
-    CACHE STRING "")
+set(CMAKE_BUILD_TYPE "Release" CACHE STRING "")
 
 ########################################################################
 # Project setup
@@ -19,10 +17,7 @@ set(CMAKE_BUILD_TYPE
 cmake_minimum_required(VERSION 3.15)
 
 # when changing version, update packaging scripts where version is hardcoded.
-project(
-    gr-limesuiteng
-    VERSION 1.1.0
-    LANGUAGES CXX C)
+project(gr-limesuiteng VERSION 1.1.0 LANGUAGES CXX C)
 message(STATUS "##### <${PROJECT_NAME}> #####")
 # CheckDebianChangelogVersion(${PROJECT_NAME})
 enable_testing()
@@ -51,9 +46,7 @@ endif()
 
 # Install to PyBOMBS target prefix if defined
 if(DEFINED ENV{PYBOMBS_PREFIX})
-    set(CMAKE_INSTALL_PREFIX
-        $ENV{PYBOMBS_PREFIX}
-        CACHE PATH "")
+    set(CMAKE_INSTALL_PREFIX $ENV{PYBOMBS_PREFIX} CACHE PATH "")
     message(STATUS "PyBOMBS installed GNU Radio. Defaulting CMAKE_INSTALL_PREFIX to $ENV{PYBOMBS_PREFIX}")
 endif()
 
@@ -70,10 +63,7 @@ endif()
 list(INSERT CMAKE_MODULE_PATH 0 ${PROJECT_SOURCE_DIR}/cmake/Modules)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    execute_process(
-        COMMAND gnuradio-config-info --cxx
-        OUTPUT_VARIABLE GNURADIO_CXX_VERSION
-        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND gnuradio-config-info --cxx OUTPUT_VARIABLE GNURADIO_CXX_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
 
     # gnuradio-config-info --cxx returns the full `c++ --version` text,
     # take the first line, drop parenthesized vendor info and use the first version number, e.g.
@@ -87,27 +77,23 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     if(NOT GNURADIO_CXX_VERSION_MAJOR)
         message(STATUS "Could not determine GNURadio compiler version from: ${GNURADIO_CXX_VERSION_LINE}")
     elseif(NOT GNURADIO_CXX_VERSION_MAJOR EQUAL MY_CXX_VERSION_MAJOR)
-        execute_process(
-            COMMAND ${CMAKE_CXX_COMPILER} --version
-            OUTPUT_VARIABLE MY_CXX_VERSION
-            OUTPUT_STRIP_TRAILING_WHITESPACE)
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} --version OUTPUT_VARIABLE MY_CXX_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
         string(REGEX REPLACE "\n.*" "" MY_CXX_VERSION_LINE "${MY_CXX_VERSION}")
         message(
             WARNING
-                " GNURadio was built by: ${GNURADIO_CXX_VERSION_LINE}\n"
-                " You are using: ${MY_CXX_VERSION_LINE}\n"
+                " GNURadio was built by: ${GNURADIO_CXX_VERSION_LINE}\n" " You are using: ${MY_CXX_VERSION_LINE}\n"
                 " Compiler major versions differ (${GNURADIO_CXX_VERSION_MAJOR} vs ${MY_CXX_VERSION_MAJOR}), gnuradio-companion Python bindings might fail to import symbols."
         )
     endif()
 endif()
 
 # Set the version information here
-# cmake-format: off
+# cmakefmt: off
 set(VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
 set(VERSION_API   ${PROJECT_VERSION_MINOR})
 set(VERSION_ABI   0)
 set(VERSION_PATCH ${PROJECT_VERSION_PATCH})
-# cmake-format: on
+# cmakefmt: on
 
 cmake_policy(SET CMP0011 NEW)
 
@@ -149,19 +135,17 @@ set(GR_PKG_LIBEXEC_DIR ${GR_LIBEXEC_DIR}/${CMAKE_PROJECT_NAME})
 ########################################################################
 if(APPLE)
     if(NOT CMAKE_INSTALL_NAME_DIR)
-        set(CMAKE_INSTALL_NAME_DIR
-            ${CMAKE_INSTALL_PREFIX}/${GR_LIBRARY_DIR}
-            CACHE PATH "Library Install Name Destination Directory" FORCE)
+        set(CMAKE_INSTALL_NAME_DIR ${CMAKE_INSTALL_PREFIX}/${GR_LIBRARY_DIR}
+            CACHE
+                PATH
+                "Library Install Name Destination Directory"
+                FORCE)
     endif(NOT CMAKE_INSTALL_NAME_DIR)
     if(NOT CMAKE_INSTALL_RPATH)
-        set(CMAKE_INSTALL_RPATH
-            ${CMAKE_INSTALL_PREFIX}/${GR_LIBRARY_DIR}
-            CACHE PATH "Library Install RPath" FORCE)
+        set(CMAKE_INSTALL_RPATH ${CMAKE_INSTALL_PREFIX}/${GR_LIBRARY_DIR} CACHE PATH "Library Install RPath" FORCE)
     endif(NOT CMAKE_INSTALL_RPATH)
     if(NOT CMAKE_BUILD_WITH_INSTALL_RPATH)
-        set(CMAKE_BUILD_WITH_INSTALL_RPATH
-            ON
-            CACHE BOOL "Do Build Using Library Install RPath" FORCE)
+        set(CMAKE_BUILD_WITH_INSTALL_RPATH ON CACHE BOOL "Do Build Using Library Install RPath" FORCE)
     endif(NOT CMAKE_BUILD_WITH_INSTALL_RPATH)
 endif(APPLE)
 
@@ -213,14 +197,12 @@ endif(ENABLE_PYTHON)
 # Install cmake search helper for this library
 ########################################################################
 
-install(
-    FILES cmake/Modules/gnuradio-limesuitengConfig.cmake
-    DESTINATION ${GR_CMAKE_DIR}
-    COMPONENT gr-limesuiteng)
+install(FILES cmake/Modules/gnuradio-limesuitengConfig.cmake DESTINATION ${GR_CMAKE_DIR} COMPONENT gr-limesuiteng)
 
 include(CMakePackageConfigHelpers)
-configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/Modules/targetConfig.cmake.in
-                              ${CMAKE_CURRENT_BINARY_DIR}/cmake/Modules/${target}Config.cmake INSTALL_DESTINATION ${GR_CMAKE_DIR})
+configure_package_config_file(
+    ${PROJECT_SOURCE_DIR}/cmake/Modules/targetConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/cmake/Modules/${target}Config.cmake
+    INSTALL_DESTINATION ${GR_CMAKE_DIR})
 
 install(
     FILES MANIFEST.yml

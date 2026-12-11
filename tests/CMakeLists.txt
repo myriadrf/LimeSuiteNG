@@ -14,9 +14,7 @@ set(INSTALL_GMOCK OFF) # Don't install the GMock headers
 set(INSTALL_GTEST OFF) # Don't install the GTest headers
 
 if(MSVC)
-    set(gtest_force_shared_crt
-        ON
-        CACHE BOOL "" FORCE)
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 endif()
 
 set(BUILD_SHARED_LIBS_ORIG ${BUILD_SHARED_LIBS})
@@ -27,7 +25,9 @@ fetchcontent_makeavailable(googletest)
 set(BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS_ORIG})
 
 # software unit tests
-add_executable(gtest-runner TestRunner.cpp)
+add_executable(
+    gtest-runner
+    TestRunner.cpp)
 if(CMAKE_BINARY_DIR)
     set_target_properties(gtest-runner PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
@@ -45,47 +45,56 @@ endif()
 
 target_include_directories(${TESTS_CONTAINER_TARGET} PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(${TESTS_CONTAINER_TARGET} PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
-target_sources(${TESTS_CONTAINER_TARGET} PRIVATE TestEntry.cpp)
+target_sources(
+    ${TESTS_CONTAINER_TARGET}
+    PRIVATE TestEntry.cpp)
 
 target_sources(
     ${TESTS_CONTAINER_TARGET}
-    PRIVATE comms/SPI_utilities_tests.cpp
-            DSP/FFT_tests.cpp
-            streaming/samplesConversion_tests.cpp
-            streaming/Timespec_tests.cpp
-            streaming/TRXLooper_tests.cpp
-            # parsers/CoefficientFileParserTest.cpp
-            protocols/BufferInterleavingTest.cpp
-            protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
-            boards/LMS7002M_SDRDevice_GFIR_tests.cpp
-            boards/LMS7002M_MIMOPhaseDifference_tests.cpp
-            embedded/gfir_tests.cpp)
+    PRIVATE
+        comms/SPI_utilities_tests.cpp
+        DSP/FFT_tests.cpp
+        streaming/samplesConversion_tests.cpp
+        streaming/Timespec_tests.cpp
+        streaming/TRXLooper_tests.cpp
+        # parsers/CoefficientFileParserTest.cpp
+        protocols/BufferInterleavingTest.cpp
+        protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
+        boards/LMS7002M_SDRDevice_GFIR_tests.cpp
+        boards/LMS7002M_MIMOPhaseDifference_tests.cpp
+        embedded/gfir_tests.cpp)
 
 if(UNIX)
     target_sources(
         ${TESTS_CONTAINER_TARGET}
-        PRIVATE chips/LA9310/M4_loader_tests.cpp
-                chips/LA9310/vspa_loader_tests.cpp)
+        PRIVATE
+            chips/LA9310/M4_loader_tests.cpp
+            chips/LA9310/vspa_loader_tests.cpp)
 endif()
 
 add_subdirectory(embedded/lms7002m)
 
 ########################################################################
 # Tests requiring actual hardware to run on
-add_executable(gtest-runner-hardware TestRunnerHardware.cpp)
+add_executable(
+    gtest-runner-hardware
+    TestRunnerHardware.cpp)
 target_include_directories(gtest-runner-hardware PRIVATE ${PROJECT_SOURCE_DIR})
 target_sources(
     gtest-runner-hardware
-    PRIVATE LimeSuite_wrapper/streaming.cpp
-            LimeSuite_wrapper/device.cpp
-            streaming/streaming.cpp
-            streaming/RFStream_tests.cpp
-            boards/LMS7002M_SDRDevice_Fixture.cpp
-            boards/LMS7002M_MIMOPhaseAlignment_tests.cpp)
+    PRIVATE
+        LimeSuite_wrapper/streaming.cpp
+        LimeSuite_wrapper/device.cpp
+        streaming/streaming.cpp
+        streaming/RFStream_tests.cpp
+        boards/LMS7002M_SDRDevice_Fixture.cpp
+        boards/LMS7002M_MIMOPhaseAlignment_tests.cpp)
 # The tests use the alignment steps directly, they are not exported from the shared library. It only uses the public
 # SDRDevice API, so the runner can have its own copy.
 if(BUILD_SHARED_LIBS)
-    target_sources(gtest-runner-hardware PRIVATE ${PROJECT_SOURCE_DIR}/src/boards/LMS7002M_MIMOPhaseAlignment.cpp)
+    target_sources(
+        gtest-runner-hardware
+        PRIVATE ${PROJECT_SOURCE_DIR}/src/boards/LMS7002M_MIMOPhaseAlignment.cpp)
 endif()
 
 if(NOT MSVC)
@@ -122,7 +131,9 @@ endif()
 # limepcie driver dma-buf heap and outbound region test on an LA9310 device, it only needs the device and the limepcie
 # kernel module loaded
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(gtest-la9310-dmaheap comms/LA9310_DMAHeap_tests.cpp)
+    add_executable(
+        gtest-la9310-dmaheap
+        comms/LA9310_DMAHeap_tests.cpp)
     target_include_directories(gtest-la9310-dmaheap PRIVATE ${PROJECT_SOURCE_DIR})
     target_link_libraries(gtest-la9310-dmaheap PRIVATE $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gtest_main>)
     if(CMAKE_BINARY_DIR)

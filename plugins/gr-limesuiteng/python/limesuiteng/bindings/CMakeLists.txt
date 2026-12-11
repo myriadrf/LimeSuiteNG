@@ -8,10 +8,10 @@
 ########################################################################
 # Check if there is C++ code at all
 ########################################################################
-if(NOT limesuiteng_sources)
+if(NOT TARGET gnuradio-limesuiteng)
     message(STATUS "No C++ sources... skipping python bindings")
     return()
-endif(NOT limesuiteng_sources)
+endif()
 
 ########################################################################
 # Check for pygccxml
@@ -32,7 +32,11 @@ endif()
 # Python Bindings
 ########################################################################
 
-list(APPEND limesuiteng_python_files sdrdevice_source_python.cc sdrdevice_sink_python.cc python_bindings.cc)
+# gr_pybind_make_oot() checks each file against its header, so the files are
+# passed as a list. One file per line, for mergeability.
+list(APPEND limesuiteng_python_files sdrdevice_source_python.cc)
+list(APPEND limesuiteng_python_files sdrdevice_sink_python.cc)
+list(APPEND limesuiteng_python_files python_bindings.cc)
 
 gr_pybind_make_oot(limesuiteng ../../.. gr::limesuiteng "${limesuiteng_python_files}")
 
@@ -42,7 +46,4 @@ add_custom_command(
     POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:limesuiteng_python> ${PROJECT_BINARY_DIR}/test_modules/gnuradio/limesuiteng/)
 
-install(
-    TARGETS limesuiteng_python
-    DESTINATION ${GR_PYTHON_DIR}/gnuradio/limesuiteng
-    COMPONENT gr-limesuiteng)
+install(TARGETS limesuiteng_python DESTINATION ${GR_PYTHON_DIR}/gnuradio/limesuiteng COMPONENT gr-limesuiteng)

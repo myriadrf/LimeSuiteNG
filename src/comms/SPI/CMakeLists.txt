@@ -1,1 +1,3 @@
-target_sources(limesuiteng PRIVATE SPI_utilities.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE SPI_utilities.cpp)

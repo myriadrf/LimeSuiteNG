@@ -1,1 +1,3 @@
-target_sources(limesuiteng PRIVATE ADF4002.cpp)
+target_sources(
+    limesuiteng
+    PRIVATE ADF4002.cpp)

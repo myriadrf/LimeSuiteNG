@@ -7,11 +7,7 @@ include(CMakeDependentOption)
 # Subprojects like liblimesuiteng, limesuiteng-cli...  have their own individual versions
 # but those can't really be used to set individual package versions, when all packages
 # are being built from the same source, as source package can have only one version.
-project(
-    "limesuiteng"
-    VERSION 25.1.0
-    DESCRIPTION "Meta project encompassing all LimeSuiteNG components"
-    LANGUAGES C CXX)
+project("limesuiteng" VERSION 25.1.0 DESCRIPTION "Meta project encompassing all LimeSuiteNG components" LANGUAGES C CXX)
 message(STATUS "cmake version: ${CMAKE_VERSION}")
 
 include_directories(${CMAKE_CURRENT_LIST_DIR})
@@ -31,9 +27,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/")
 
 include(CheckDebianChangelogVersion)
 
-set(CMAKE_CONFIGURATION_TYPES
-    "Debug;Release;RelWithDebInfo"
-    CACHE STRING INTERNAL FORCE)
+set(CMAKE_CONFIGURATION_TYPES "Debug;Release;RelWithDebInfo" CACHE STRING INTERNAL FORCE)
 
 ### Require out-of-source builds
 file(TO_CMAKE_PATH "${PROJECT_BINARY_DIR}/CMakeLists.txt" LOC_PATH)
@@ -56,9 +50,7 @@ endif()
 #LIME_SUITE_ROOT is compiled into the library to locate the install base.
 #By default, the LIME_SUITE_ROOT is set to the CMAKE_INSTALL_PREFIX.
 #However users may overload this by specifying -DLIME_SUITE_ROOT=<path>.
-set(LIME_SUITE_ROOT
-    "${CMAKE_INSTALL_PREFIX}"
-    CACHE PATH "Installation root for lime::getLimeSuiteRoot()")
+set(LIME_SUITE_ROOT "${CMAKE_INSTALL_PREFIX}" CACHE PATH "Installation root for lime::getLimeSuiteRoot()")
 file(TO_CMAKE_PATH "${LIME_SUITE_ROOT}" LIME_SUITE_ROOT)
 
 include(GNUInstallDirs)
@@ -143,9 +135,7 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
     add_compile_options("/MP" "/Zc:__cplusplus")
 
-    set(ENABLE_SIMD_FLAGS
-        "SSE2"
-        CACHE STRING "Set compiler SIMD flags")
+    set(ENABLE_SIMD_FLAGS "SSE2" CACHE STRING "Set compiler SIMD flags")
     set_property(CACHE ENABLE_SIMD_FLAGS PROPERTY STRINGS none SSE2 AVX AVX2)
 
     if(${ENABLE_SIMD_FLAGS} MATCHES "AVX2")
@@ -223,9 +213,7 @@ set(CPP_STL_PCH
 # uninstall target
 ########################################################################
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
-    IMMEDIATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in" "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake" IMMEDIATE
     @ONLY)
 
 #only add uninstall target if this is the top project

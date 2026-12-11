@@ -1,11 +1,12 @@
 target_sources(
     limesuiteng
-    PRIVATE samplesConversion.cpp
-            TRXLooper.cpp
-            BufferInterleaving.cpp
-            AvgRmsCounter.cpp
-            StreamComposite.cpp
-            Timespec.cpp)
+    PRIVATE
+        samplesConversion.cpp
+        TRXLooper.cpp
+        BufferInterleaving.cpp
+        AvgRmsCounter.cpp
+        StreamComposite.cpp
+        Timespec.cpp)
 
 add_executable(
     samplesConversionPerfTest

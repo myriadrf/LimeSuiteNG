@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://cmakefmt.dev/schemas/latest/schema.json
+# cmakefmt configuration (https://cmakefmt.dev), converted from the former
+# cmake-format .cmake-format.yaml.
+
+format:
+  line_ending: unix
+  line_width: 132
+  tab_size: 4
+  use_tabs: false
+  max_empty_lines: 2
+  max_hanging_wrap_lines: 0
+  max_hanging_wrap_positional_args: 999
+  max_hanging_wrap_groups: 2
+  max_rows_cmdline: 1
+  dangle_parens: false
+  dangle_align: prefix
+  min_prefix_length: 4
+  max_prefix_length: 10
+  command_case: lower
+  keyword_case: upper
+  enable_sort: true
+  autosort: false
+  # Commands that take source file lists always wrap, one file per line, so
+  # adding or removing a file touches one line and merges cleanly.
+  always_wrap:
+    - add_executable
+    - add_library
+    - target_sources
+
+markup:
+  enable_markup: false
+  first_comment_is_literal: false
+
+# Once wrapped, source and value lists put one argument per line.
+per_command_overrides:
+  add_executable:
+    max_hanging_wrap_positional_args: 1
+  add_library:
+    max_hanging_wrap_positional_args: 1
+  target_sources:
+    max_hanging_wrap_positional_args: 1
+  set:
+    max_hanging_wrap_positional_args: 1

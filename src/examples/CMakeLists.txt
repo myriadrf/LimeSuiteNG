@@ -16,22 +16,22 @@ endif()
 
 set(examplesOutputDir "${CMAKE_BINARY_DIR}/bin/examples")
 
-add_executable(basicRX basicRX.cpp)
-set_target_properties(basicRX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
-target_link_libraries(
+add_executable(
     basicRX
-    PRIVATE limesuiteng
-    PRIVATE cli-shared)
+    basicRX.cpp)
+set_target_properties(basicRX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
+target_link_libraries(basicRX PRIVATE limesuiteng PRIVATE cli-shared)
 
-add_executable(dualRXTX dualRXTX.cpp)
+add_executable(
+    dualRXTX
+    dualRXTX.cpp)
 set_target_properties(dualRXTX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
 target_link_libraries(dualRXTX PRIVATE limesuiteng)
 
-add_executable(basicTX basicTX.cpp)
-set_target_properties(basicTX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
-target_link_libraries(
+add_executable(
     basicTX
-    PRIVATE limesuiteng
-    PRIVATE cli-shared taywee-args)
+    basicTX.cpp)
+set_target_properties(basicTX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
+target_link_libraries(basicTX PRIVATE limesuiteng PRIVATE cli-shared taywee-args)
 
 add_subdirectory(legacy)

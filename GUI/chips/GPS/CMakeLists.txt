@@ -1,1 +1,3 @@
-target_sources(limeGUI PRIVATE GPS_wxgui.cpp)
+target_sources(
+    limeGUI
+    PRIVATE GPS_wxgui.cpp)

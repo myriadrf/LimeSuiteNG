@@ -11,10 +11,7 @@ message(STATUS "##### <${PROJECT_NAME}> #####")
 checkdebianchangelogversion(${PROJECT_NAME})
 
 find_package(SoapySDR CONFIG REQUIRED)
-set_package_properties(
-    SoapySDR PROPERTIES
-    TYPE OPTIONAL
-    PURPOSE "Adds LimeSuiteNG bindings for SoapySDR")
+set_package_properties(SoapySDR PROPERTIES TYPE OPTIONAL PURPOSE "Adds LimeSuiteNG bindings for SoapySDR")
 
 ########################################################################
 ## Build support module

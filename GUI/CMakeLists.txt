@@ -2,11 +2,7 @@ if(NOT DEFINED CMAKE_MINIMUM_REQUIRED_VERSION)
     cmake_minimum_required(VERSION 3.15)
 endif()
 
-project(
-    "limesuiteng-gui"
-    DESCRIPTION "LimeSuiteNG Graphical User Interface application"
-    VERSION 1.0.0
-    LANGUAGES CXX)
+project("limesuiteng-gui" DESCRIPTION "LimeSuiteNG Graphical User Interface application" VERSION 1.0.0 LANGUAGES CXX)
 
 checkdebianchangelogversion(${PROJECT_NAME})
 include(FeatureSummary)
@@ -31,13 +27,15 @@ if(NOT wxWidgets_FOUND AND WIN32)
             wxWidgets
             URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.5/wxMSW-3.2.5_vc14x_x64_Dev.7z
             URL_HASH SHA1=f5941fea2d563531401edd32f85b195be01155e9
-            SOURCE_DIR ${wxRoot} EXCLUDE_FROM_ALL)
+            SOURCE_DIR ${wxRoot}
+            EXCLUDE_FROM_ALL)
     else()
         fetchcontent_declare(
             wxWidgets
             URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.5/wxMSW-3.2.5_vc14x_Dev.7z
             URL_HASH SHA1=b5c526e3249edf8a9731e3ff36022794637668c3
-            SOURCE_DIR ${wxRoot} EXCLUDE_FROM_ALL)
+            SOURCE_DIR ${wxRoot}
+            EXCLUDE_FROM_ALL)
     endif()
 
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -48,13 +46,15 @@ if(NOT wxWidgets_FOUND AND WIN32)
                 ${wxWidgetsReleaseDLLs}
                 URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.5/wxMSW-3.2.5_vc14x_x64_ReleaseDLL.7z
                 URL_HASH SHA1=531a679127365546022f53224806e57a5b5584ae
-                SOURCE_DIR ${wxRoot}/lib/vc14x_x64_dll/ReleaseDLLs EXCLUDE_FROM_ALL)
+                SOURCE_DIR ${wxRoot}/lib/vc14x_x64_dll/ReleaseDLLs
+                EXCLUDE_FROM_ALL)
         else()
             fetchcontent_declare(
                 ${wxWidgetsReleaseDLLs}
                 URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.5/wxMSW-3.2.5_vc14x_ReleaseDLL.7z
                 URL_HASH SHA1=49029e164b653d41c72584f30b6a7ac5c4eac560
-                SOURCE_DIR ${wxRoot}/lib/vc14x_dll/ReleaseDLLs EXCLUDE_FROM_ALL)
+                SOURCE_DIR ${wxRoot}/lib/vc14x_dll/ReleaseDLLs
+                EXCLUDE_FROM_ALL)
         endif()
     endif()
 
@@ -62,7 +62,8 @@ if(NOT wxWidgets_FOUND AND WIN32)
         wxWidgetsHeaders
         URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.5/wxWidgets-3.2.5-headers.7z
         URL_HASH SHA1=dd01f12371f4f320dfdc4d2e53b4514eb6f296e7
-        SOURCE_DIR ${wxRoot}/include EXCLUDE_FROM_ALL)
+        SOURCE_DIR ${wxRoot}/include
+        EXCLUDE_FROM_ALL)
 
     fetchcontent_makeavailable(wxWidgets wxWidgetsHeaders ${wxWidgetsReleaseDLLs})
 
@@ -77,7 +78,9 @@ message(STATUS "wxWidgets_LIBRARIES: ${wxWidgets_LIBRARIES}")
 
 include(${wxWidgets_USE_FILE})
 
-add_executable(limeGUI resources/resource.rc)
+add_executable(
+    limeGUI
+    resources/resource.rc)
 
 ########################################################################
 # Precompiled headers
@@ -109,32 +112,35 @@ set_target_properties(limeGUI PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY
 
 target_sources(
     limeGUI
-    PRIVATE limeGUI.cpp
-            limeGUIFrame.cpp
-            ISOCPanel.cpp
-            SOC_GUIFactory.cpp
-            LMS_Programming/LMS_Programming_wxgui.cpp
-            utility/pnlMiniLog.cpp
-            utility/SPI_wxgui.cpp
-            utility/CSR_wxgui.cpp
-            utility/dlgFullMessageLog.cpp
-            utility/utilities_gui.cpp
-            dlgAbout_view.cpp
-            dlgAbout.cpp
-            numericSlider/numericSlider.cpp
-            numericSlider/numericSliderDouble.cpp
-            fftviewer_wxgui/fftviewer_wxgui.cpp
-            fftviewer_wxgui/fftviewer_frFFTviewer.cpp
-            CommsToDevice.cpp
-            DeviceConnectionPanel.cpp
-            events.cpp
-            SDRConfiguration_view.cpp
-            parsers/CoefficientFileParser.cpp)
+    PRIVATE
+        limeGUI.cpp
+        limeGUIFrame.cpp
+        ISOCPanel.cpp
+        SOC_GUIFactory.cpp
+        LMS_Programming/LMS_Programming_wxgui.cpp
+        utility/pnlMiniLog.cpp
+        utility/SPI_wxgui.cpp
+        utility/CSR_wxgui.cpp
+        utility/dlgFullMessageLog.cpp
+        utility/utilities_gui.cpp
+        dlgAbout_view.cpp
+        dlgAbout.cpp
+        numericSlider/numericSlider.cpp
+        numericSlider/numericSliderDouble.cpp
+        fftviewer_wxgui/fftviewer_wxgui.cpp
+        fftviewer_wxgui/fftviewer_frFFTviewer.cpp
+        CommsToDevice.cpp
+        DeviceConnectionPanel.cpp
+        events.cpp
+        SDRConfiguration_view.cpp
+        parsers/CoefficientFileParser.cpp)
 
 set_source_files_properties(
-    fftviewer_wxgui/fftviewer_wxgui.cpp fftviewer_wxgui/fftviewer_frFFTviewer.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION true)
+    fftviewer_wxgui/fftviewer_wxgui.cpp fftviewer_wxgui/fftviewer_frFFTviewer.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION true)
 set_source_files_properties(
-    oglGraph/dlgMarkers.cpp oglGraph//GLFont.cpp oglGraph/OpenGLGraph.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION true)
+    oglGraph/dlgMarkers.cpp oglGraph//GLFont.cpp oglGraph/OpenGLGraph.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION true)
 
 target_include_directories(limeGUI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} numericSlider fftviewer_wxgui GUI)
 
@@ -147,10 +153,7 @@ target_link_libraries(limeGUI PUBLIC limesuiteng ${wxWidgets_LIBRARIES})
 
 if(MSVC)
     target_compile_definitions(limeGUI PRIVATE WIN32_LEAN_AND_MEAN)
-    set_property(
-        TARGET limeGUI
-        APPEND
-        PROPERTY LINK_FLAGS /SUBSYSTEM:WINDOWS)
+    set_property(TARGET limeGUI APPEND PROPERTY LINK_FLAGS /SUBSYSTEM:WINDOWS)
 endif(MSVC)
 
 ########################################################################
@@ -169,20 +172,16 @@ if(WIN32 AND MSVC)
     add_custom_command(
         TARGET limeGUI
         POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy_if_different
-            "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_gl_vc14x${x64_postfix}.dll"
-            "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_core_vc14x${x64_postfix}.dll"
-            "${wxWidgets_LIB_DIR}${release_dir}/wxbase32u${debug_flag}_vc14x${x64_postfix}.dll"
-            "$<TARGET_PROPERTY:limeGUI,RUNTIME_OUTPUT_DIRECTORY>/$<${IS_MULTI_CONF}:$<CONFIG>>")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_gl_vc14x${x64_postfix}.dll"
+                "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_core_vc14x${x64_postfix}.dll"
+                "${wxWidgets_LIB_DIR}${release_dir}/wxbase32u${debug_flag}_vc14x${x64_postfix}.dll"
+                "$<TARGET_PROPERTY:limeGUI,RUNTIME_OUTPUT_DIRECTORY>/$<${IS_MULTI_CONF}:$<CONFIG>>")
     install(
         FILES "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_gl_vc14x${x64_postfix}.dll"
-              "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_core_vc14x${x64_postfix}.dll"
-              "${wxWidgets_LIB_DIR}${release_dir}/wxbase32u${debug_flag}_vc14x${x64_postfix}.dll"
+        "${wxWidgets_LIB_DIR}${release_dir}/wxmsw32u${debug_flag}_core_vc14x${x64_postfix}.dll"
+        "${wxWidgets_LIB_DIR}${release_dir}/wxbase32u${debug_flag}_vc14x${x64_postfix}.dll"
         DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif(WIN32 AND MSVC)
 
-install(
-    TARGETS limeGUI
-    DESTINATION bin
-    COMPONENT gui)
+install(TARGETS limeGUI DESTINATION bin COMPONENT gui)

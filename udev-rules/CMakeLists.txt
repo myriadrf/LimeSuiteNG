@@ -7,20 +7,16 @@ project(
 
 checkdebianchangelogversion(${PROJECT_NAME})
 
-set(UDEV_RULES_INSTALL_PATH
-    "/etc/udev/rules.d"
-    CACHE STRING "Path where to install udev rules")
+set(UDEV_RULES_INSTALL_PATH "/etc/udev/rules.d" CACHE STRING "Path where to install udev rules")
 
-install(
-    FILES 65-limesuiteng-pcie.rules 65-limesuiteng-usb.rules
-    DESTINATION ${UDEV_RULES_INSTALL_PATH}
-    COMPONENT udev-rules)
+install(FILES 65-limesuiteng-pcie.rules 65-limesuiteng-usb.rules DESTINATION ${UDEV_RULES_INSTALL_PATH} COMPONENT udev-rules)
 
 option(UDEV_RULES_RELOAD_ON_INSTALL "Reload UDEV rules after install" ON)
 add_feature_info("UDEV_RULES_RELOAD_ON_INSTALL" UDEV_RULES_RELOAD_ON_INSTALL "Reload UDEV rules after install")
 if(UDEV_RULES_RELOAD_ON_INSTALL)
     install(
-        CODE "
+        CODE
+        "
         MESSAGE(\"Reloading udev rules:\")
         execute_process(COMMAND udevadm control --reload-rules COMMAND_ECHO STDERR)
         execute_process(COMMAND udevadm trigger COMMAND_ECHO STDERR)"
