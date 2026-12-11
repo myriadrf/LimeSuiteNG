@@ -10,8 +10,8 @@ class ISOCPanel : public wxPanel
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long styles = 0)
-        : wxPanel(parent, id, pos, size, styles) {};
-    virtual ~ISOCPanel() {};
+        : wxPanel(parent, id, pos, size, styles){};
+    virtual ~ISOCPanel(){};
 
     virtual bool Initialize(void* soc) = 0;
     virtual void UpdateGUI() = 0;

@@ -31,7 +31,7 @@ struct Register {
     constexpr Register()
         : address(0)
         , msb(15)
-        , lsb(0) {};
+        , lsb(0){};
 
     /// @brief Constructs the register with the given values.
     /// @param address The memory address of the register.
@@ -40,7 +40,7 @@ struct Register {
     constexpr Register(uint16_t address, uint8_t msb, uint8_t lsb)
         : address(address)
         , msb(msb)
-        , lsb(lsb) {};
+        , lsb(lsb){};
 
     uint16_t address; ///< The memory address.
     uint8_t msb; ///< The index of the most significant bit of the register.

@@ -47,7 +47,10 @@ typedef enum {
 
 #define QUOTE(name) #name
 
-#define KeyValue(prefix, value) { prefix##value, "\"" QUOTE(value) "\"" }
+#define KeyValue(prefix, value) \
+    { \
+        prefix##value, "\"" QUOTE(value) "\"" \
+    }
 
 using namespace std;
 using namespace lime;

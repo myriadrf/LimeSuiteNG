@@ -41,7 +41,7 @@ class IRFTiming
         std::vector<std::string> triggerValues; ///< available trigger values that can be set
     };
 
-    virtual ~IRFTiming() {};
+    virtual ~IRFTiming(){};
 
     /// @return The direction whose bursts this timing applies to.
     virtual TRXDir GetDirection() const = 0;

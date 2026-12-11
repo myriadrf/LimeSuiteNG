@@ -52,7 +52,7 @@ class IUSB
      * @return A list of found USB descriptors
     */
     virtual std::vector<USBDescriptor> enumerateDevices(const std::set<VendorProductId>& ids) = 0;
-    virtual ~IUSB() {};
+    virtual ~IUSB(){};
 
     /**
       @brief Connects to a given USB device.

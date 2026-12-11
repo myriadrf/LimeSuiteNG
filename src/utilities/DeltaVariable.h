@@ -15,7 +15,7 @@ template<class T> class DeltaVariable
    */
     DeltaVariable(T init)
         : mValue(init)
-        , mLastValue(0) {};
+        , mLastValue(0){};
 
     /**
       @brief Sets the value of the delta variable.

@@ -13,7 +13,7 @@ struct GLGlyph {
         , v(0)
         , offset_x(0)
         , offset_y(0)
-        , advance_x(0) {};
+        , advance_x(0){};
     void reset()
     {
         id = -1;

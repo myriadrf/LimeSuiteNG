@@ -54,7 +54,7 @@ class pnlBoardControls : public IModuleFrame
             : title(nullptr)
             , txtValue(nullptr)
             , btnRead(nullptr)
-            , btnWrite(nullptr) {};
+            , btnWrite(nullptr){};
         ~MemoryParamGUI()
         {
             if (title)
@@ -79,7 +79,7 @@ class pnlBoardControls : public IModuleFrame
             : title(nullptr)
             , units(nullptr)
             , rValue(nullptr)
-            , wValue(nullptr) {};
+            , wValue(nullptr){};
         ~Param_GUI()
         {
             if (title)
