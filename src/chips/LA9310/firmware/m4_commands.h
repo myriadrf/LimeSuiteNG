@@ -5,7 +5,7 @@
 
 enum M4_Command {
     // 0 is no command, so that a cleared descriptor does nothing. 7..8 are free.
-    LIME_M4_EEPROM_RELOAD = 1, // rereads the data the firmware keeps from the EEPROM, after the host changed it. Takes ~40 ms
+    LIME_M4_EEPROM_RELOAD = 1, // rereads the data the firmware keeps from the EEPROM (VCO CSW models, serial number for GET_INFO), after the host changed it. Takes ~40 ms
     LIME_M4_SPI_SPEED = 2, // sets and reads the LMS7002M SPI speed and sample point, for testing; spi_speed_payload
     LIME_M4_I2C_SPEED = 3, // sets and reads the I2C bus speed, for testing; i2c_speed_payload
     LIME_M4_UART_SPEED = 4, // sets and reads the GPS UART baud rate, for testing; uart_speed_payload

@@ -218,7 +218,13 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
               return fw ? fw->GetOTPLockStatus(locked) : OpStatus::NotConnected;
           },
           [this]() {
-              // The firmware reports the serial number from the identification page
+              // The firmware reports the serial number it cached from the identification page, have it read the
+              // page again first. Older firmware reads the page on every GET_INFO and does not need this.
+              if (fw)
+              {
+                  uint32_t vcoCswModels = 0;
+                  fw->ReloadEEPROMData(vcoCswModels);
+              }
               LMS64CProtocol::FirmwareInfo fwInfo{};
               LMS64CProtocol::GetFirmwareInfo(*mSerialPort, fwInfo, 0);
               LMS64CProtocol::FirmwareToDescriptor(fwInfo, mDeviceDescriptor);
