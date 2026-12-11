@@ -1,0 +1,10 @@
+target_sources(
+    limesuiteng
+    PRIVATE
+        LimeRFE_Comms.cpp
+        LimeRFE_Identify.cpp
+        LimeRFE_SDRDevice.cpp
+        LimeRFE.cpp
+        LimeRFE_Device.cpp
+        LimeRFESerialFactory.cpp
+        DeviceFactoryLimeRFE.cpp)

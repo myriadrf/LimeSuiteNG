@@ -41,9 +41,6 @@
 #include "DeviceTreeNode.h"
 #include "limesuiteng/Logger.h"
 #include "SOC_GUIFactory.h"
-#include "boards/LimeRFE_8001P/LimeRFE_8001P.h"
-#include <wx/choicdlg.h>
-#include <wx/textdlg.h>
 
 using namespace std;
 using namespace lime;
@@ -179,14 +176,6 @@ limeGUIFrame::limeGUIFrame(wxWindow* parent, const AppArgs& appArgs)
     Connect(menuFileQuit->GetId(), wxEVT_COMMAND_MENU_SELECTED, wxCommandEventHandler(limeGUIFrame::OnQuit));
     mbar->Append(fileMenu, wxT("&File"));
 
-    wxMenuItem* menuAttachLimeRFE = new wxMenuItem(mnuModules,
-        ID_MENUITEM_LIMERFE,
-        wxT("Attach LimeRFE-8001P (I2C)..."),
-        wxT("Add a LimeRFE-8001P daisy chained to the connected device's I2C to the device tree"),
-        wxITEM_NORMAL);
-    mnuModules->Append(menuAttachLimeRFE);
-    mnuModules->AppendSeparator();
-    Connect(ID_MENUITEM_LIMERFE, wxEVT_COMMAND_MENU_SELECTED, wxCommandEventHandler(limeGUIFrame::OnAttachLimeRFE_8001P));
     mbar->Append(mnuModules, wxT("Modules"));
 
     wxMenuItem* menuHelpAbout = new wxMenuItem(helpMenu,
@@ -353,72 +342,8 @@ void limeGUIFrame::OnDeviceDisconnect()
         lmsControl = nullptr;
     }
 
-    deviceTree->DeleteAllItems(); // destroys the panels before the boards they show
+    deviceTree->DeleteAllItems();
     mContent = nullptr;
-    mAttachedLimeRFE.clear();
-}
-
-void CreateBranch(wxTreeCtrl* treeRoot, wxTreeItemId parentId, const std::shared_ptr<DeviceTreeNode> node);
-
-void limeGUIFrame::OnAttachLimeRFE_8001P(wxCommandEvent& event)
-{
-    if (!lmsControl)
-    {
-        wxMessageBox(_("Connect the device the LimeRFE-8001P is daisy chained to first."), _("LimeRFE-8001P"), wxICON_INFORMATION);
-        return;
-    }
-
-    // I2C bus of the device
-    uint32_t bus = 0;
-    const auto& buses = lmsControl->GetDescriptor().i2cBusIds;
-    if (buses.size() == 1)
-        bus = buses.begin()->second;
-    else if (buses.size() > 1)
-    {
-        wxArrayString names;
-        std::vector<uint32_t> ids;
-        for (const auto& [name, id] : buses)
-        {
-            names.Add(wxString::Format("%s (%u)", name, id));
-            ids.push_back(id);
-        }
-        int index = wxGetSingleChoiceIndex(_("I2C bus the board is connected to:"), _("LimeRFE-8001P"), names, this);
-        if (index < 0)
-            return;
-        bus = ids.at(index);
-    }
-
-    wxString addressText = wxGetTextFromUser(_("I2C address of the board (hex):"),
-        _("LimeRFE-8001P"),
-        wxString::Format("%02X", lime::LimeRFE_8001P::DefaultI2CAddress),
-        this);
-    if (addressText.empty())
-        return;
-    unsigned long address = 0;
-    if (!addressText.ToULong(&address, 16) || address > 0x7F)
-    {
-        wxMessageBox(_("Invalid I2C address"), _("LimeRFE-8001P"), wxICON_ERROR);
-        return;
-    }
-
-    wxBusyCursor busy;
-    auto board = lime::LimeRFE_8001P::OpenI2C(lmsControl, bus, address);
-    if (!board)
-    {
-        wxMessageBox(wxString::Format(_("No LimeRFE-8001P answered at I2C bus %u address 0x%02lX."), bus, address),
-            _("LimeRFE-8001P"),
-            wxICON_ERROR);
-        return;
-    }
-
-    auto node = board->CreateDeviceTreeNode(wxString::Format("LimeRFE-8001P (I2C 0x%02lX)", address).ToStdString());
-    wxTreeItemId root = deviceTree->GetRootItem();
-    if (root.IsOk())
-    {
-        CreateBranch(deviceTree, root, node);
-        deviceTree->ExpandAll();
-    }
-    mAttachedLimeRFE.push_back(std::move(board));
 }
 
 void CreateBranch(wxTreeCtrl* treeRoot, wxTreeItemId parentId, const std::shared_ptr<DeviceTreeNode> node)

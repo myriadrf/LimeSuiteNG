@@ -62,7 +62,10 @@ target_sources(
         protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
         boards/DeviceHandle_tests.cpp
         boards/LMS7002M_SDRDevice_GFIR_tests.cpp
+        boards/LimeRFE_tests.cpp
+        boards/LimeRFE_board_tests.cpp
         boards/LimeRFE_8001P_tests.cpp
+        chips/SC1905/SC1905_tests.cpp
         boards/LMS7002M_MIMOPhaseDifference_tests.cpp
         chips/LMS7002M/LMS7002M_LPF_tests.cpp
         embedded/gfir_tests.cpp)

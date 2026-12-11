@@ -2,6 +2,7 @@
 
 #include "boards/LimeRFE_8001P/LimeRFE_8001P.h"
 #include "chips/LMS8001/LMS8001.h"
+#include "chips/SC1905/SC1905.h"
 #include "comms/SPI/ISPI.h"
 
 #include <cstdio>
@@ -14,31 +15,43 @@ using namespace lime;
 namespace {
 
 /// @brief Records the packets and answers them like the board's MCU does.
-class FakeComms : public ILimeRFE_8001P_Comms
+class FakeComms : public ILimeRFE_Comms
 {
   public:
-    explicit FakeComms(bool controlPackets)
-        : mControlPackets(controlPackets)
+    explicit FakeComms(bool serial)
+        : mSerial(serial)
     {
     }
 
-    OpStatus BoardCommand(const uint8_t* request, uint8_t* reply, std::size_t length) override
+    Link GetLink() const override { return mSerial ? Link::Serial : Link::I2C; }
+
+    OpStatus Transfer(const uint8_t* request, uint8_t* reply, std::size_t length) override
     {
+        if (length == 64)
+        {
+            std::memcpy(reply, request, length);
+            return ControlPacket(reply);
+        }
         commands.emplace_back(request, request + length);
         std::vector<uint8_t> answer(length, 0);
         if (request[0] == 0x13) // GET_CONFIG_FULL
             std::memcpy(&answer[1], boardState.data(), boardState.size());
         else if (request[0] == 0x12) // SET_CONFIG_FULL
             std::memcpy(boardState.data(), &request[1], boardState.size());
+        else if (request[0] == 0x61) // SC1905 message memory: result 0, read data 0xAB 0xCD
+        {
+            answer[1] = 0xAB;
+            answer[2] = 0xCD;
+        }
         else
             answer[0] = request[0];
         std::memcpy(reply, answer.data(), length);
         return OpStatus::Success;
     }
 
-    OpStatus ControlPacket(uint8_t* packet, std::size_t length) override
+    OpStatus ControlPacket(uint8_t* packet)
     {
-        packets.emplace_back(packet, packet + length);
+        packets.emplace_back(packet, packet + 64);
         packet[1] = 1; // completed
         if (packet[0] == (0x80 | 0x26)) // LMS8001 read: answer address + 0x1000
             for (int i = 0; i < packet[2]; ++i)
@@ -52,14 +65,12 @@ class FakeComms : public ILimeRFE_8001P_Comms
         return OpStatus::Success;
     }
 
-    bool HasControlPackets() const override { return mControlPackets; }
-
     std::vector<std::vector<uint8_t>> commands;
     std::vector<std::vector<uint8_t>> packets;
     LimeRFE_8001P::RawState boardState{};
 
   private:
-    bool mControlPackets;
+    bool mSerial;
 };
 
 class FakeI2C : public II2C
@@ -204,7 +215,7 @@ TEST(LimeRFE_8001P, I2CCommandIsWrittenThenRead)
 {
     auto i2c = std::make_shared<FakeI2C>();
     i2c->reply = { 0x11, 42, 0x03, 0, 0 }; // GET_INFO reply: firmware 42, hardware 3
-    LimeRFE_8001P board(std::make_shared<LimeRFE_8001P_I2CComms>(i2c, 0x51));
+    LimeRFE_8001P board(std::make_shared<LimeRFE_I2CComms>(i2c, 0x51));
     LimeRFE_8001P::BoardInfo info;
     ASSERT_EQ(board.GetInfo(info), OpStatus::Success);
     EXPECT_EQ(info.firmwareVersion, 42);
@@ -233,4 +244,47 @@ TEST(LimeRFE_8001P, LMS8001WriteToAddressZeroStartsAPacket)
     EXPECT_EQ(comms->packets[1][8], 0x00);
     EXPECT_EQ(comms->packets[1][9], 0x00);
     EXPECT_EQ(comms->packets[1][11], 3);
+}
+
+TEST(LimeRFE_8001P, SC1905RoutesToItsChannel)
+{
+    // over I2C too: the SC1905 goes through the MCU commands
+    auto comms = std::make_shared<FakeComms>(false);
+    LimeRFE_8001P board(comms);
+    SC1905* chip = board.GetSC1905(1);
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(board.GetSC1905(2), nullptr);
+
+    ASSERT_EQ(chip->WriteLE16(SC1905::EE_RFIN_OFFSET, 0x1234, true), OpStatus::Success);
+    ASSERT_EQ(comms->commands.size(), 2u);
+    EXPECT_EQ(comms->commands[0][0], 0x16); // channel select
+    EXPECT_EQ(comms->commands[0][1], 1);
+    const auto& wr = comms->commands[1];
+    EXPECT_EQ(wr[0], 0x61);
+    EXPECT_EQ(wr[1], 0); // write
+    EXPECT_EQ(wr[2], 0xFC);
+    EXPECT_EQ(wr[3], 0x19);
+    EXPECT_EQ(wr[4], 2);
+    EXPECT_EQ(wr[5], 0x34);
+    EXPECT_EQ(wr[6], 0x12);
+    EXPECT_EQ(wr[7], 1); // EEPROM
+
+    uint16_t value = 0;
+    ASSERT_EQ(chip->ReadBE16(SC1905::CENTER_FREQUENCY, value), OpStatus::Success);
+    EXPECT_EQ(value, 0xABCD);
+    ASSERT_EQ(comms->commands.size(), 3u); // still routed, no new select
+    EXPECT_EQ(comms->commands[2][1], 1); // read
+    EXPECT_EQ(comms->commands[2][4], 2);
+}
+
+TEST(LimeRFE_8001P, SC1905SpecialCommandChecksTheEcho)
+{
+    auto comms = std::make_shared<FakeComms>(false);
+    LimeRFE_8001P board(comms);
+    // the fake MCU answers with zeros, not the SC1905's echo
+    EXPECT_NE(board.GetSC1905(0)->SpecialCommand(SC1905::Command::ClearWarning), OpStatus::Success);
+    const auto& cmd = comms->commands.back();
+    EXPECT_EQ(cmd[0], 0x63);
+    EXPECT_EQ(cmd[1], 0x10);
+    EXPECT_EQ(cmd[2], 0x03);
 }

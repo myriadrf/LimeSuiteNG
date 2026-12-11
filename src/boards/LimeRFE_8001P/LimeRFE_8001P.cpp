@@ -1,7 +1,9 @@
 #include "LimeRFE_8001P.h"
 
+#include "boards/LimeRFE/LimeRFE_Identify.h"
 #include "chips/ADF4002/ADF4002.h"
 #include "chips/LMS8001/LMS8001.h"
+#include "chips/SC1905/SC1905.h"
 #include "comms/SPI/ISPI.h"
 #include "limesuiteng/Logger.h"
 #include "limesuiteng/SDRDevice.h"
@@ -16,13 +18,6 @@
 #include <fstream>
 #include <thread>
 #include <vector>
-
-#ifndef _WIN32
-    #include <fcntl.h>
-    #include <poll.h>
-    #include <termios.h>
-    #include <unistd.h>
-#endif
 
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
@@ -51,10 +46,6 @@ constexpr uint8_t LMS64C_STATUS_COMPLETED = 1;
 constexpr std::size_t LMS64C_PACKET_SIZE = 64;
 constexpr std::size_t LMS64C_HEADER_SIZE = 8;
 constexpr std::size_t LMS64C_PAYLOAD_SIZE = LMS64C_PACKET_SIZE - LMS64C_HEADER_SIZE;
-
-// The MCU needs this long to complete an SC1905 SPI transaction before its reply can be read over I2C
-constexpr auto I2C_REPLY_DELAY = std::chrono::milliseconds(100);
-constexpr int SERIAL_TIMEOUT_MS = 1000;
 
 /// @brief Location of one bit in the raw board state.
 struct StateBit {
@@ -103,183 +94,6 @@ uint8_t AttenuationToCode(double attenuation_dB)
 } // namespace
 
 /*******************************************************************************
- * Transports
- ******************************************************************************/
-
-LimeRFE_8001P_SerialComms::LimeRFE_8001P_SerialComms()
-    : mFd(-1)
-{
-}
-
-LimeRFE_8001P_SerialComms::~LimeRFE_8001P_SerialComms()
-{
-    Close();
-}
-
-#ifndef _WIN32
-OpStatus LimeRFE_8001P_SerialComms::Open(const std::string& portPath)
-{
-    std::lock_guard<std::mutex> lock(mLock);
-    if (mFd >= 0)
-        return OpStatus::Success;
-
-    int fd = open(portPath.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (fd < 0)
-        return ReportError(OpStatus::IOFailure, "LimeRFE-8001P: failed to open %s: %s", portPath.c_str(), strerror(errno));
-
-    termios tty{};
-    if (tcgetattr(fd, &tty) != 0)
-    {
-        close(fd);
-        return ReportError(OpStatus::IOFailure, "LimeRFE-8001P: %s is not a serial port", portPath.c_str());
-    }
-    // Raw 8N1. The board is a USB CDC device, so the baud rate is only nominal.
-    cfmakeraw(&tty);
-    cfsetispeed(&tty, B9600);
-    cfsetospeed(&tty, B9600);
-    tty.c_cflag &= ~(PARENB | CSTOPB | CSIZE | CRTSCTS);
-    tty.c_cflag |= CS8 | CREAD | CLOCAL;
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 0;
-    if (tcsetattr(fd, TCSANOW, &tty) != 0)
-    {
-        close(fd);
-        return ReportError(OpStatus::IOFailure, "LimeRFE-8001P: failed to configure %s", portPath.c_str());
-    }
-    tcflush(fd, TCIOFLUSH);
-    mFd = fd;
-    mPortPath = portPath;
-    return OpStatus::Success;
-}
-
-void LimeRFE_8001P_SerialComms::Close()
-{
-    std::lock_guard<std::mutex> lock(mLock);
-    if (mFd >= 0)
-        close(mFd);
-    mFd = -1;
-}
-
-OpStatus LimeRFE_8001P_SerialComms::Transfer(const uint8_t* request, uint8_t* reply, std::size_t length)
-{
-    std::lock_guard<std::mutex> lock(mLock);
-    if (mFd < 0)
-        return OpStatus::NotConnected;
-
-    // Drop leftovers of an earlier transfer that timed out, so they are not taken as this reply
-    tcflush(mFd, TCIFLUSH);
-
-    std::size_t written = 0;
-    while (written < length)
-    {
-        ssize_t n = write(mFd, request + written, length - written);
-        if (n < 0)
-        {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            return ReportError(OpStatus::IOFailure, "LimeRFE-8001P: write failed: %s", strerror(errno));
-        }
-        written += n;
-    }
-
-    std::vector<uint8_t> buffer(length);
-    std::size_t received = 0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(SERIAL_TIMEOUT_MS);
-    while (received < length)
-    {
-        const auto remaining =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-        if (remaining <= 0)
-            return OpStatus::Timeout;
-        pollfd pfd{ mFd, POLLIN, 0 };
-        int ret = poll(&pfd, 1, static_cast<int>(remaining));
-        if (ret < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            return OpStatus::IOFailure;
-        }
-        if (ret == 0)
-            return OpStatus::Timeout;
-        ssize_t n = read(mFd, buffer.data() + received, length - received);
-        if (n < 0)
-        {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            return OpStatus::IOFailure;
-        }
-        if (n == 0)
-            return OpStatus::IOFailure; // device gone
-        received += n;
-    }
-    std::memcpy(reply, buffer.data(), length);
-    return OpStatus::Success;
-}
-#else
-OpStatus LimeRFE_8001P_SerialComms::Open(const std::string& portPath)
-{
-    return ReportError(OpStatus::NotImplemented, "LimeRFE-8001P: serial ports are not supported on this platform");
-}
-
-void LimeRFE_8001P_SerialComms::Close()
-{
-}
-
-OpStatus LimeRFE_8001P_SerialComms::Transfer(const uint8_t* request, uint8_t* reply, std::size_t length)
-{
-    return OpStatus::NotImplemented;
-}
-#endif
-
-bool LimeRFE_8001P_SerialComms::IsOpen() const
-{
-    return mFd >= 0;
-}
-
-OpStatus LimeRFE_8001P_SerialComms::BoardCommand(const uint8_t* request, uint8_t* reply, std::size_t length)
-{
-    return Transfer(request, reply, length);
-}
-
-OpStatus LimeRFE_8001P_SerialComms::ControlPacket(uint8_t* packet, std::size_t length)
-{
-    return Transfer(packet, packet, length);
-}
-
-LimeRFE_8001P_I2CComms::LimeRFE_8001P_I2CComms(std::shared_ptr<II2C> port, uint16_t address)
-    : mPort(port)
-    , mAddress(address)
-{
-}
-
-OpStatus LimeRFE_8001P_I2CComms::BoardCommand(const uint8_t* request, uint8_t* reply, std::size_t length)
-{
-    std::lock_guard<std::mutex> lock(mLock);
-    OpStatus status = mPort->I2CWrite(mAddress, 0, 0, request, length);
-    if (status != OpStatus::Success)
-        return status;
-    std::this_thread::sleep_for(I2C_REPLY_DELAY);
-    return mPort->I2CRead(mAddress, 0, 0, reply, length);
-}
-
-SDRDevice_I2C::SDRDevice_I2C(SDRDevice* device, uint32_t bus)
-    : mDevice(device)
-    , mBus(bus)
-{
-}
-
-OpStatus SDRDevice_I2C::I2CWrite(uint16_t address, uint32_t offset, uint8_t offset_len, const uint8_t* data, uint32_t data_length)
-{
-    return mDevice->I2CWrite(mBus, address, offset, offset_len, data, data_length);
-}
-
-OpStatus SDRDevice_I2C::I2CRead(uint16_t address, uint32_t offset, uint8_t offset_len, uint8_t* data, uint32_t data_length)
-{
-    return mDevice->I2CRead(mBus, address, offset, offset_len, data, data_length);
-}
-
-/*******************************************************************************
  * SPI bridges to the board's chips, over LMS64C packets on the serial link
  ******************************************************************************/
 
@@ -287,7 +101,7 @@ OpStatus SDRDevice_I2C::I2CRead(uint16_t address, uint32_t offset, uint8_t offse
 class LimeRFE_8001P_LMS8001_SPI : public ISPI
 {
   public:
-    LimeRFE_8001P_LMS8001_SPI(LimeRFE_8001P& board, std::shared_ptr<ILimeRFE_8001P_Comms> comms, uint8_t channel)
+    LimeRFE_8001P_LMS8001_SPI(LimeRFE_8001P& board, std::shared_ptr<ILimeRFE_Comms> comms, uint8_t channel)
         : mBoard(board)
         , mComms(comms)
         , mChannel(channel)
@@ -337,7 +151,7 @@ class LimeRFE_8001P_LMS8001_SPI : public ISPI
             pkt[0] = LMS64C_CMD_MASK | (isWrite ? LMS64C_CMD_LMS8001_WR : LMS64C_CMD_LMS8001_RD);
             pkt[2] = blocks;
 
-            status = mComms->ControlPacket(pkt.data(), pkt.size());
+            status = mComms->Transfer(pkt.data(), pkt.data(), pkt.size());
             if (status != OpStatus::Success)
                 return status;
             if (pkt[1] != LMS64C_STATUS_COMPLETED)
@@ -355,7 +169,7 @@ class LimeRFE_8001P_LMS8001_SPI : public ISPI
 
   private:
     LimeRFE_8001P& mBoard;
-    std::shared_ptr<ILimeRFE_8001P_Comms> mComms;
+    std::shared_ptr<ILimeRFE_Comms> mComms;
     uint8_t mChannel;
 };
 
@@ -363,7 +177,7 @@ class LimeRFE_8001P_LMS8001_SPI : public ISPI
 class LimeRFE_8001P_ADF4002_SPI : public ISPI
 {
   public:
-    explicit LimeRFE_8001P_ADF4002_SPI(std::shared_ptr<ILimeRFE_8001P_Comms> comms)
+    explicit LimeRFE_8001P_ADF4002_SPI(std::shared_ptr<ILimeRFE_Comms> comms)
         : mComms(comms)
     {
     }
@@ -385,7 +199,7 @@ class LimeRFE_8001P_ADF4002_SPI : public ISPI
             }
             pkt[0] = LMS64C_CMD_MASK | LMS64C_CMD_ADF4002_WR;
             pkt[2] = blocks;
-            OpStatus status = mComms->ControlPacket(pkt.data(), pkt.size());
+            OpStatus status = mComms->Transfer(pkt.data(), pkt.data(), pkt.size());
             if (status != OpStatus::Success)
                 return status;
             if (pkt[1] != LMS64C_STATUS_COMPLETED)
@@ -395,18 +209,134 @@ class LimeRFE_8001P_ADF4002_SPI : public ISPI
     }
 
   private:
-    std::shared_ptr<ILimeRFE_8001P_Comms> mComms;
+    std::shared_ptr<ILimeRFE_Comms> mComms;
+};
+
+/*******************************************************************************
+ * SC1905 transport, over the MCU commands
+ ******************************************************************************/
+
+namespace {
+
+/// @brief The MCU's result code of an SC1905 message memory transaction, as text.
+std::string_view SC1905_ResultToString(uint8_t result)
+{
+    switch (result)
+    {
+    case 0:
+        return "Success"sv;
+    case 1:
+        return "SC1905 RSR read error"sv;
+    case 2:
+        return "SC1905 CHK read error"sv;
+    case 3:
+        return "SC1905 EEPROM busy"sv;
+    case 4:
+        return "SC1905 EEPROM locked"sv;
+    case 5:
+        return "SC1905 EEPROM not locked"sv;
+    default:
+        return "Unknown SC1905 error"sv;
+    }
+}
+
+} // namespace
+
+/// @brief One channel's SC1905. The MCU talks to the SC1905 of the channel the SPI is routed to,
+/// so each access routes the SPI to the channel first.
+class LimeRFE_8001P_SC1905_Comms : public ISC1905_Comms
+{
+  public:
+    LimeRFE_8001P_SC1905_Comms(LimeRFE_8001P& board, std::shared_ptr<ILimeRFE_Comms> comms, uint8_t channel)
+        : mBoard(board)
+        , mComms(comms)
+        , mChannel(channel)
+    {
+    }
+
+    OpStatus MessageMemory(uint16_t address, uint8_t* value, uint8_t bytes, bool isRead, bool eeprom) override
+    {
+        if (bytes != 1 && bytes != 2)
+            return OpStatus::InvalidValue;
+        std::array<uint8_t, LimeRFE_8001P::CommandSize> buf{};
+        buf[0] = CMD_SC1905_SPI_MESSAGE_MEMORY;
+        buf[1] = isRead ? 1 : 0;
+        buf[2] = address >> 8;
+        buf[3] = address;
+        buf[4] = bytes;
+        if (!isRead)
+        {
+            buf[5] = value[0];
+            if (bytes == 2)
+                buf[6] = value[1];
+        }
+        buf[7] = eeprom ? 1 : 0;
+        OpStatus status = Run(buf);
+        if (status != OpStatus::Success)
+            return status;
+        if (isRead)
+        {
+            value[0] = buf[1];
+            if (bytes == 2)
+                value[1] = buf[2];
+        }
+        // The first byte of the reply is the MCU's result code
+        if (buf[0] != 0)
+            return ReportError(OpStatus::Error,
+                "LimeRFE-8001P: SC1905 #%i %s 0x%04X: %s",
+                mChannel + 1,
+                isRead ? "read" : "write",
+                address,
+                SC1905_ResultToString(buf[0]).data());
+        return OpStatus::Success;
+    }
+
+    OpStatus SpecialCommand(const std::array<uint8_t, 4>& request, std::array<uint8_t, 4>& reply) override
+    {
+        std::array<uint8_t, LimeRFE_8001P::CommandSize> buf{};
+        buf[0] = CMD_SC1905_SPI_SPECIAL_COMMAND;
+        std::copy(request.begin(), request.end(), buf.begin() + 1);
+        OpStatus status = Run(buf);
+        if (status != OpStatus::Success)
+            return status;
+        std::copy(buf.begin() + 1, buf.begin() + 1 + reply.size(), reply.begin());
+        return OpStatus::Success;
+    }
+
+    OpStatus Reset() override
+    {
+        std::array<uint8_t, LimeRFE_8001P::CommandSize> buf{};
+        buf[0] = CMD_SC1905_RESET;
+        return Run(buf);
+    }
+
+  private:
+    OpStatus Run(std::array<uint8_t, LimeRFE_8001P::CommandSize>& buf)
+    {
+        std::lock_guard<std::recursive_mutex> lock(mBoard.mChannelLock);
+        OpStatus status = mBoard.EnsureChannelSelected(mChannel);
+        if (status != OpStatus::Success)
+            return status;
+        return mComms->Transfer(buf.data(), buf.data(), buf.size());
+    }
+
+    LimeRFE_8001P& mBoard;
+    std::shared_ptr<ILimeRFE_Comms> mComms;
+    uint8_t mChannel;
 };
 
 /*******************************************************************************
  * Board
  ******************************************************************************/
 
-LimeRFE_8001P::LimeRFE_8001P(std::shared_ptr<ILimeRFE_8001P_Comms> comms, double lms8001RefClk_MHz)
+LimeRFE_8001P::LimeRFE_8001P(std::shared_ptr<ILimeRFE_Comms> comms, double lms8001RefClk_MHz)
     : mComms(comms)
     , mSelectedChannel(-1)
 {
-    if (!mComms->HasControlPackets())
+    for (uint8_t ch = 0; ch < ChannelCount; ++ch)
+        mSC1905.at(ch) = std::make_unique<SC1905>(std::make_shared<LimeRFE_8001P_SC1905_Comms>(*this, mComms, ch));
+
+    if (!HasSPIPeripherals())
         return;
 
     for (uint8_t ch = 0; ch < ChannelCount; ++ch)
@@ -422,29 +352,17 @@ LimeRFE_8001P::LimeRFE_8001P(std::shared_ptr<ILimeRFE_8001P_Comms> comms, double
 
 LimeRFE_8001P::~LimeRFE_8001P() = default;
 
-static std::unique_ptr<LimeRFE_8001P> ProbeBoard(std::shared_ptr<ILimeRFE_8001P_Comms> comms, const std::string& where)
+static std::unique_ptr<LimeRFE_8001P> ProbeBoard(std::shared_ptr<ILimeRFE_Comms> comms, const std::string& where)
 {
-    auto board = std::make_unique<LimeRFE_8001P>(comms);
-    LimeRFE_8001P::BoardInfo info;
-    OpStatus status = board->GetInfo(info);
-    if (status != OpStatus::Success)
-    {
-        lime::error("LimeRFE-8001P: no answer from the board on %s (%s)", where.c_str(), ToString(status).c_str());
+    LimeRFE_Identity identity;
+    if (ProbeLimeRFE(*comms, LimeRFE_Product::LimeRFE_8001P, where, identity) != OpStatus::Success)
         return nullptr;
-    }
-    // An absent board reads back as all zeros or all ones
-    if ((info.firmwareVersion == 0 && info.hardwareVersion == 0) || (info.firmwareVersion == 0xFF && info.hardwareVersion == 0xFF))
-    {
-        lime::error("LimeRFE-8001P: no board found on %s", where.c_str());
-        return nullptr;
-    }
-    lime::info("LimeRFE-8001P on %s: firmware %i, hardware 0x%02X", where.c_str(), info.firmwareVersion, info.hardwareVersion);
-    return board;
+    return std::make_unique<LimeRFE_8001P>(comms);
 }
 
 std::unique_ptr<LimeRFE_8001P> LimeRFE_8001P::OpenSerial(const std::string& portPath)
 {
-    auto comms = std::make_shared<LimeRFE_8001P_SerialComms>();
+    auto comms = std::make_shared<LimeRFE_SerialComms>();
     if (comms->Open(portPath) != OpStatus::Success)
         return nullptr;
     return ProbeBoard(comms, portPath);
@@ -456,7 +374,7 @@ std::unique_ptr<LimeRFE_8001P> LimeRFE_8001P::OpenI2C(std::shared_ptr<II2C> port
         return nullptr;
     char where[32];
     std::snprintf(where, sizeof(where), "I2C address 0x%02X", address);
-    return ProbeBoard(std::make_shared<LimeRFE_8001P_I2CComms>(port, address), where);
+    return ProbeBoard(std::make_shared<LimeRFE_I2CComms>(port, address, I2CReplyDelay), where);
 }
 
 std::unique_ptr<LimeRFE_8001P> LimeRFE_8001P::OpenI2C(SDRDevice* device, uint32_t bus, uint16_t address)
@@ -468,12 +386,13 @@ std::unique_ptr<LimeRFE_8001P> LimeRFE_8001P::OpenI2C(SDRDevice* device, uint32_
 
 bool LimeRFE_8001P::HasSPIPeripherals() const
 {
-    return mComms->HasControlPackets();
+    // The LMS64C packets to the SPI peripherals only go over the serial link
+    return mComms->GetLink() == ILimeRFE_Comms::Link::Serial;
 }
 
 OpStatus LimeRFE_8001P::Command(uint8_t* packet)
 {
-    return mComms->BoardCommand(packet, packet, CommandSize);
+    return mComms->Transfer(packet, packet, CommandSize);
 }
 
 OpStatus LimeRFE_8001P::GetInfo(BoardInfo& info)
@@ -784,196 +703,6 @@ OpStatus LimeRFE_8001P::SC1905_Enable(uint8_t channel, bool enable)
     return SetState(state);
 }
 
-OpStatus LimeRFE_8001P::SC1905_Reset()
-{
-    std::array<uint8_t, CommandSize> buf{};
-    buf[0] = CMD_SC1905_RESET;
-    return Command(buf.data());
-}
-
-std::string_view LimeRFE_8001P::SC1905_ResultToString(uint8_t result)
-{
-    switch (result)
-    {
-    case 0:
-        return "Success"sv;
-    case 1:
-        return "SC1905 RSR read error"sv;
-    case 2:
-        return "SC1905 CHK read error"sv;
-    case 3:
-        return "SC1905 EEPROM busy"sv;
-    case 4:
-        return "SC1905 EEPROM locked"sv;
-    case 5:
-        return "SC1905 EEPROM not locked"sv;
-    default:
-        return "Unknown SC1905 error"sv;
-    }
-}
-
-static OpStatus SC1905_Message(
-    ILimeRFE_8001P_Comms& comms, uint16_t address, uint8_t* value, uint8_t bytes, bool isRead, bool eeprom)
-{
-    if (bytes != 1 && bytes != 2)
-        return OpStatus::InvalidValue;
-    std::array<uint8_t, LimeRFE_8001P::CommandSize> buf{};
-    buf[0] = CMD_SC1905_SPI_MESSAGE_MEMORY;
-    buf[1] = isRead ? 1 : 0;
-    buf[2] = address >> 8;
-    buf[3] = address;
-    buf[4] = bytes;
-    if (!isRead)
-    {
-        buf[5] = value[0];
-        if (bytes == 2)
-            buf[6] = value[1];
-    }
-    buf[7] = eeprom ? 1 : 0;
-    OpStatus status = comms.BoardCommand(buf.data(), buf.data(), buf.size());
-    if (status != OpStatus::Success)
-        return status;
-    if (isRead)
-    {
-        value[0] = buf[1];
-        if (bytes == 2)
-            value[1] = buf[2];
-    }
-    // The first byte of the reply is the MCU's result code
-    if (buf[0] != 0)
-        return ReportError(OpStatus::Error,
-            "LimeRFE-8001P: SC1905 %s 0x%04X: %s",
-            isRead ? "read" : "write",
-            address,
-            LimeRFE_8001P::SC1905_ResultToString(buf[0]).data());
-    return OpStatus::Success;
-}
-
-OpStatus LimeRFE_8001P::SC1905_Read(uint16_t address, uint8_t* value, uint8_t bytes, bool eeprom)
-{
-    return SC1905_Message(*mComms, address, value, bytes, true, eeprom);
-}
-
-OpStatus LimeRFE_8001P::SC1905_Write(uint16_t address, const uint8_t* value, uint8_t bytes, bool eeprom)
-{
-    uint8_t tmp[2]{ value[0], static_cast<uint8_t>(bytes == 2 ? value[1] : 0) };
-    return SC1905_Message(*mComms, address, tmp, bytes, false, eeprom);
-}
-
-OpStatus LimeRFE_8001P::SC1905_SpecialCommand(SC1905Command command)
-{
-    uint8_t code = 0;
-    switch (command)
-    {
-    case SC1905Command::ClearWarning:
-        code = 0x03;
-        break;
-    case SC1905Command::ActivateOutputs:
-        code = 0x04;
-        break;
-    case SC1905Command::WriteMaxPowerCalParamA:
-        code = 0xF5;
-        break;
-    case SC1905Command::WriteMaxPowerCalParamB:
-        code = 0xF6;
-        break;
-    case SC1905Command::ClearMaxPowerCalParamA:
-        code = 0xF3;
-        break;
-    case SC1905Command::ClearMaxPowerCalParamB:
-        code = 0xF4;
-        break;
-    default:
-        return OpStatus::InvalidValue;
-    }
-
-    std::array<uint8_t, CommandSize> buf{};
-    buf[0] = CMD_SC1905_SPI_SPECIAL_COMMAND;
-    buf[1] = 0x10;
-    buf[2] = code;
-    OpStatus status = Command(buf.data());
-    if (status != OpStatus::Success)
-        return status;
-    // The SC1905 echoes the command with the reply flag set
-    if (buf[1] != 0x90 || buf[2] != code || buf[3] != 0 || buf[4] != 0)
-        return ReportError(OpStatus::Error,
-            "LimeRFE-8001P: SC1905 gave a wrong reply to special command 0x%02X: %02X %02X %02X %02X",
-            code,
-            buf[1],
-            buf[2],
-            buf[3],
-            buf[4]);
-    return OpStatus::Success;
-}
-
-OpStatus LimeRFE_8001P::SC1905_ApplyFrequency(uint8_t frequencyRange, uint16_t minFreq_MHz, uint16_t maxFreq_MHz)
-{
-    OpStatus status = SC1905_Write(0x010, &frequencyRange, 1);
-    if (status != OpStatus::Success)
-        return status;
-    // In 0.5 MHz units, big endian
-    const uint16_t minCode = minFreq_MHz * 2;
-    const uint8_t minVal[2]{ static_cast<uint8_t>(minCode >> 8), static_cast<uint8_t>(minCode) };
-    status = SC1905_Write(0x011, minVal, 2);
-    if (status != OpStatus::Success)
-        return status;
-    const uint16_t maxCode = maxFreq_MHz * 2;
-    const uint8_t maxVal[2]{ static_cast<uint8_t>(maxCode >> 8), static_cast<uint8_t>(maxCode) };
-    return SC1905_Write(0x013, maxVal, 2);
-}
-
-std::string_view LimeRFE_8001P::SC1905_StatusToString(uint8_t status)
-{
-    switch (status)
-    {
-    case 0:
-        return "INIT"sv;
-    case 1:
-        return "FSA"sv;
-    case 3:
-        return "TRACK"sv;
-    case 6:
-        return "CAL"sv;
-    case 9:
-        return "PDET"sv;
-    default:
-        return "Unknown"sv;
-    }
-}
-
-std::string_view LimeRFE_8001P::SC1905_ErrorToString(uint8_t errorCode)
-{
-    switch (errorCode)
-    {
-    case 0:
-        return "No Error"sv;
-    case 3:
-        return "EEPROM Corrupted"sv;
-    case 5:
-        return "Center Frequency outside the Defined Frequency Range"sv;
-    case 13:
-        return "Wrong CLK Setting"sv;
-    default:
-        return "Internal Chip Error"sv;
-    }
-}
-
-std::string_view LimeRFE_8001P::SC1905_WarningToString(uint8_t warningCode)
-{
-    switch (warningCode)
-    {
-    case 0:
-        return "No Warning"sv;
-    case 44:
-    case 48:
-        return "Center Frequency Too Low"sv;
-    case 62:
-        return "IC Temperature Outside Allowed Range"sv;
-    default:
-        return "Internal Warning"sv;
-    }
-}
-
 LMS8001* LimeRFE_8001P::GetLMS8001(uint8_t channel)
 {
     if (channel >= ChannelCount)
@@ -988,6 +717,13 @@ std::shared_ptr<ISPI> LimeRFE_8001P::GetLMS8001_SPI(uint8_t channel)
     return mLMS8001_SPI.at(channel);
 }
 
+SC1905* LimeRFE_8001P::GetSC1905(uint8_t channel)
+{
+    if (channel >= ChannelCount)
+        return nullptr;
+    return mSC1905.at(channel).get();
+}
+
 ADF4002* LimeRFE_8001P::GetADF4002()
 {
     return mADF4002.get();
@@ -996,6 +732,9 @@ ADF4002* LimeRFE_8001P::GetADF4002()
 std::shared_ptr<DeviceTreeNode> LimeRFE_8001P::CreateDeviceTreeNode(const std::string& name)
 {
     auto node = std::make_shared<DeviceTreeNode>(this, DeviceTreeClass, name);
+    for (uint8_t ch = 0; ch < ChannelCount; ++ch)
+        node->children.push_back(
+            std::make_shared<DeviceTreeNode>(mSC1905.at(ch).get(), SC1905::DeviceTreeClass, "SC1905 #"s + std::to_string(ch + 1)));
     if (!HasSPIPeripherals())
         return node;
     for (uint8_t ch = 0; ch < ChannelCount; ++ch)
