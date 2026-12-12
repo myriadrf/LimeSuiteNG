@@ -313,6 +313,8 @@ OpStatus LA9310_TRX::Start()
     if (mStreamEnabled)
         return OpStatus::Success;
 
+    if (mPrepareStart)
+        mPrepareStart();
     status = StageStart();
     if (status != OpStatus::Success)
         return status;

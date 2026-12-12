@@ -77,7 +77,14 @@ typedef struct vspa_channel_config {
     // completion and tops out at about 214 MB/s (53 MS/s), too slow for e.g. 61.44 MS/s. Off by default: multi-burst
     // reads made burst ends late at 30.72 MS/s. Set by the host above a sample rate threshold.
     uint32_t tx_ddr_multi_burst : 1;
-    uint32_t reserved : 26;
+    // Timestamp delay compensation, in PHY timer ticks (two converter samples with clock_divider_disabled), computed by
+    // the host (fw_config_t::channel_delay). Rx: rx_allowed is raised this much after the stream origin, so the ADC
+    // samples whose response the decimation filters center on a timestamp are the ones received at that time, and Rx
+    // timestamp 0 is still the stream origin. Tx: each sample is fed to the DAC path this much before its timestamp's
+    // time, so that the interpolation filters and the front end put it on air at that time. Read by the firmware at
+    // stream start (Rx) and for every Tx host buffer.
+    uint32_t delay_phyticks : 16;
+    uint32_t reserved : 10;
 } vspa_channel_config_t;
 #ifdef __cplusplus
 static_assert(sizeof(vspa_channel_config_t) == 4, "host indexes the VSPA array with the same stride");
@@ -91,6 +98,7 @@ typedef struct fw_config {
     uint32_t max_interpolation_exponent : 4;
     uint32_t rx_channel_count : 4; // 0 in firmware older than per channel QEC
     uint32_t tx_channel_count : 4;
+    uint32_t channel_delay : 1; // applies vspa_channel_config_t::delay_phyticks, 0 in older firmware
 } fw_config_t;
 
 #endif

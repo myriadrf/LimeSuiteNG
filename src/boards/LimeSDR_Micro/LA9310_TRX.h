@@ -1,6 +1,7 @@
 #ifndef LIME_LA9310_TRX_H
 #define LIME_LA9310_TRX_H
 
+#include <functional>
 #include <chrono>
 #include <vector>
 #include <atomic>
@@ -55,6 +56,9 @@ class LA9310_TRX : public RFStream
     /// @brief Sets the callback to use for message logging.
     /// @param callback The new callback to use.
     void SetMessageLogCallback(SDRDevice::LogCallbackType callback) { mCallback_logMessage = callback; }
+    /// @brief Sets a function that Start() calls first, before anything is submitted to the VSPA: the board updates the
+    /// firmware's timestamp delays there, as they depend on settings that can change between streams.
+    void SetPrepareStartCallback(std::function<void()> callback) { mPrepareStart = std::move(callback); }
     void StreamStatus(StreamStats* rx, StreamStats* tx) override;
 
     /** @brief The transfer arguments. */
@@ -101,6 +105,7 @@ class LA9310_TRX : public RFStream
     std::condition_variable streamActive;
     std::mutex streamMutex;
     bool mStreamEnabled;
+    std::function<void()> mPrepareStart;
     bool mNeedsRearm{ false }; ///< Stop() has disabled the VSPA pipelines, StageStart() must arm them again
 
     struct Stream {

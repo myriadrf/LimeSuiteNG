@@ -199,6 +199,10 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     /// on the first call after the device is opened or the models in the EEPROM were changed, so that opening the device
     /// does not read the EEPROM. Models without a valid record keep the built-in defaults.
     void LoadVCOCSWModels();
+    /// @brief Computes the delays the VSPA firmware compensates in the timestamps from the current configuration (VSPA
+    /// oversampling, converter rate, LMS7002M filters) and writes them into its channel configs. Call it while not
+    /// streaming. No-op for firmware that does not compensate delays.
+    void UpdateTimestampDelays();
     /// @brief Tells the M4 firmware and the host's model cache that the EEPROM region was written.
     void OnEEPROMWritten(uint32_t address, size_t length);
 

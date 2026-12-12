@@ -92,6 +92,21 @@ class LIME_API LA9310_IQStreamer
     /// see vspa_channel_config_t::tx_ddr_multi_burst). Applies to all Tx channels, set it while not streaming. No-op for
     /// older firmware.
     OpStatus SetTxMultiBurstReads(bool enabled);
+    /// @brief Group delay of the VSPA firmware's decimation (Rx) or interpolation (Tx) filters, in converter (ADC/DAC)
+    /// samples. Rx: a decimated sample's response is centered this much before the ADC sample its timestamp counts it
+    /// at. Tx: the response to a sample is centered this much after its first interpolated output.
+    /// @param oversample Power of 2 ratio, 1 for none
+    static double GetOversamplerDelay(TRXDir dir, uint32_t oversample);
+    /// @return Whether the firmware compensates the delays of SetTimestampDelay()
+    bool IsTimestampDelaySupported() const { return timestampDelaySupported; }
+    /// @brief Sets the delay the firmware compensates in a channel's timestamps (vspa_channel_config_t::delay_phyticks).
+    /// Rx: rx_allowed rises this much after the stream origin, set it to the delay from the RF input to where the
+    /// channel's samples are timestamped. Tx: samples are fed this much before their timestamp, set it to the delay from
+    /// the DAC path's input to the RF output. Rounded to PHY timer ticks, which depend on the converter clock divider:
+    /// set it after SetConverterClockDivider(), while the channel is not streaming. No-op for older firmware.
+    /// @param dir Rx: channel is e_rx_channel, Tx: e_tx_channel
+    /// @param converterSamples The delay in ADC (Rx) or DAC (Tx) samples, negative values are clamped to 0
+    OpStatus SetTimestampDelay(TRXDir dir, uint32_t channel, double converterSamples);
     /// Digital DC offset and IQ imbalance correction of a VSPA channel (e_rx_channel for Rx, 0 for Tx). They apply to
     /// whichever pipe streams the channel. The returned objects report NotSupported for older firmware.
     /// @param channel e_rx_channel for Rx, e_tx_channel for Tx
@@ -133,6 +148,7 @@ class LIME_API LA9310_IQStreamer
     uint8_t txChannelCount;
     uint8_t maxDecimationPow2; ///< from the firmware's fw_info
     uint8_t maxInterpolationPow2;
+    bool timestampDelaySupported; ///< from the firmware's fw_info
 };
 
 } // namespace lime

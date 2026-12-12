@@ -315,11 +315,31 @@ static bool CheckTxStats(const StreamRunResult& run, const std::vector<TxBurst>&
     return ok;
 }
 
+/// @return Sub-sample offset (-0.5..0.5) of the correlation peak around integer lag @p lag: vertex of the parabola
+/// through the correlation magnitudes at lag-1, lag and lag+1. The delay chirp's main lobe is ~50 samples wide, smooth
+/// enough for the parabola.
+static double CorrelationPeakFraction(const std::vector<complex32f_t>& rx, const std::vector<complex32f_t>& reference, int64_t lag)
+{
+    if (lag < 1 || lag + 1 >= static_cast<int64_t>(rx.size()))
+        return 0;
+    const auto at = [&](int64_t l) {
+        return detail::CrossCorrelationAtLag(rx.data(), rx.size(), reference.data(), reference.size(), static_cast<size_t>(l));
+    };
+    const double before = at(lag - 1);
+    const double peak = at(lag);
+    const double after = at(lag + 1);
+    const double curvature = before - 2 * peak + after;
+    if (curvature >= 0)
+        return 0; // not a maximum
+    return std::clamp(0.5 * (before - after) / curvature, -0.5, 0.5);
+}
+
 /// Transmits a single burst at a known timestamp and measures at which Rx timestamp it is received.
 static OpStatus MeasureTimestampDelay(
     RFStream* stream, const std::vector<complex32f_t>& chirp, double sampleRate, int64_t burstStart, int runs)
 {
     std::vector<int64_t> offsets;
+    std::vector<double> preciseOffsets;
     const std::vector<TxBurst> bursts{ { burstStart, MakeBurst(chirp, 0.8) } };
     const size_t rxCount = RxSamplesCount(bursts, sampleRate);
 
@@ -345,7 +365,15 @@ static OpStatus MeasureTimestampDelay(
                   << found.timestamp << ", samples diff: " << diff << ", time diff: " << int64_t(1e6 * diff / sampleRate)
                   << "us, signal correlation: " << found.magnitude << std::endl;
         offsets.push_back(diff);
+        preciseOffsets.push_back(diff + CorrelationPeakFraction(run.rx, chirp, found.timestamp));
     }
+
+    double preciseMean = 0;
+    for (double o : preciseOffsets)
+        preciseMean += o;
+    preciseMean /= preciseOffsets.size();
+    std::cout << std::fixed << std::setprecision(2) << "Interpolated samples diff, mean over " << preciseOffsets.size()
+              << " runs: " << preciseMean << " (" << 1e9 * preciseMean / sampleRate << " ns)" << std::defaultfloat << std::endl;
 
     if (offsets.size() > 1)
     {

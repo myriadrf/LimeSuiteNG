@@ -78,6 +78,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , txChannelCount(0)
     , maxDecimationPow2(0)
     , maxInterpolationPow2(0)
+    , timestampDelaySupported(false)
 {
     if (!fw->IsVSPAFirmwareLoaded())
         return;
@@ -98,6 +99,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         txPipeCount = info.tx_pipe_count;
         rxChannelCount = info.rx_channel_count;
         txChannelCount = info.tx_channel_count;
+        timestampDelaySupported = info.channel_delay;
     }
 
     // Host DMA interfaces of the pipes. Firmware with per pipe arrays no longer publishes the per lane entries.
@@ -323,6 +325,74 @@ OpStatus LA9310_IQStreamer::SetTxMultiBurstReads(bool enabled)
         value.tx_ddr_multi_burst = enabled ? 1 : 0;
         WriteChannelConfig(&tx_channel_configs[ch], value);
     }
+    return OpStatus::Success;
+}
+
+// The VSPA firmware's filter cascades (firmware/limesdr-micro/vspa/Sources/{decimation,interpolation}): x4 stages while
+// at least 4 remains of a cascade's ratio, then a x2 stage, in cascades of at most x16. Decimation runs the x16 cascades
+// first, interpolation runs the remainder first. Stage delays in half samples:
+// - decimation, of the stage's input: both kernels filter with the same symmetric 8 taps (7 inputs of history), x2
+//   output n from inputs 2n-7..2n (centered 3.5 inputs before 2n), x4 sums two such x2 filter outputs (inputs 4n-7..4n+2,
+//   centered 2.5 inputs before 4n).
+// - interpolation, of the stage's output: linear phase prototypes of 16 * L taps, centered (16 * L - 1) / 2 outputs after
+//   an input sample's first output.
+// Keep in step with the firmware's kernels and filter taps.
+static constexpr uint32_t vspaCascadeMaxPow2 = 4;
+static constexpr uint32_t decimatorX2DelayHalfSamples = 7;
+static constexpr uint32_t decimatorX4DelayHalfSamples = 5;
+static constexpr uint32_t InterpolatorDelayHalfSamples(uint32_t stagePow2)
+{
+    return (16u << stagePow2) - 1;
+}
+
+double LA9310_IQStreamer::GetOversamplerDelay(TRXDir dir, uint32_t oversample)
+{
+    const uint32_t pow2 = OversampleRatioToPow2(std::max(1u, oversample));
+    std::vector<uint32_t> cascades; // ratio of each cascade, as power of 2, in the order they run
+    for (uint32_t remaining = pow2; remaining > 0;)
+    {
+        const uint32_t cascade = std::min(remaining, vspaCascadeMaxPow2);
+        cascades.push_back(cascade);
+        remaining -= cascade;
+    }
+    if (dir == TRXDir::Tx)
+        std::reverse(cascades.begin(), cascades.end());
+
+    uint32_t delay = 0; // half converter samples
+    uint32_t done = 0; // ratio applied before the stage, as power of 2
+    for (uint32_t cascade : cascades)
+    {
+        for (uint32_t remaining = cascade; remaining > 0;)
+        {
+            const uint32_t stagePow2 = remaining >= 2 ? 2 : 1;
+            if (dir == TRXDir::Rx)
+                delay += (stagePow2 == 2 ? decimatorX4DelayHalfSamples : decimatorX2DelayHalfSamples) << done;
+            done += stagePow2;
+            if (dir == TRXDir::Tx)
+                delay += InterpolatorDelayHalfSamples(stagePow2) << (pow2 - done);
+            remaining -= stagePow2;
+        }
+    }
+    return delay / 2.0;
+}
+
+OpStatus LA9310_IQStreamer::SetTimestampDelay(TRXDir dir, uint32_t channel, double converterSamples)
+{
+    if (!timestampDelaySupported)
+        return OpStatus::Success;
+    volatile vspa_channel_config_t* config = nullptr;
+    if (dir == TRXDir::Rx && rx_channel_configs && channel < rxChannelCount)
+        config = &rx_channel_configs[channel];
+    else if (dir == TRXDir::Tx && tx_channel_configs && channel < txChannelCount)
+        config = &tx_channel_configs[channel];
+    if (!config)
+        return OpStatus::InvalidValue;
+
+    vspa_channel_config_t value = ReadChannelConfig(config);
+    // with the converter clock divider disabled a PHY timer tick is two converter samples
+    const double ticks = std::round(std::max(0.0, converterSamples) / (value.clock_divider_disabled ? 2 : 1));
+    value.delay_phyticks = static_cast<uint32_t>(std::min(ticks, 65535.0));
+    WriteChannelConfig(config, value);
     return OpStatus::Success;
 }
 

@@ -1311,6 +1311,96 @@ OpStatus LimeSDR_Micro::SetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t chan
     return LMSSetPath(trx, channel, path);
 }
 
+/// Delay from a sample's DAC transfer to the ADC sample that receives it, without the LMS7002M baseband filters: the
+/// LA9310 DAC and ADC pipelines, in converter samples. Measured with frontendDelayTest over the LMS7002M internal RF
+/// loopback with both filters bypassed, without oversampling: 32 at 7.68-61.44 MHz converter rates, in both converter
+/// clock modes, plus 1-16 ns that grow with the signal frequency. A loopback measures only the sum of the Tx and Rx
+/// latency, it is all compensated on Tx: a sample transmitted at timestamp T is received at Rx timestamp T.
+static constexpr double converterPipelineDelay = 32;
+
+/// @brief Group delay of an LMS7002M channel's analog baseband filter as it is configured, in seconds, 0 when bypassed.
+/// Measured on LimeSDR-Micro with frontendDelayTest (interpolated correlation peak) over the internal RF loopback,
+/// sweeping one filter with the other bypassed: about k / bandwidth, k within +-12% over each filter's range (Rx 4-160 MHz,
+/// Tx 5.3-160 MHz). The chip can't report the bandwidth, and another program may have set it, so it is recovered from the
+/// filter's tuning codes by inverting lms7002m_set_rx_lpf() and lms7002m_set_tx_lpf().
+static double LMS7002M_LPFGroupDelay(LMS7002M& chip, TRXDir dir, uint8_t channel)
+{
+    LMS7002M::ChannelScope scope(&chip, channel == 0 ? LMS7002M::Channel::ChA : LMS7002M::Channel::ChB);
+    double bandwidth_MHz = 0;
+    double k_ns_MHz = 0;
+    if (dir == TRXDir::Rx)
+    {
+        switch (chip.Get_SPI_Reg_bits(LMS7002MCSR::INPUT_CTL_PGA_RBB))
+        {
+        case 0: // low band, C_CTL_LPFL_RBB = 120e6 * 18 / (bandwidth * 2 / 3) - 103
+            bandwidth_MHz = 3240.0 / (chip.Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFL_RBB) + 103);
+            k_ns_MHz = 740;
+            break;
+        case 1: // high band, C_CTL_LPFH_RBB = 120e6 * 50 / (bandwidth * 2 / 3) - 50
+            bandwidth_MHz = 9000.0 / (chip.Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFH_RBB) + 50);
+            k_ns_MHz = 570;
+            break;
+        default: // bypassed, loopback or power detector
+            return 0;
+        }
+    }
+    else if (!chip.Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFH_TBB))
+    {
+        // high band, RCAL_LPFH_TBB = 1.13 * bandwidth_MHz - 63.3
+        bandwidth_MHz = (chip.Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFH_TBB) + 63.3) / 1.13;
+        k_ns_MHz = 230;
+    }
+    else if (!chip.Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFLAD_TBB) && !chip.Get_SPI_Reg_bits(LMS7002MCSR::BYPLADDER_TBB))
+    {
+        // low band ladder, RCAL_LPFLAD_TBB piecewise linear in x = bandwidth / 100 kHz
+        const int rcal = chip.Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFLAD_TBB);
+        double x;
+        if (rcal <= 34)
+            x = (rcal + 54.4) / 1.04;
+        else if (rcal <= 180)
+            x = (rcal + 47.8) / 0.941;
+        else
+            x = (rcal + 17.7) / 0.839;
+        bandwidth_MHz = x / 10;
+        k_ns_MHz = 900;
+    }
+    else
+        return 0; // bypassed
+    return bandwidth_MHz > 0 ? k_ns_MHz / bandwidth_MHz * 1e-9 : 0;
+}
+
+void LimeSDR_Micro::UpdateTimestampDelays()
+{
+    if (!iqstreamer || !iqstreamer->IsTimestampDelaySupported())
+        return;
+    LMS7002M& lms = *mLMSChips.at(0);
+    for (const TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+    {
+        const uint8_t channelCount = dir == TRXDir::Rx ? 2 : 1; // a single Tx channel
+        for (uint8_t ch = 0; ch < channelCount; ++ch)
+        {
+            const uint32_t vspaChannel = dir == TRXDir::Rx ? static_cast<uint32_t>(ApiToVSPARxChannel(ch)) : 0;
+            uint32_t converterRate = 0;
+            GetSampleRate(0, dir, ch, &converterRate);
+            const auto oversampler = iqstreamer->GetOversampler(dir, vspaChannel);
+            const uint32_t oversample = oversampler ? oversampler->GetOversample() : 1;
+
+            const double filters = LA9310_IQStreamer::GetOversamplerDelay(dir, oversample);
+            const double lpf = LMS7002M_LPFGroupDelay(lms, dir, ch) * converterRate;
+            const double frontend = dir == TRXDir::Tx ? converterPipelineDelay : 0;
+            lime::debug("%s ch%i timestamp delay: %.2f converter samples (oversampling x%u %.2f, LPF %.2f, converters %.0f)",
+                ToString(dir).c_str(),
+                ch,
+                filters + lpf + frontend,
+                oversample,
+                filters,
+                lpf,
+                frontend);
+            iqstreamer->SetTimestampDelay(dir, vspaChannel, filters + lpf + frontend);
+        }
+    }
+}
+
 std::unique_ptr<lime::RFStream> LimeSDR_Micro::StreamCreate(const StreamConfig& config, uint8_t moduleIndex)
 {
     if (!la9310->IsVSPAFirmwareLoaded())
@@ -1330,6 +1420,8 @@ std::unique_ptr<lime::RFStream> LimeSDR_Micro::StreamCreate(const StreamConfig& 
     }
 
     auto stream = std::make_unique<LA9310_TRX>(iqstreamer, mStreamingPort);
+    UpdateTimestampDelays();
+    stream->SetPrepareStartCallback([this]() { UpdateTimestampDelays(); });
     StreamConfig config_mod = config;
     if (config.hintSampleRate <= 0)
         config_mod.hintSampleRate = GetSampleRate(0, TRXDir::Rx, 0);
