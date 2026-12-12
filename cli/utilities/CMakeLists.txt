@@ -14,6 +14,13 @@ target_link_libraries(frontendDelayTest PRIVATE cli-shared)
 target_precompile_headers(frontendDelayTest REUSE_FROM cli-shared)
 
 add_executable(
+    tddTest
+    tddTest.cpp)
+set_target_properties(tddTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_link_libraries(tddTest PRIVATE cli-shared)
+target_precompile_headers(tddTest REUSE_FROM cli-shared)
+
+add_executable(
     limeVCOcal
     limeVCOcal.cpp)
 set_target_properties(limeVCOcal PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
