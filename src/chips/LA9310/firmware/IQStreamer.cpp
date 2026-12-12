@@ -80,6 +80,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , maxInterpolationPow2(0)
     , timestampDelaySupported(false)
     , halfDuplexSupported(false)
+    , txDDRMaxChannels(1)
 {
     if (!fw->IsVSPAFirmwareLoaded())
         return;
@@ -102,6 +103,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         txChannelCount = info.tx_channel_count;
         timestampDelaySupported = info.channel_delay;
         halfDuplexSupported = info.half_duplex;
+        txDDRMaxChannels = std::max<uint8_t>(1, info.tx_ddr_max_channels);
     }
 
     // Host DMA interfaces of the pipes. Firmware with per pipe arrays no longer publishes the per lane entries.
@@ -319,12 +321,18 @@ OpStatus LA9310_IQStreamer::SetConverterClockDivider(bool enabled)
     return OpStatus::Success;
 }
 
-OpStatus LA9310_IQStreamer::SetTxMultiBurstReads(bool enabled)
+OpStatus LA9310_IQStreamer::SetTxDDRChannels(uint8_t count, uint8_t multiBurstMask)
 {
+    count = std::clamp<uint8_t>(count, 1, txDDRMaxChannels);
     for (uint8_t ch = 0; tx_channel_configs && ch < txChannelCount; ++ch)
     {
         vspa_channel_config_t value = ReadChannelConfig(&tx_channel_configs[ch]);
-        value.tx_ddr_multi_burst = enabled ? 1 : 0;
+        value.tx_ddr_multi_burst = multiBurstMask & 1;
+        if (txDDRMaxChannels > 1) // older firmware has these bits reserved
+        {
+            value.tx_ddr_extra_channels = count - 1;
+            value.tx_ddr_multi_burst_extra = (multiBurstMask >> 1) & 0x7;
+        }
         WriteChannelConfig(&tx_channel_configs[ch], value);
     }
     return OpStatus::Success;

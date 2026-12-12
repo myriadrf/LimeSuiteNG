@@ -1,4 +1,5 @@
 #include "LimeSDR_Micro.h"
+#include <cstdlib>
 #include <functional>
 #include <array>
 #include "limesuiteng/IRFChannel.h"
@@ -531,7 +532,15 @@ static OpStatus SetLA9310SamplingRate(
         // Single-burst DMA reads of the Tx samples top out at about 214 MB/s (53 MS/s). Multi-burst reads are needed
         // above that, but caused late burst ends at 30.72 MS/s, so they are used only from this rate up.
         constexpr double tx_multi_burst_min_sample_rate = 40e6;
-        status = iqstreamer->SetTxMultiBurstReads(sampleRate > tx_multi_burst_min_sample_rate);
+        // Firmware that has more Tx read channels is the high rate build, which is loaded for the rates that need
+        // them. For testing: LIME_TX_DDR_CHANNELS=<count>, LIME_TX_DDR_MBRE=<mask of the channels using multi-burst>.
+        uint8_t txChannels = std::min<uint8_t>(2, iqstreamer->GetTxDDRMaxChannels());
+        uint8_t multiBurstMask = sampleRate > tx_multi_burst_min_sample_rate ? 0xF : 0;
+        if (const char* env = std::getenv("LIME_TX_DDR_CHANNELS"))
+            txChannels = std::strtoul(env, nullptr, 0);
+        if (const char* env = std::getenv("LIME_TX_DDR_MBRE"))
+            multiBurstMask = std::strtoul(env, nullptr, 0);
+        status = iqstreamer->SetTxDDRChannels(txChannels, multiBurstMask);
         if (status != OpStatus::Success)
             return ReportError(status, "Failed to set VSPA Tx DMA mode");
         for (int ch = VSPA_RO0; ch <= VSPA_RX1; ++ch)

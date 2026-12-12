@@ -88,10 +88,15 @@ class LIME_API LA9310_IQStreamer
     /// @brief Tells the firmware whether the ADC/DAC clock dividers (converters at half of DCS_CLK) are enabled, for its
     /// timestamp to PHY timer conversion. Applies to all channels, set it while not streaming. No-op for older firmware.
     OpStatus SetConverterClockDivider(bool enabled);
-    /// @brief Whether the firmware reads Tx samples from host memory with multi-burst DMA (needed for high sample rates,
-    /// see vspa_channel_config_t::tx_ddr_multi_burst). Applies to all Tx channels, set it while not streaming. No-op for
-    /// older firmware.
-    OpStatus SetTxMultiBurstReads(bool enabled);
+    /// @return How many DMA channels the firmware can read Tx samples on (SetTxDDRChannels()). Only its high rate build
+    /// (limesdr-micro-iqplayer-hr, no oversampling) has more than one.
+    uint8_t GetTxDDRMaxChannels() const { return txDDRMaxChannels; }
+    /// @brief How the firmware reads Tx samples from host memory: on how many DMA channels, in turn, and which of them
+    /// use multi-burst reads (vspa_channel_config_t::tx_ddr_extra_channels, tx_ddr_multi_burst(_extra)). Applies to all
+    /// Tx channels from the next stream start.
+    /// @param count DMA channels, clamped to 1..GetTxDDRMaxChannels()
+    /// @param multiBurstMask Bit n: channel n reads with multi-burst DMA
+    OpStatus SetTxDDRChannels(uint8_t count, uint8_t multiBurstMask);
     /// @return Whether the firmware supports Rx half duplex (SetRxHalfDuplex())
     bool IsHalfDuplexSupported() const { return halfDuplexSupported; }
     /// @brief Rx half duplex (vspa_channel_config_t::half_duplex): the firmware drops the Rx samples that overlap Tx
@@ -159,6 +164,7 @@ class LIME_API LA9310_IQStreamer
     uint8_t maxInterpolationPow2;
     bool timestampDelaySupported; ///< from the firmware's fw_info
     bool halfDuplexSupported; ///< from the firmware's fw_info
+    uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 };
 
 } // namespace lime

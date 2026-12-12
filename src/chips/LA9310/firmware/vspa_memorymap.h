@@ -89,7 +89,15 @@ typedef struct vspa_channel_config {
     // is being filled at the gap is completed early, flagged IQSTREAM_TRUNCATED, the next one starts with the timestamp
     // after the gap and is flagged IQSTREAM_HALF_DUPLEX_GAP. Requires fw_config_t::half_duplex.
     uint32_t half_duplex : 1;
-    uint32_t reserved : 9;
+    // Tx only: read host DDR on this many DMA channels plus one, in turn, for more reads in flight. One channel's reads
+    // are latency bound below the rate 153.6 MS/s needs, even with multi-burst reads. At most
+    // fw_config_t::tx_ddr_max_channels, read at stream start (Tx prime).
+    uint32_t tx_ddr_extra_channels : 2;
+    // Tx only: the extra channels (bit 0: the second one) that also read with multi-burst DMA, if tx_ddr_multi_burst
+    // (which applies to the first channel). Multi-burst reads take more than their round robin share of the DMA
+    // engines, which can starve the ADC reads.
+    uint32_t tx_ddr_multi_burst_extra : 3;
+    uint32_t reserved : 3;
 } vspa_channel_config_t;
 #ifdef __cplusplus
 static_assert(sizeof(vspa_channel_config_t) == 4, "host indexes the VSPA array with the same stride");
@@ -105,6 +113,7 @@ typedef struct fw_config {
     uint32_t tx_channel_count : 4;
     uint32_t channel_delay : 1; // applies vspa_channel_config_t::delay_phyticks, 0 in older firmware
     uint32_t half_duplex : 1; // supports vspa_channel_config_t::half_duplex, 0 in older firmware
+    uint32_t tx_ddr_max_channels : 3; // Tx host DDR read channels, vspa_channel_config_t::tx_ddr_extra_channels, 0 = 1
 } fw_config_t;
 
 #endif
