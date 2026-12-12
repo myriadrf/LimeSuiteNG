@@ -975,8 +975,8 @@ OpStatus LMS7002M::SetGenericRxGain_dB(const float_type gvalue, const Channel ch
 
     if (gvalue >= 0)
     {
-        uint8_t tia = 1;
-        if (Modify_SPI_Reg_bits(LMS7002MCSR::G_TIA_RFE, tia) != OpStatus::Success)
+        // retunes the TIA for its new gain, see lms7002m_set_rfe_tia_gain()
+        if (lms7002m_set_rfe_tia_gain(mC_impl, 1) != lime_Result_Success)
             return OpStatus::IOFailure;
     }
     int rcc_ctl_pga_rbb = (430 * (pow(0.65, pga / 10.0)) - 110.35) / 20.4516 + 16; // From data sheet

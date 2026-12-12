@@ -649,6 +649,55 @@ struct lms7002m_decibel lms7002m_get_rfe_loopback_lna_db(lms7002m_context* self,
     return retval;
 }
 
+/// @brief The TIA compensation settings for a TIA feedback capacitor, as lms7002m_set_rx_lpf() sets them.
+static void rx_tia_compensation(uint16_t cfb_tia_rfe, int tiaGain, uint16_t* rcomp_tia_rfe, uint16_t* ccomp_tia_rfe)
+{
+    // the expression is signed and goes negative once cfb_tia_rfe reaches 800, an
+    // unsigned clamp turns that into a huge value and saturates at 15 instead of 0
+    *rcomp_tia_rfe = clamp_int(15 - cfb_tia_rfe * 2 / 100, 0, 15);
+    *ccomp_tia_rfe = clamp_uint((cfb_tia_rfe / 100) + (tiaGain == 1 ? 1 : 0), 0, 15);
+}
+
+lime_Result lms7002m_set_rfe_tia_gain(lms7002m_context* self, uint8_t g_tia_rfe)
+{
+    if (g_tia_rfe < 1 || g_tia_rfe > 3)
+        return lime_Result_InvalidValue;
+
+    // lms7002m_set_rx_lpf() tunes CFB_TIA_RFE for the bandwidth at the current gain:
+    // gain 1: 120e6 * 45 * 3 / bandwidth - 15, gains 2 and 3: 120e6 * 14 * 3 / bandwidth - 10.
+    // Moving between these keeps the TIA bandwidth by converting the tuning, it is only register writes.
+    const int oldGain = lms7002m_spi_read_csr(self, LMS7002M_G_TIA_RFE);
+    if (oldGain != 0 && (oldGain == 1) != (g_tia_rfe == 1))
+    {
+        const uint32_t cfb = lms7002m_spi_read_csr(self, LMS7002M_CFB_TIA_RFE);
+        int32_t newCfb;
+        // Truncated like lms7002m_set_rx_lpf() does. Its gain 2-3 value lost on average half a code, which counts
+        // 45/14 times at gain 1, so it is added back. Converting from gain 2-3 to 1 and back is then exact, so
+        // toggling the gain does not drift the tuning.
+        if (g_tia_rfe == 1)
+            newCfb = (int32_t)((2 * cfb + 21) * 45 / 28) - 15;
+        else
+            newCfb = (int32_t)((cfb + 15) * 14 / 45) - 10;
+        const uint16_t cfb_tia_rfe = clamp_int(newCfb, 0, 4095);
+        uint16_t rcomp_tia_rfe, ccomp_tia_rfe;
+        rx_tia_compensation(cfb_tia_rfe, g_tia_rfe, &rcomp_tia_rfe, &ccomp_tia_rfe);
+        LMS7002M_LOG(self,
+            lime_LogLevel_Debug,
+            "%s: G_TIA %i -> %i, TIA_C %u -> %u, TIA_RCOMP=%i, TIA_CCOMP=%i",
+            __func__,
+            oldGain,
+            g_tia_rfe,
+            cfb,
+            cfb_tia_rfe,
+            rcomp_tia_rfe,
+            ccomp_tia_rfe);
+        lms7002m_spi_modify_csr(self, LMS7002M_CFB_TIA_RFE, cfb_tia_rfe);
+        lms7002m_spi_modify_csr(self, LMS7002M_RCOMP_TIA_RFE, rcomp_tia_rfe);
+        lms7002m_spi_modify_csr(self, LMS7002M_CCOMP_TIA_RFE, ccomp_tia_rfe);
+    }
+    return lms7002m_spi_modify_csr(self, LMS7002M_G_TIA_RFE, g_tia_rfe);
+}
+
 lime_Result lms7002m_set_rfetia_db(lms7002m_context* self, const struct lms7002m_decibel value, const enum lms7002m_channel channel)
 {
     enum lms7002m_channel savedChannel = lms7002m_set_active_channel_readback(self, channel);
@@ -663,7 +712,7 @@ lime_Result lms7002m_set_rfetia_db(lms7002m_context* self, const struct lms7002m
     else if (val >= -3)
         g_tia_rfe = 2;
 
-    uint16_t ret = lms7002m_spi_modify_csr(self, LMS7002M_G_TIA_RFE, g_tia_rfe);
+    lime_Result ret = lms7002m_set_rfe_tia_gain(self, g_tia_rfe);
     lms7002m_set_active_channel(self, savedChannel);
     return ret;
 }
@@ -1821,10 +1870,8 @@ lime_Result lms7002m_set_rx_lpf(lms7002m_context* self, uint32_t rfBandwidth_Hz)
         cfb_tia_rfe = ((uint64_t)120000000 * 14 * 3 / rfBandwidth_Hz) - 10;
     cfb_tia_rfe = clamp_uint(cfb_tia_rfe, 0, 4095);
 
-    // the expression is signed and goes negative once cfb_tia_rfe reaches 800, an
-    // unsigned clamp turns that into a huge value and saturates at 15 instead of 0
-    uint16_t rcomp_tia_rfe = clamp_int(15 - cfb_tia_rfe * 2 / 100, 0, 15);
-    uint16_t ccomp_tia_rfe = clamp_uint((cfb_tia_rfe / 100) + (tiaGain == 1 ? 1 : 0), 0, 15);
+    uint16_t rcomp_tia_rfe, ccomp_tia_rfe;
+    rx_tia_compensation(cfb_tia_rfe, tiaGain, &rcomp_tia_rfe, &ccomp_tia_rfe);
 
     uint16_t c_ctl_lpfl_rbb = clamp_uint(((uint64_t)120000000 * 18 / (rfBandwidth_Hz * 2 / 3)) - 103, 0, 2047);
     const uint16_t c_ctl_lpfh_rbb = clamp_uint(((uint64_t)120000000 * 50 / (rfBandwidth_Hz * 2 / 3)) - 50, 0, 255);

@@ -90,6 +90,10 @@ lime_Result lms7002m_set_rfe_loopback_lna_db(
     struct lms7002m_context* self, const struct lms7002m_decibel gain, const enum lms7002m_channel channel);
 struct lms7002m_decibel lms7002m_get_rfe_loopback_lna_db(struct lms7002m_context* self, const enum lms7002m_channel channel);
 
+/// @brief Sets the TIA gain (G_TIA_RFE 1-3) of the active channel. Retunes the TIA feedback capacitor, which
+/// lms7002m_set_rx_lpf() sets for the bandwidth at the current gain, so the TIA bandwidth stays the same. Only writes
+/// registers, so it can be used while streaming.
+lime_Result lms7002m_set_rfe_tia_gain(struct lms7002m_context* self, uint8_t g_tia_rfe);
 lime_Result lms7002m_set_rfetia_db(
     struct lms7002m_context* self, const struct lms7002m_decibel value, const enum lms7002m_channel channel);
 struct lms7002m_decibel lms7002m_get_rfetia_db(struct lms7002m_context* self, const enum lms7002m_channel channel);
