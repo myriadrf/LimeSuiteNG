@@ -635,19 +635,19 @@ OpStatus LA9310_TRX::RxSetup()
     for (uint32_t i = 0; i < mRx.packetsPool->max_size(); ++i)
         mRx.packetsPool->push(new StreamPacket(1024 * 32, chCount, userSampleSize));
 
-    // Don't just use REALTIME scheduling, or at least be cautious with it.
-    // if the thread blocks for too long, Linux can trigger RT throttling
-    // which can cause unexpected data packet losses and timing issues.
-    // Also need to set policy to default here, because if host process is running
-    // with REALTIME policy, these threads would inherit it and exhibit mentioned
-    // issues.
-    // const auto schedulingPolicy = ThreadPolicy::REALTIME;
+    // The VSPA reuses the Rx buffers without waiting for this thread: a reader delayed by a few ms (16 buffers of
+    // ~100us) loses samples. REALTIME scheduling is safe only when the worker blocks on the DMA events (usePoll): a
+    // spinning realtime thread can exceed its kernel scheduling slot and trigger RT throttling. The policy is set
+    // explicitly in both cases so the worker does not inherit REALTIME from the host process. HIGH is realtime priority
+    // 82: within common RLIMIT_RTPRIO grants (e.g. 95), unlike HIGHEST (99, which the kernel's own threads use).
+    const auto schedulingPolicy = mConfig.extraConfig.usePoll ? ThreadPolicy::REALTIME : ThreadPolicy::DEFAULT;
     mRx.terminate.store(false, std::memory_order_relaxed);
     mRx.terminateWorker.store(false, std::memory_order_relaxed);
 
     auto RxLoopFunction = std::bind(&LA9310_TRX::RxWorkLoop, this);
     mRx.thread = std::thread(RxLoopFunction);
-    // SetOSThreadPriority(ThreadPriority::HIGHEST, schedulingPolicy, &mRx.thread);
+    if (SetOSThreadPriority(ThreadPriority::HIGH, schedulingPolicy, &mRx.thread) != 0 && schedulingPolicy == ThreadPolicy::REALTIME)
+        lime::warning("Rx: no permission for realtime scheduling (RLIMIT_RTPRIO), samples may be lost when the system is busy");
 #ifdef __linux__
     char threadName[16]; // limited to 16 chars, including null byte.
     snprintf(threadName, sizeof(threadName), "lime:Rx%i", 0);
@@ -732,6 +732,11 @@ void LA9310_TRX::ReceivePacketsLoop()
     counters.requests = 0; //dma_buffers.size();
     const int bufferCount = rx_buffers[0].size();
     const int chCount = mConfig.channels.at(TRXDir::Rx).size();
+    // The VSPA writes into the Rx buffers in turn and doesn't wait for this reader. When the reader is bufferCount
+    // transfers behind, the oldest unread buffer is being overwritten. Unread buffers this far behind are dropped,
+    // leaving one transfer's time to copy the next. The output block descriptors last MFIFO_SIZE transfers.
+    const int64_t maxBacklog = bufferCount - 1;
+    assert(bufferCount <= MFIFO_SIZE);
 
     // use last pipeline for pacing data, once it has it, previous pipelines are also ready
     auto pacing_dma = iqstreamer->rx_dma[chCount - 1];
@@ -808,6 +813,17 @@ void LA9310_TRX::ReceivePacketsLoop()
             else
                 std::this_thread::yield();
             continue;
+        }
+
+        if (static_cast<int64_t>(counters.completed - counters.requests) >= maxBacklog)
+        {
+            // Reader overrun: continue from the newest completed transfer. The timestamp check below counts the gap
+            // as a loss.
+            const int64_t dropped = counters.completed - 1 - counters.requests;
+            lime::debug("Rx: reader overrun, dropped %" PRIi64 " buffers", dropped);
+            counters.requests = counters.completed - 1;
+            ++stats.overrun;
+            overrun.add(1);
         }
 
         if (outputPkt == nullptr)
