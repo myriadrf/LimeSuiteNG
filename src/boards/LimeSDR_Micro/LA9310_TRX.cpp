@@ -602,6 +602,23 @@ OpStatus LA9310_TRX::RxSetup()
         const char* gf = std::getenv("LIME_RX_GAP_FILL");
         mRxGapFill = !(gf && gf[0] == '0');
     }
+    {
+        // TDD at high sample rates: the VSPA drops the Rx samples that overlap Tx bursts, Receive() returns zeros for
+        // them (with gap fill)
+        const char* hd = std::getenv("LIME_HALF_DUPLEX");
+        mRxHalfDuplex = hd && hd[0] == '1';
+        mRxHalfDuplexGaps = 0;
+        status = iqstreamer->SetRxHalfDuplex(mRxHalfDuplex);
+        if (status == OpStatus::NotSupported)
+        {
+            lime::warning("Rx: VSPA firmware does not support half duplex, streaming full duplex");
+            mRxHalfDuplex = false;
+        }
+        else if (status != OpStatus::Success)
+            return status;
+        if (mRxHalfDuplex)
+            lime::info("Rx: half duplex, Rx samples overlapping Tx bursts are dropped");
+    }
     const int chCount = std::max(mConfig.channels.at(lime::TRXDir::Rx).size(), mConfig.channels.at(lime::TRXDir::Tx).size());
     const int sampleSize = 4; // sizeof IQ pair
 
@@ -838,7 +855,7 @@ void LA9310_TRX::ReceivePacketsLoop()
             std::snprintf(msg,
                 sizeof(msg) - 1,
                 "%s Rx%i: %3.3f MB/s | TS:%" PRIu64 " pkt:%" PRIi64 " o:%i(%+i) l:%i(%+i) dma:%" PRIu64 "/%" PRIu64 "(+%" PRIu64
-                ") swFIFO:%" PRIuPTR " now:%f (%li) gapfill:%" PRIu64,
+                ") swFIFO:%" PRIuPTR " now:%f (%li) gapfill:%" PRIu64 " hdgap:%" PRIu64,
                 "la9310",
                 0,
                 stats.dataRate_Bps / 1e6,
@@ -854,7 +871,8 @@ void LA9310_TRX::ReceivePacketsLoop()
                 fifo->size(),
                 rfnow.GetSeconds() + rfnow.GetFracSeconds(),
                 rfnow.GetTicks(),
-                mRxGapFilled);
+                mRxGapFilled,
+                mRxHalfDuplexGaps);
             if (showStats)
                 printf("%s\n", msg);
             if (mCallback_logMessage)
@@ -911,7 +929,9 @@ void LA9310_TRX::ReceivePacketsLoop()
             samplesProduced = blockSize / sizeof(complex16_t);
 
             uint64_t block_ts = uint64_t(block.timestamp_msb) << 32 | block.timestamp_lsb;
-            if (timestamp != block_ts)
+            if ((block.flags & IQSTREAM_HALF_DUPLEX_GAP) && block_ts > timestamp)
+                ++mRxHalfDuplexGaps;
+            else if (timestamp != block_ts)
             {
                 lime::debug("Rx: samples discontinuity, expected TS:%" PRIu64 ", got:%" PRIu64 " (%+" PRIi64 ")",
                     timestamp,
@@ -1200,7 +1220,7 @@ void LA9310_TRX::RxDirectPoll()
         std::snprintf(msg,
             sizeof(msg) - 1,
             "la9310 Rx: %3.3f MB/s | TS:%" PRIu64 " pkt:%" PRIi64 " o:%" PRIu32 "(%+i) l:%" PRIu32 "(%+i) dma:%" PRIu64 "/%" PRIu64
-            "(+%" PRIu64 ") gapfill:%" PRIu64,
+            "(+%" PRIu64 ") gapfill:%" PRIu64 " hdgap:%" PRIu64,
             stats.dataRate_Bps / 1e6,
             stats.timestamp,
             stats.packets,
@@ -1211,7 +1231,8 @@ void LA9310_TRX::RxDirectPoll()
             d.read,
             d.completed,
             d.completed - d.read,
-            mRxGapFilled);
+            mRxGapFilled,
+            mRxHalfDuplexGaps);
         if (showStats)
             lime::info("%s", msg);
         if (mCallback_logMessage)
@@ -1300,7 +1321,9 @@ bool LA9310_TRX::RxDirectLoad(std::chrono::steady_clock::time_point deadline)
             for (size_t c = 1; c < chCount; ++c)
                 size = std::min(size, iqstreamer->rx_dma[c]->GetOutputBlock(d.read).size);
             timestamp = int64_t(uint64_t(block.timestamp_msb) << 32 | block.timestamp_lsb);
-            if (d.expectedTimestamp >= 0 && timestamp != d.expectedTimestamp)
+            if (d.expectedTimestamp >= 0 && (block.flags & IQSTREAM_HALF_DUPLEX_GAP) && timestamp > d.expectedTimestamp)
+                ++mRxHalfDuplexGaps;
+            else if (d.expectedTimestamp >= 0 && timestamp != d.expectedTimestamp)
             {
                 lime::debug("Rx: samples discontinuity, expected TS:%" PRIi64 ", got:%" PRIi64 " (%+" PRIi64 ")",
                     d.expectedTimestamp,

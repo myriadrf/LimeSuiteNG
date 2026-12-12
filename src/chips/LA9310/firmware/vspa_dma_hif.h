@@ -11,6 +11,10 @@ enum {
 
     // TCD was completed early because following samples were lost, size is less than requested.
     IQSTREAM_TRUNCATED = (1 << 5),
+
+    // Rx half duplex: the samples before the TCD's were dropped because they overlap a Tx transmission window, the gap
+    // between the previous TCD's samples and this TCD's timestamp is expected and is not a loss.
+    IQSTREAM_HALF_DUPLEX_GAP = (1 << 6),
 };
 
 #include <stdint.h>

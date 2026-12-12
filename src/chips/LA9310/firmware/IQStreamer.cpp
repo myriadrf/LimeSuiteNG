@@ -79,6 +79,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , maxDecimationPow2(0)
     , maxInterpolationPow2(0)
     , timestampDelaySupported(false)
+    , halfDuplexSupported(false)
 {
     if (!fw->IsVSPAFirmwareLoaded())
         return;
@@ -100,6 +101,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         rxChannelCount = info.rx_channel_count;
         txChannelCount = info.tx_channel_count;
         timestampDelaySupported = info.channel_delay;
+        halfDuplexSupported = info.half_duplex;
     }
 
     // Host DMA interfaces of the pipes. Firmware with per pipe arrays no longer publishes the per lane entries.
@@ -324,6 +326,19 @@ OpStatus LA9310_IQStreamer::SetTxMultiBurstReads(bool enabled)
         vspa_channel_config_t value = ReadChannelConfig(&tx_channel_configs[ch]);
         value.tx_ddr_multi_burst = enabled ? 1 : 0;
         WriteChannelConfig(&tx_channel_configs[ch], value);
+    }
+    return OpStatus::Success;
+}
+
+OpStatus LA9310_IQStreamer::SetRxHalfDuplex(bool enabled)
+{
+    if (!halfDuplexSupported || !rx_channel_configs)
+        return enabled ? OpStatus::NotSupported : OpStatus::Success;
+    for (uint8_t ch = 0; ch < rxChannelCount; ++ch)
+    {
+        vspa_channel_config_t value = ReadChannelConfig(&rx_channel_configs[ch]);
+        value.half_duplex = enabled ? 1 : 0;
+        WriteChannelConfig(&rx_channel_configs[ch], value);
     }
     return OpStatus::Success;
 }

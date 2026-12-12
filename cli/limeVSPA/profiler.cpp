@@ -141,6 +141,10 @@ static std::string OpName(uint32_t op)
         return "T_MBOX";
     case T_PROXY:
         return "T_PROXY";
+    case T_META:
+        return "T_META";
+    case T_RX_HD_GAP:
+        return "T_RX_HD_GAP";
 
     default: {
         char ctemp[32];

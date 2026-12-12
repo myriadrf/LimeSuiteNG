@@ -84,7 +84,12 @@ typedef struct vspa_channel_config {
     // time, so that the interpolation filters and the front end put it on air at that time. Read by the firmware at
     // stream start (Rx) and for every Tx host buffer.
     uint32_t delay_phyticks : 16;
-    uint32_t reserved : 10;
+    // Rx only: half duplex, the firmware drops the ADC buffers that overlap a Tx transmission window instead of writing
+    // them to the host, so that the single DMA write engine serves only the DAC while transmitting. The host buffer that
+    // is being filled at the gap is completed early, flagged IQSTREAM_TRUNCATED, the next one starts with the timestamp
+    // after the gap and is flagged IQSTREAM_HALF_DUPLEX_GAP. Requires fw_config_t::half_duplex.
+    uint32_t half_duplex : 1;
+    uint32_t reserved : 9;
 } vspa_channel_config_t;
 #ifdef __cplusplus
 static_assert(sizeof(vspa_channel_config_t) == 4, "host indexes the VSPA array with the same stride");
@@ -99,6 +104,7 @@ typedef struct fw_config {
     uint32_t rx_channel_count : 4; // 0 in firmware older than per channel QEC
     uint32_t tx_channel_count : 4;
     uint32_t channel_delay : 1; // applies vspa_channel_config_t::delay_phyticks, 0 in older firmware
+    uint32_t half_duplex : 1; // supports vspa_channel_config_t::half_duplex, 0 in older firmware
 } fw_config_t;
 
 #endif

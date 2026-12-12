@@ -92,6 +92,15 @@ class LIME_API LA9310_IQStreamer
     /// see vspa_channel_config_t::tx_ddr_multi_burst). Applies to all Tx channels, set it while not streaming. No-op for
     /// older firmware.
     OpStatus SetTxMultiBurstReads(bool enabled);
+    /// @return Whether the firmware supports Rx half duplex (SetRxHalfDuplex())
+    bool IsHalfDuplexSupported() const { return halfDuplexSupported; }
+    /// @brief Rx half duplex (vspa_channel_config_t::half_duplex): the firmware drops the Rx samples that overlap Tx
+    /// transmission windows instead of writing them to host memory, which leaves its DMA write engine to the DAC while
+    /// transmitting. The transfer that is being filled at a gap completes early, the first one after the gap is flagged
+    /// IQSTREAM_HALF_DUPLEX_GAP.
+    /// Applies to all Rx channels, set it while not streaming.
+    /// @return NotSupported if the firmware does not support it and enabled is true
+    OpStatus SetRxHalfDuplex(bool enabled);
     /// @brief Group delay of the VSPA firmware's decimation (Rx) or interpolation (Tx) filters, in converter (ADC/DAC)
     /// samples. Rx: a decimated sample's response is centered this much before the ADC sample its timestamp counts it
     /// at. Tx: the response to a sample is centered this much after its first interpolated output.
@@ -149,6 +158,7 @@ class LIME_API LA9310_IQStreamer
     uint8_t maxDecimationPow2; ///< from the firmware's fw_info
     uint8_t maxInterpolationPow2;
     bool timestampDelaySupported; ///< from the firmware's fw_info
+    bool halfDuplexSupported; ///< from the firmware's fw_info
 };
 
 } // namespace lime

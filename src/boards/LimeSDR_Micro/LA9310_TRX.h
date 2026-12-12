@@ -79,6 +79,9 @@ class LA9310_TRX : public RFStream
     int64_t mRxNextTs{ -1 };
     uint64_t mRxGapFilled{ 0 };
     bool mRxGapFill{ true };
+    // Rx half duplex: Rx samples overlapping Tx bursts are dropped by the VSPA, the gaps are expected and not a loss
+    bool mRxHalfDuplex{ false };
+    uint64_t mRxHalfDuplexGaps{ 0 }; ///< gaps the VSPA reported so far
     DMA_Buffer txiqflood_mem; ///< from the cached DMA pool, the device reads it
     DMA_Buffer rx_lane_dma_mem[4]; ///< from the cached DMA pool, the device writes them, sized by RxSetup()
     std::vector<DMA_Buffer> rx_buffers[4];
