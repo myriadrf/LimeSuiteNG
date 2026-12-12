@@ -72,12 +72,12 @@ dma_tcd_t IQStreamer_DMA::GetOutputBlock(uint32_t index) const
     return block;
 }
 
-OpStatus IQStreamer_DMA::Wait()
+OpStatus IQStreamer_DMA::Wait(chrono::milliseconds timeout)
 {
     const uint32_t event = dir == DMA_Dir::DMA_FROM_DEVICE ? M4_EVENT::VSPA_DDR_WRITE_DONE : M4_EVENT::VSPA_DDR_READ_DONE;
     // The driver consumes the event when the wait returns. Don't ClearEvents() after it, that would discard events that
     // arrived in the meantime.
-    return pcie->WaitEvent(event, chrono::milliseconds(500));
+    return pcie->WaitEvent(event, timeout);
 }
 
 std::string IQStreamer_DMA::GetName() const

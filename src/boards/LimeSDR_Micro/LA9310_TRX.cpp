@@ -324,6 +324,15 @@ OpStatus LA9310_TRX::Start()
         mStreamEnabled = true;
         streamActive.notify_all();
     }
+    if (mTxDirect.enabled)
+    {
+        // batches written before the start go first
+        std::lock_guard<std::mutex> lock(mTxDirect.mutex);
+        mTxDirect.periodStart = std::chrono::steady_clock::now();
+        mTxDirect.running.store(true, std::memory_order_relaxed);
+        if (TxDirectSubmitPending() != OpStatus::Success)
+            lime::error("Tx: failed to submit samples written before the stream start"s);
+    }
 
     // VSPA start
     const mbox_opc_e command = MBOX_OPC_STREAM_START;
@@ -407,6 +416,14 @@ void LA9310_TRX::Stop()
             while (mTx.stage.load(std::memory_order_relaxed) == Stream::ReadyStage::Active)
                 mTx.cv.wait(lck);
         }
+    }
+
+    if (mTxDirect.enabled)
+    {
+        // Transmit() sees running cleared within a Wait() step and returns, nothing is submitted after the abort below
+        mTxDirect.running.store(false, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(mTxDirect.mutex);
+        TxDirectReset();
     }
 
     uint32_t txStopMask = 0;
@@ -1048,7 +1065,16 @@ OpStatus LA9310_TRX::TxArm()
     mTx.lastTimestamp.store(0, std::memory_order_relaxed);
     if (mConfig.channels.at(TRXDir::Tx).empty())
         return OpStatus::Success;
-    return iqstreamer->PipelineEnable(0x0, 0x1, true);
+    const OpStatus status = iqstreamer->PipelineEnable(0x0, 0x1, true);
+    if (mTxDirect.enabled)
+    {
+        // Priming resets the VSPA's done counter. Nothing is in flight (the stream is stopped), batches written since
+        // Stop() stay pending until Start().
+        std::lock_guard<std::mutex> lock(mTxDirect.mutex);
+        mTxDirect.lastHwIndex = 0;
+        mTxDirect.completed = mTxDirect.submitted;
+    }
+    return status;
 }
 
 OpStatus LA9310_TRX::TxSetup()
@@ -1104,6 +1130,15 @@ OpStatus LA9310_TRX::TxSetup()
     assert(mTxArgs.buffers.size());
     const auto dmaBufferSize = mTxArgs.buffers.front().size();
 
+    {
+        const char* useThread = std::getenv("LIME_TX_THREAD");
+        std::lock_guard<std::mutex> lock(mTxDirect.mutex);
+        mTxDirect.enabled = !(useThread && useThread[0] == '1');
+        mTxDirect.running.store(false, std::memory_order_relaxed);
+        mTxDirect.batches.assign(mTxArgs.buffers.size(), TxDirect::Batch{});
+        TxDirectReset();
+    }
+
     // if (mConfig.extraConfig.tx.samplesInPacket != 0)
     // {
     //     mTx.samplesInPkt = mConfig.extraConfig.tx.samplesInPacket;
@@ -1138,16 +1173,20 @@ OpStatus LA9310_TRX::TxSetup()
         char msg[256];
         std::snprintf(msg,
             sizeof(msg),
-            "Tx%i Setup: samplesInTxPkt:%i maxTxPktInBatch:%i, batchSizeInTime:%gus",
+            "Tx%i Setup: samplesInTxPkt:%i maxTxPktInBatch:%i, batchSizeInTime:%gus, %s",
             chipId,
             mTx.samplesInPkt,
             mTx.packetsToBatch,
-            bufferTimeDuration * 1e6);
+            bufferTimeDuration * 1e6,
+            mTxDirect.enabled ? "direct" : "Tx thread");
         if (showStats)
             printf("%s\n", msg);
         if (mCallback_logMessage)
             mCallback_logMessage(LogLevel::Verbose, msg);
     }
+
+    if (mTxDirect.enabled)
+        return OpStatus::Success; // Transmit() writes the DMA buffers itself, no Tx thread or packets FIFO
 
     mTx.packetsPool = std::make_unique<PacketsFIFO<StreamPacket*>>(1024);
     const uint32_t userSampleSize = mConfig.format == DataFormat::F32 ? sizeof(lime::complex32f_t) : sizeof(lime::complex16_t);
@@ -1310,15 +1349,16 @@ void LA9310_TRX::TransmitPacketsLoop()
 
         {
             volatile proxy_data_t* proxy = proxy_mem.va<volatile proxy_data_t>();
-            uint32_t diff;
-            if ((diff = proxy->tx_udr - last_proxy.tx_udr))
+            // 16 bit counters, the deltas wrap around with them
+            uint16_t diff;
+            if ((diff = uint16_t(proxy->tx_udr - last_proxy.tx_udr)))
             {
                 underrun.add(diff);
                 stats.underrun += diff; // also report it through StreamStatus()
                 last_proxy.tx_udr += diff;
                 trace.add('U', diff, mRx.stats.timestamp, counterDiff, 0);
             }
-            if ((diff = proxy->tx_drop - last_proxy.tx_drop))
+            if ((diff = uint16_t(proxy->tx_drop - last_proxy.tx_drop)))
             {
                 // counted in stats.loss: the periodic loss.set(stats.loss) below would otherwise overwrite the value
                 // accumulated here, and StreamStatus() would never show what the firmware dropped
@@ -1557,6 +1597,13 @@ void LA9310_TRX::TxTeardown()
     }
     pcie->EnableEvents(0, 1 << M4_EVENT::VSPA_DDR_READ_DONE);
 
+    {
+        mTxDirect.running.store(false, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(mTxDirect.mutex);
+        mTxDirect.enabled = false;
+        TxDirectReset();
+    }
+
     if (mTx.stagingPacket)
     {
         delete mTx.stagingPacket;
@@ -1571,6 +1618,300 @@ void LA9310_TRX::TxTeardown()
 
     delete mTx.fifo.release();
     delete mTx.packetsPool.release();
+}
+
+/// @brief Forgets all Tx batches, also the one being filled. Called with mTxDirect.mutex held.
+void LA9310_TRX::TxDirectReset()
+{
+    TxDirect& d = mTxDirect;
+    d.finalized = 0;
+    d.submitted = 0;
+    d.completed = 0;
+    d.lastHwIndex = 0;
+    d.fillBytes = 0;
+    d.timestamp = -1;
+    d.hasTimestamp = false;
+    d.startOfBurst = true;
+    d.lastUnderrun = 0;
+    d.lastDrop = 0;
+    d.bytesInPeriod = 0;
+    d.underrunInPeriod = 0;
+    d.lossAtPeriodStart = mTx.stats.loss;
+    d.periodStart = std::chrono::steady_clock::now();
+}
+
+/// @brief Collects the Tx transfers the VSPA has completed and its underrun/drop counters, logs the periodic statistics.
+/// Called with mTxDirect.mutex held.
+void LA9310_TRX::TxDirectPoll()
+{
+    TxDirect& d = mTxDirect;
+    StreamStats& stats = mTx.stats;
+    if (d.batches.empty())
+        return;
+
+    const uint32_t done = iqstreamer->tx_dma->GetCounters().transfersCompleted;
+    uint64_t diff = ReadySlots(done, d.lastHwIndex, 65536);
+    d.lastHwIndex = done;
+    diff = std::min(diff, d.submitted - d.completed);
+    for (; diff > 0; --diff, ++d.completed)
+    {
+        const uint32_t size = d.batches[d.completed % d.batches.size()].size;
+        stats.bytesTransferred += size;
+        d.bytesInPeriod += size;
+    }
+
+    // the firmware's counters count from the stream start, like the Tx thread only read them while the stream runs
+    if (!d.running.load(std::memory_order_relaxed))
+        return;
+
+    // 16 bit counters, the deltas wrap around with them
+    volatile proxy_data_t* proxy = proxy_mem.va<volatile proxy_data_t>();
+    uint16_t delta;
+    if ((delta = uint16_t(proxy->tx_udr - d.lastUnderrun)))
+    {
+        stats.underrun += delta;
+        d.underrunInPeriod += delta;
+        d.lastUnderrun += delta;
+        TxTrace::Get().add('U', delta, mRx.stats.timestamp, 0, 0);
+    }
+    if ((delta = uint16_t(proxy->tx_drop - d.lastDrop)))
+    {
+        stats.loss += delta;
+        d.lastDrop += delta;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto timePeriod = std::chrono::duration_cast<std::chrono::milliseconds>(now - d.periodStart).count();
+    if (timePeriod < statsPeriod_ms)
+        return;
+
+    stats.dataRate_Bps = 1000.0 * d.bytesInPeriod / timePeriod;
+    if (showStats || mCallback_logMessage)
+    {
+        const int64_t lossDelta = stats.loss - d.lossAtPeriodStart;
+        char msg[512];
+        std::snprintf(msg,
+            sizeof(msg) - 1,
+            "la9310 Tx: %3.3f MB/s | TS:%" PRIu64 " pkt:%" PRIi64 " u:%" PRIu32 "(%+i) l:%" PRIu32 "(%+" PRIi64 ") dma:%" PRIu64
+            "/%" PRIu64 " pending:%" PRIu64,
+            stats.dataRate_Bps / 1e6,
+            stats.timestamp,
+            stats.packets,
+            stats.underrun,
+            d.underrunInPeriod,
+            stats.loss,
+            lossDelta,
+            d.submitted,
+            d.completed,
+            d.finalized - d.submitted);
+        if (showStats)
+            lime::info("%s", msg);
+        if (mCallback_logMessage)
+        {
+            const bool showAsWarning = d.underrunInPeriod || lossDelta;
+            mCallback_logMessage(showAsWarning ? LogLevel::Warning : LogLevel::Debug, msg);
+        }
+    }
+    d.periodStart = now;
+    d.bytesInPeriod = 0;
+    d.underrunInPeriod = 0;
+    d.lossAtPeriodStart = stats.loss;
+}
+
+/// @brief Submits the finalized batches to the VSPA TCD FIFO. Called with mTxDirect.mutex held, while the stream runs.
+/// A batch that fails stays pending and is retried by the next call.
+OpStatus LA9310_TRX::TxDirectSubmitPending()
+{
+    TxDirect& d = mTxDirect;
+    TxTrace& trace = TxTrace::Get();
+    while (d.submitted < d.finalized)
+    {
+        const size_t index = d.submitted % d.batches.size();
+        const TxDirect::Batch& batch = d.batches[index];
+        trace.add('S',
+            batch.timestamp,
+            mRx.stats.timestamp,
+            (batch.size & 0xFFFF) | uint32_t((d.submitted & 0xFFFF) << 16),
+            (batch.flags & 0xFF) | (((d.submitted - d.completed) & 0xFF) << 8));
+        const OpStatus status =
+            iqstreamer->tx_dma->SubmitTransfer(mTxArgs.buffers[index], batch.size, batch.timestamp, batch.flags);
+        if (status != OpStatus::Success)
+        {
+            lime::error("Failed to submit dma write %i", static_cast<int32_t>(status));
+            ++mTx.stats.overrun;
+            return status;
+        }
+        ++d.submitted;
+    }
+    return OpStatus::Success;
+}
+
+/// @brief Closes the batch being filled, it then waits in its DMA buffer to be submitted. Called with mTxDirect.mutex held.
+void LA9310_TRX::TxDirectFinalize(bool endOfBurst)
+{
+    TxDirect& d = mTxDirect;
+    assert(d.fillBytes > 0);
+    const size_t index = d.finalized % d.batches.size();
+    pcie->DMA_SyncForDevice(mTxArgs.buffers[index]);
+
+    uint32_t flags = IQSTREAM_IRQ; // completions wake the Wait() in TxDirectTemplate()
+    if (d.startOfBurst)
+        flags |= IQSTREAM_TRX_START;
+    if (endOfBurst)
+        flags |= IQSTREAM_TRX_END;
+    if (d.hasTimestamp)
+        flags |= IQSTREAM_HAS_TIMESTAMP;
+    d.batches[index] = TxDirect::Batch{ d.fillBytes, d.timestamp, flags };
+    ++d.finalized;
+
+    StreamStats& stats = mTx.stats;
+    ++stats.packets;
+    if (d.hasTimestamp)
+        stats.timestamp = d.timestamp + d.fillBytes / sizeof(complex16_t);
+
+    d.startOfBurst = endOfBurst;
+    d.fillBytes = 0;
+    d.timestamp = -1;
+    d.hasTimestamp = false;
+}
+
+/// @brief Transmit() without the Tx thread: converts the samples into the DMA buffers on the caller's thread and submits
+/// each batch as soon as it is complete. Blocks while all DMA buffers are in flight, at most for timeout.
+/// Before Start() the samples are kept in the DMA buffers, Start() submits them; once those are full, it returns short.
+template<class T>
+uint32_t LA9310_TRX::TxDirectTemplate(
+    const T* const* samples, uint32_t count, const StreamTxMeta* meta, chrono::microseconds timeout)
+{
+    static_assert(sizeof(T) == sizeof(complex16_t) || std::is_same_v<T, complex32f_t>);
+    TxDirect& d = mTxDirect;
+    std::lock_guard<std::mutex> lock(d.mutex);
+    if (!d.enabled || d.batches.empty() || !samples || !samples[0])
+        return 0;
+
+    const bool useTimestamp = meta && meta->hasTimestamp;
+    const bool flush = meta && (meta->flags & StreamTxMeta::EndOfBurst);
+    int64_t ts = 0;
+    if (useTimestamp)
+    {
+        Timespec t = meta->timestamp;
+        t.SetTickRate(mConfig.hintSampleRate);
+        ts = t.GetTicks();
+    }
+
+    TxTrace& trace = TxTrace::Get();
+    if (trace.on() && useTimestamp)
+        trace.add('W', ts, mRx.stats.timestamp, count, (flush ? 1 : 0) | (((d.finalized - d.completed) & 0xFFFF) << 1));
+
+    const auto deadline = chrono::steady_clock::now() + timeout;
+    const std::shared_ptr<IQStreamer_DMA>& tx_dma = iqstreamer->tx_dma;
+    const size_t bufferCount = d.batches.size();
+    const uint32_t batchSamples = mTxArgs.samplesInPacket * mTxArgs.packetsToBatch;
+    // the VSPA scales 12 bit samples up itself, float samples are scaled to the link's range here
+    const bool toI12 = mConfig.format == DataFormat::I12;
+
+    auto submit = [&]() {
+        if (d.running.load(std::memory_order_relaxed))
+            TxDirectSubmitPending();
+    };
+
+    // Waits until the next DMA buffer is free to fill. Keeps one buffer spare, like the Tx thread.
+    auto waitForBuffer = [&]() -> bool {
+        TxDirectPoll();
+        while (d.finalized - d.completed >= bufferCount - 1)
+        {
+            // only completions free buffers: none come before Start(), or after Stop()
+            if (!d.running.load(std::memory_order_relaxed))
+                return false;
+            const auto now = chrono::steady_clock::now();
+            if (now >= deadline)
+                return false;
+            // short steps, so that Stop() does not wait long for the lock
+            const auto step =
+                std::min<chrono::milliseconds>(chrono::milliseconds(10), chrono::ceil<chrono::milliseconds>(deadline - now));
+            tx_dma->Wait(step);
+            TxDirectPoll();
+        }
+        return true;
+    };
+
+    TxDirectPoll();
+    submit(); // retries a submission that failed earlier
+
+    const T* src = samples[0]; // single Tx pipe, streams the first configured channel
+    uint32_t consumed = 0;
+    while (consumed < count)
+    {
+        if (d.fillBytes == 0)
+        {
+            if (!waitForBuffer())
+                break;
+            pcie->DMA_SyncForCPU(mTxArgs.buffers[d.finalized % bufferCount]);
+        }
+
+        const uint32_t filledSamples = d.fillBytes / sizeof(complex16_t);
+        if (useTimestamp)
+        {
+            // The TCD timestamp is the time of the batch's FIRST sample. Samples that continue the batch contiguously
+            // must not replace it (see TransmitPacketsLoop()).
+            const int64_t pos = ts + consumed;
+            if (filledSamples == 0)
+            {
+                d.timestamp = pos;
+                d.hasTimestamp = true;
+            }
+            else if (!d.hasTimestamp)
+            {
+                d.timestamp = pos - filledSamples;
+                d.hasTimestamp = true;
+            }
+            else if (pos != d.timestamp + filledSamples)
+            {
+                // timestamp discontinuity inside a batch: it ends its burst, these samples start a new one
+                TxDirectFinalize(true);
+                submit();
+                continue;
+            }
+        }
+
+        const uint32_t toCopy = std::min(count - consumed, batchSamples - filledSamples);
+        complex16_t* dest = &mTxArgs.buffers[d.finalized % bufferCount].va<complex16_t>()[filledSamples];
+        if constexpr (std::is_same_v<T, complex32f_t>)
+        {
+            if (toI12)
+            {
+                complex12_t* dest12 = static_cast<complex12_t*>(dest);
+                for (uint32_t i = 0; i < toCopy; ++i)
+                    Rescale(dest12[i], src[consumed + i]);
+            }
+            else
+            {
+                for (uint32_t i = 0; i < toCopy; ++i)
+                    Rescale(dest[i], src[consumed + i]);
+            }
+        }
+        else
+            std::memcpy(static_cast<void*>(dest), &src[consumed], toCopy * sizeof(complex16_t));
+
+        d.fillBytes += toCopy * sizeof(complex16_t);
+        consumed += toCopy;
+
+        const bool endOfBurst = flush && consumed == count;
+        if (d.fillBytes == batchSamples * sizeof(complex16_t) || endOfBurst)
+        {
+            TxDirectFinalize(endOfBurst);
+            submit();
+        }
+    }
+
+    // a flush without samples ends the burst with what is already in the batch
+    if (count == 0 && flush && d.fillBytes > 0)
+    {
+        TxDirectFinalize(true);
+        submit();
+    }
+
+    trace.add('w', ts, mRx.stats.timestamp, consumed);
+    return consumed;
 }
 
 template<class T>
@@ -1672,7 +2013,16 @@ uint32_t LA9310_TRX::StreamTxTemplate(
 /// @param txStats Pointer to rx statistics structure, (Optional, can be NULL)
 void LA9310_TRX::StreamStatus(StreamStats* rxStats, StreamStats* txStats)
 {
-    if (txStats)
+    if (txStats && mTxDirect.enabled)
+    {
+        // Transmit() polls the counters itself while it holds the lock
+        std::unique_lock<std::mutex> lock(mTxDirect.mutex, std::try_to_lock);
+        if (lock.owns_lock())
+            TxDirectPoll();
+        *txStats = mTx.stats;
+        txStats->FIFO = { mTxDirect.batches.size(), static_cast<std::size_t>(mTxDirect.finalized - mTxDirect.completed) };
+    }
+    else if (txStats)
     {
         *txStats = mTx.stats;
         if (mTx.fifo)
@@ -1707,16 +2057,22 @@ uint32_t LA9310_TRX::Receive(lime::complex12_t* const* samples, uint32_t count, 
 
 uint32_t LA9310_TRX::Transmit(const lime::complex32f_t* const* samples, uint32_t count, const StreamTxMeta* meta)
 {
+    if (mTxDirect.enabled)
+        return TxDirectTemplate(samples, count, meta, RFStream::DEFAULT_TIMEOUT);
     return StreamTxTemplate(samples, count, meta, chrono::microseconds(10000));
 }
 
 uint32_t LA9310_TRX::Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta)
 {
+    if (mTxDirect.enabled)
+        return TxDirectTemplate(samples, count, meta, RFStream::DEFAULT_TIMEOUT);
     return StreamTxTemplate(samples, count, meta, chrono::microseconds(100000));
 }
 
 uint32_t LA9310_TRX::Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta)
 {
+    if (mTxDirect.enabled)
+        return TxDirectTemplate(samples, count, meta, RFStream::DEFAULT_TIMEOUT);
     return StreamTxTemplate(samples, count, meta, chrono::microseconds(100000));
 }
 

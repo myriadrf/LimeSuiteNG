@@ -46,6 +46,8 @@ class LA9310_TRX : public RFStream
     uint32_t Transmit(const lime::complex32f_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
     uint32_t Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
     uint32_t Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
+    // Unless LIME_TX_THREAD=1 is set, Transmit() runs without a Tx thread: it converts the samples on the caller's
+    // thread, writes them directly into the DMA buffers and submits them to the VSPA, blocking while all buffers are in flight.
 
     /// @brief Sets the callback to use for message logging.
     /// @param callback The new callback to use.
@@ -144,6 +146,47 @@ class LA9310_TRX : public RFStream
 
     Stream mRx;
     Stream mTx;
+
+    /// @brief State of the threadless Tx path: Transmit() converts the samples on the caller's thread straight into the
+    /// DMA buffers and submits them to the VSPA TCD FIFO.
+    /// Batch n (counted from the pipeline prime) uses DMA buffer n % buffers.size(). Batches are finalized when full or at
+    /// a burst end, submitted once the stream runs (those finalized before Start() wait for it), and completed when the
+    /// VSPA has read them.
+    struct TxDirect {
+        struct Batch {
+            uint32_t size; ///< bytes
+            int64_t timestamp;
+            uint32_t flags;
+        };
+        bool enabled{ false }; ///< Tx uses this path instead of the Tx thread
+        std::mutex mutex; ///< serializes Transmit() against Start()/Stop()/StreamStatus()
+        std::atomic<bool> running{ false }; ///< between Start() and Stop(): batches can be submitted
+        std::vector<Batch> batches; ///< one per DMA buffer
+        uint64_t finalized{ 0 };
+        uint64_t submitted{ 0 };
+        uint64_t completed{ 0 };
+        uint32_t lastHwIndex{ 0 }; ///< VSPA transfers done counter at the last poll
+        // batch being filled, in buffer finalized % buffers.size()
+        uint32_t fillBytes{ 0 };
+        int64_t timestamp{ -1 }; ///< of the first sample in the batch
+        bool hasTimestamp{ false };
+        bool startOfBurst{ true };
+        // statistics
+        uint16_t lastUnderrun{ 0 }; ///< proxy_data_t::tx_udr at the last poll
+        uint16_t lastDrop{ 0 }; ///< proxy_data_t::tx_drop at the last poll
+        int64_t bytesInPeriod{ 0 };
+        int32_t underrunInPeriod{ 0 };
+        int64_t lossAtPeriodStart{ 0 };
+        std::chrono::steady_clock::time_point periodStart;
+    };
+    TxDirect mTxDirect;
+
+    void TxDirectReset();
+    void TxDirectPoll();
+    OpStatus TxDirectSubmitPending();
+    void TxDirectFinalize(bool endOfBurst);
+    template<class T>
+    uint32_t TxDirectTemplate(const T* const* samples, uint32_t count, const StreamTxMeta* meta, std::chrono::microseconds timeout);
 
     template<class T>
     uint32_t StreamMetaToStreamTxMeta(

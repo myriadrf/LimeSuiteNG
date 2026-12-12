@@ -1,6 +1,7 @@
 #ifndef LIME_IQStreamer_DMA_H
 #define LIME_IQStreamer_DMA_H
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 
@@ -39,7 +40,8 @@ class IQStreamer_DMA
     OpStatus Enable(bool enabled, bool loop_table = false);
     State GetCounters();
 
-    OpStatus Wait();
+    /// @brief Waits for the firmware's transfer done event.
+    OpStatus Wait(std::chrono::milliseconds timeout = std::chrono::milliseconds(500));
     std::string GetName() const;
 
     OpStatus SubmitTransfer(DMA_Buffer buffer, size_t size, uint64_t timestamp, uint32_t flags);
