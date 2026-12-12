@@ -42,6 +42,9 @@ class LA9310_TRX : public RFStream
     uint32_t Receive(lime::complex32f_t* const* samples, uint32_t count, StreamRxMeta* meta) override;
     uint32_t Receive(lime::complex16_t* const* samples, uint32_t count, StreamRxMeta* meta) override;
     uint32_t Receive(lime::complex12_t* const* samples, uint32_t count, StreamRxMeta* meta) override;
+    // Unless LIME_RX_THREAD=1 is set, Receive() runs without an Rx thread: it converts the samples on the caller's thread
+    // straight from the DMA buffers the VSPA has filled. The VSPA does not wait for the reader, so the caller has to keep
+    // up: RxSetup() sizes the 32 DMA buffers to hold at least 5 ms of samples.
 
     uint32_t Transmit(const lime::complex32f_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
     uint32_t Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
@@ -72,9 +75,8 @@ class LA9310_TRX : public RFStream
     int64_t mRxNextTs{ -1 };
     uint64_t mRxGapFilled{ 0 };
     bool mRxGapFill{ true };
-    DMA_Buffer rxiqflood_mem; ///< from the cached DMA pool, the device writes it
     DMA_Buffer txiqflood_mem; ///< from the cached DMA pool, the device reads it
-    DMA_Buffer rx_lane_dma_mem[4];
+    DMA_Buffer rx_lane_dma_mem[4]; ///< from the cached DMA pool, the device writes them, sized by RxSetup()
     std::vector<DMA_Buffer> rx_buffers[4];
 
     OpStatus RxSetup();
@@ -180,6 +182,39 @@ class LA9310_TRX : public RFStream
         std::chrono::steady_clock::time_point periodStart;
     };
     TxDirect mTxDirect;
+
+    /// @brief State of the threadless Rx path: Receive() reads and converts the samples on the caller's thread straight
+    /// from the DMA buffers. The VSPA fills the buffers in turn without waiting for the reader: transfer n (counted from
+    /// the pipeline prime) is in DMA buffer n % rx_buffers[lane].size() of every lane, and its output block reports its
+    /// timestamp and size.
+    struct RxDirect {
+        bool enabled{ false }; ///< Rx uses this path instead of the Rx thread
+        std::mutex mutex; ///< serializes Receive() against Stop()/Teardown()/StreamStatus()
+        std::atomic<bool> running{ false }; ///< between Start() and Stop(): transfers complete
+        bool started{ false }; ///< a transfer has been read since the stream start
+        uint64_t completed{ 0 }; ///< transfers the VSPA has completed on the last lane
+        uint64_t read{ 0 }; ///< next transfer to read
+        uint32_t lastHwIndex{ 0 }; ///< VSPA transfers done counter at the last poll
+        // transfer `read`, once loaded
+        bool loaded{ false };
+        uint32_t blockSamples{ 0 };
+        uint32_t blockOffset{ 0 }; ///< samples of the block already returned or skipped
+        int64_t blockTimestamp{ 0 };
+        int64_t expectedTimestamp{ -1 }; ///< of the transfer following the last loaded one, -1 = none yet
+        // statistics
+        int64_t bytesInPeriod{ 0 };
+        uint32_t overrunAtPeriodStart{ 0 };
+        uint32_t lossAtPeriodStart{ 0 };
+        std::chrono::steady_clock::time_point periodStart;
+    };
+    RxDirect mRxDirect;
+
+    void RxDirectReset();
+    void RxDirectPoll();
+    bool RxDirectLoad(std::chrono::steady_clock::time_point deadline);
+    void RxDirectRelease();
+    template<class T>
+    uint32_t RxDirectTemplate(T* const* dest, uint32_t count, StreamRxMeta* meta, std::chrono::microseconds timeout);
 
     void TxDirectReset();
     void TxDirectPoll();
