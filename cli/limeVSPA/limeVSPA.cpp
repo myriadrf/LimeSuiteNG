@@ -390,6 +390,11 @@ int main(int argc, char* argv[])
     args::Flag dma(parser, "dma", "print VSPA DMA", { 'x' });
     args::Flag ctrl(parser, "ctrl", "print Control", { 'e' });
     args::ValueFlag<int> channel(parser, "chan", "Which channel internals", { 'c', "channel" }, 0);
+    args::ValueFlag<std::string> memDump(parser,
+        "addr[:words]",
+        "Print 32-bit words of DMEM at a byte address of the firmware's .map (hex), then exit",
+        { 'm', "mem" },
+        "");
 
     try
     {
@@ -416,6 +421,19 @@ int main(int argc, char* argv[])
 
     if (status != OpStatus::Success)
         return EXIT_FAILURE;
+
+    if (memDump)
+    {
+        const std::string& arg = args::get(memDump);
+        const uint32_t addr = std::stoul(arg, nullptr, 16);
+        const size_t colon = arg.find(':');
+        const uint32_t words = colon == std::string::npos ? 1 : std::stoul(arg.substr(colon + 1), nullptr, 0);
+        const auto* dmem = reinterpret_cast<const volatile uint32_t*>(
+            reinterpret_cast<uint8_t*>(pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000 + (addr & ~3u));
+        for (uint32_t i = 0; i < words; ++i)
+            printf("%08X: %08X %u\n", (addr & ~3u) + i * 4, dmem[i], dmem[i]);
+        return EXIT_SUCCESS;
+    }
 
     signal(SIGINT, intHandler);
 
