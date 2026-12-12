@@ -315,6 +315,17 @@ OpStatus LA9310_IQStreamer::SetConverterClockDivider(bool enabled)
     return OpStatus::Success;
 }
 
+OpStatus LA9310_IQStreamer::SetTxMultiBurstReads(bool enabled)
+{
+    for (uint8_t ch = 0; tx_channel_configs && ch < txChannelCount; ++ch)
+    {
+        vspa_channel_config_t value = ReadChannelConfig(&tx_channel_configs[ch]);
+        value.tx_ddr_multi_burst = enabled ? 1 : 0;
+        WriteChannelConfig(&tx_channel_configs[ch], value);
+    }
+    return OpStatus::Success;
+}
+
 // VSPA DMEM is accessed in 32-bit words
 static void WriteVSPAFloat(volatile float* dest, float value)
 {

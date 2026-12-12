@@ -527,6 +527,12 @@ static OpStatus SetLA9310SamplingRate(
         status = iqstreamer->SetConverterClockDivider(halfRate);
         if (status != OpStatus::Success)
             return ReportError(status, "Failed to set VSPA converter clock divider");
+        // Single-burst DMA reads of the Tx samples top out at about 214 MB/s (53 MS/s). Multi-burst reads are needed
+        // above that, but caused late burst ends at 30.72 MS/s, so they are used only from this rate up.
+        constexpr double tx_multi_burst_min_sample_rate = 40e6;
+        status = iqstreamer->SetTxMultiBurstReads(sampleRate > tx_multi_burst_min_sample_rate);
+        if (status != OpStatus::Success)
+            return ReportError(status, "Failed to set VSPA Tx DMA mode");
         for (int ch = VSPA_RO0; ch <= VSPA_RX1; ++ch)
         {
             auto ovrsample = iqstreamer->GetOversampler(TRXDir::Rx, ch);

@@ -73,7 +73,11 @@ static_assert(sizeof(vspa_qec_params_t) == 32, "host indexes the VSPA array with
 typedef struct vspa_channel_config {
     uint32_t oversample_exponent : 4; // decimation (Rx) or interpolation (Tx) as power of 2, 0..max_*_exponent of fw_info
     uint32_t clock_divider_disabled : 1;
-    uint32_t reserved : 27;
+    // Tx only: read host DDR with multi-burst DMA (DMAC_MBRE). A single-burst read waits for each burst's PCIe
+    // completion and tops out at about 214 MB/s (53 MS/s), too slow for e.g. 61.44 MS/s. Off by default: multi-burst
+    // reads made burst ends late at 30.72 MS/s. Set by the host above a sample rate threshold.
+    uint32_t tx_ddr_multi_burst : 1;
+    uint32_t reserved : 26;
 } vspa_channel_config_t;
 #ifdef __cplusplus
 static_assert(sizeof(vspa_channel_config_t) == 4, "host indexes the VSPA array with the same stride");

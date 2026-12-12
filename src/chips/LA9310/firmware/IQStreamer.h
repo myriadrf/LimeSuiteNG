@@ -88,6 +88,10 @@ class LIME_API LA9310_IQStreamer
     /// @brief Tells the firmware whether the ADC/DAC clock dividers (converters at half of DCS_CLK) are enabled, for its
     /// timestamp to PHY timer conversion. Applies to all channels, set it while not streaming. No-op for older firmware.
     OpStatus SetConverterClockDivider(bool enabled);
+    /// @brief Whether the firmware reads Tx samples from host memory with multi-burst DMA (needed for high sample rates,
+    /// see vspa_channel_config_t::tx_ddr_multi_burst). Applies to all Tx channels, set it while not streaming. No-op for
+    /// older firmware.
+    OpStatus SetTxMultiBurstReads(bool enabled);
     /// Digital DC offset and IQ imbalance correction of a VSPA channel (e_rx_channel for Rx, 0 for Tx). They apply to
     /// whichever pipe streams the channel. The returned objects report NotSupported for older firmware.
     /// @param channel e_rx_channel for Rx, e_tx_channel for Tx
