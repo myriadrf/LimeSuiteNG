@@ -18,13 +18,17 @@ class ILPF
     /// @brief Configures the filter for the given RF bandwidth.
     /// @param bandwidth_Hz The RF bandwidth in Hz.
     virtual OpStatus SetBandwidth(double bandwidth_Hz) = 0;
-    /// @return The RF bandwidth in Hz, 0 if it is not known.
+    /// @return The RF bandwidth in Hz, 0 if it is not known or the filter is bypassed.
     virtual double GetBandwidth() = 0;
     /// @return The RF bandwidth range the filter can be configured to.
     virtual Range<double> GetBandwidthRange() const = 0;
 
     /// @return Disabled if the filter is bypassed.
     virtual TriState IsEnabled() = 0;
+
+    /// @return The group delay of the filter as it is configured, in seconds: the time a signal within the passband
+    /// is delayed by the filter. 0 if the filter is bypassed or its delay is not known.
+    virtual double GetGroupDelay() = 0;
 };
 
 } // namespace lime

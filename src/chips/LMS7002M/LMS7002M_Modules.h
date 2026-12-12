@@ -42,23 +42,62 @@ class LMS7002M_RFPath : public IRFPath
     uint8_t mChannel;
 };
 
+/// @brief Group delay of the LMS7002M baseband filter sections, see LMS7002M_LPF. Each is modeled as k / bandwidth,
+/// k in seconds * Hz (e.g. 740 ns * MHz = 740e-3). A coefficient of 0 means the delay of that section is not known.
+///
+/// The defaults are typical values for any LMS7002M board: the mean of the k measured on LimeSDR-Micro, LimeSDR XTRX
+/// and LimeSDR-USB with frontendDelayTest over the internal RF loopback (Rx LPFL 740/656/547, Rx LPFH 570/569/522,
+/// Tx ladder 900/835/863 ns * MHz; Tx LPFH 230/248 ns * MHz, on XTRX below the measurement resolution). The boards
+/// agree within +-5%, except the Rx LPFL (+-15%). That spread is not from the TIA gain: lms7002m_set_rx_lpf() tunes the
+/// TIA feedback capacitor (CFB_TIA_RFE) for the bandwidth at the current G_TIA_RFE, and tuned at G_TIA_RFE 1, 2 and 3
+/// the XTRX gives 541, 676 and 622 ns * MHz. Gain changes keep it tuned (lms7002m_set_rfe_tia_gain()), a TIA left
+/// tuned for another gain (G_TIA_RFE written directly) shortens the Rx LPFL delay by about a third (XTRX: 419 ns * MHz
+/// at G_TIA_RFE 1 tuned for 3). On boards that
+/// convert the samples in the LMS7002M, every CGEN or TSP logic reset can shift the signal path by one or two samples
+/// as well, which this model does not include.
+struct LMS7002M_LPFGroupDelayModel {
+    double rxLowBand{ 650e-3 }; ///< RBB LPFL, Rx bandwidths up to 30 MHz
+    double rxHighBand{ 550e-3 }; ///< RBB LPFH, Rx bandwidths above 30 MHz
+    double txLowBand{ 870e-3 }; ///< TBB ladder filter, Tx bandwidths up to 33 MHz
+    double txHighBand{ 240e-3 }; ///< TBB LPFH, Tx bandwidths of 56 MHz and above
+};
+
 /// @brief RBB/TBB low pass filter of one LMS7002M channel.
+///
+/// The filter is described by its tuning codes in the chip's registers, which another program may have changed, so
+/// the bandwidth and the group delay are recovered from them on every call. The group delay uses the typical
+/// LMS7002M_LPFGroupDelayModel, a board with its own measurements creates its own LMS7002M_LPF objects with them.
 class LMS7002M_LPF : public ILPF
 {
   public:
-    LMS7002M_LPF(LMS7002M* chip, TRXDir dir, uint8_t channel);
+    using GroupDelayModel = LMS7002M_LPFGroupDelayModel;
+
+    /// @brief The filter section in use, as selected by lms7002m_set_rx_lpf()/lms7002m_set_tx_lpf().
+    enum class Section : uint8_t { Bypassed, RxLowBand, RxHighBand, TxLowBand, TxHighBand };
+
+    LMS7002M_LPF(LMS7002M* chip, TRXDir dir, uint8_t channel, const GroupDelayModel& delayModel = GroupDelayModel());
 
     TRXDir GetDirection() const override { return mDir; }
     OpStatus SetBandwidth(double bandwidth_Hz) override;
     double GetBandwidth() override;
     Range<double> GetBandwidthRange() const override;
     TriState IsEnabled() override;
+    double GetGroupDelay() override;
+
+    /// @brief Reads the section in use and recovers its bandwidth from its tuning codes, by inverting
+    /// lms7002m_set_rx_lpf()/lms7002m_set_tx_lpf(). The result is quantized by the codes' resolution.
+    /// @param[out] bandwidth_Hz The section's RF bandwidth, 0 when bypassed.
+    Section ReadSection(double& bandwidth_Hz);
+
+    const GroupDelayModel& GetGroupDelayModel() const { return mDelayModel; }
 
   private:
     LMS7002M* mChip;
     TRXDir mDir;
     uint8_t mChannel;
-    double mBandwidth_Hz; ///< The chip does not allow reading it back, so the last set value is kept.
+    GroupDelayModel mDelayModel;
+    double mBandwidth_Hz; ///< The last set bandwidth, exact where the one recovered from the codes is quantized
+    double mRecoveredBandwidth_Hz; ///< The bandwidth recovered from the codes right after mBandwidth_Hz was set
 };
 
 /// @brief RxTSP/TxTSP CMIX NCO of one LMS7002M channel.

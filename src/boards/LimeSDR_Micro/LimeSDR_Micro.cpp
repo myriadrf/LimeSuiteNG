@@ -4,6 +4,7 @@
 #include "limesuiteng/IRFChannel.h"
 #include "limesuiteng/IRFSOC.h"
 #include "chips/LMS7002M/DCCorrector.h"
+#include "chips/LMS7002M/LMS7002M_Modules.h"
 #include "limesuiteng/IQuadratureErrorCorrector.h"
 
 #include <cmath>
@@ -818,13 +819,27 @@ class LimeSDR_Micro_Oversampler : public IOversampler
     Resolver resolve;
 };
 
-/// @brief An LMS7002M channel, with the VSPA IQ imbalance corrector and oversampler instead of the LMS7002M ones
+/// Group delay of the LMS7002M baseband filters on LimeSDR-Micro. Measured with frontendDelayTest (interpolated
+/// correlation peak) over the internal RF loopback, sweeping one filter with the other bypassed: about k / bandwidth, k
+/// within +-12% over each filter's range (Rx 4-160 MHz, Tx 5.3-160 MHz).
+static constexpr LMS7002M_LPF::GroupDelayModel lpfDelayModel{
+    .rxLowBand = 740e-3, // 740 ns * MHz
+    .rxHighBand = 570e-3,
+    .txLowBand = 900e-3,
+    .txHighBand = 230e-3,
+};
+
+/// @brief An LMS7002M channel, with the VSPA IQ imbalance corrector and oversampler instead of the LMS7002M ones, and
+/// the LMS7002M filter with the board's group delay model
 class LimeSDR_Micro_RFChannel : public IRFChannel
 {
   public:
-    LimeSDR_Micro_RFChannel(
-        IRFChannel* lms, LimeSDR_Micro_QEC::Resolver resolveQEC, LimeSDR_Micro_Oversampler::Resolver resolveOversampler)
+    LimeSDR_Micro_RFChannel(LMS7002M* chip,
+        IRFChannel* lms,
+        LimeSDR_Micro_QEC::Resolver resolveQEC,
+        LimeSDR_Micro_Oversampler::Resolver resolveOversampler)
         : lms(lms)
+        , lpf(chip, lms->GetDirection(), lms->GetIndex(), lpfDelayModel)
         , qec(std::move(resolveQEC))
         , oversampler(std::move(resolveOversampler))
     {
@@ -834,7 +849,7 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
     uint8_t GetIndex() const override { return lms->GetIndex(); }
     TriState IsEnabled() override { return lms->IsEnabled(); }
     IRFPath* GetRFPath() override { return lms->GetRFPath(); }
-    ILPF* GetLPF() override { return lms->GetLPF(); }
+    ILPF* GetLPF() override { return &lpf; }
     INCO* GetNCO() override { return lms->GetNCO(); }
     uint8_t GetGFIRCount() const override { return lms->GetGFIRCount(); }
     IGFIR* GetGFIR(uint8_t index) override { return lms->GetGFIR(index); }
@@ -848,6 +863,7 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
 
   private:
     IRFChannel* const lms;
+    LMS7002M_LPF lpf;
     LimeSDR_Micro_QEC qec;
     LimeSDR_Micro_Oversampler oversampler;
 };
@@ -856,7 +872,7 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
 class LimeSDR_Micro_RFSOC : public IRFSOC
 {
   public:
-    LimeSDR_Micro_RFSOC(IRFSOC* lms,
+    LimeSDR_Micro_RFSOC(LMS7002M* lms,
         std::function<LimeSDR_Micro_QEC::Resolver(TRXDir, uint8_t)> qecResolver,
         std::function<LimeSDR_Micro_Oversampler::Resolver(TRXDir, uint8_t)> oversamplerResolver)
         : lms(lms)
@@ -866,7 +882,7 @@ class LimeSDR_Micro_RFSOC : public IRFSOC
             auto& list = channels[dir == TRXDir::Tx ? 1 : 0];
             for (uint8_t ch = 0; ch < lms->GetChannelCount(dir); ++ch)
                 list.push_back(std::make_unique<LimeSDR_Micro_RFChannel>(
-                    lms->GetChannel(dir, ch), qecResolver(dir, ch), oversamplerResolver(dir, ch)));
+                    lms, lms->GetChannel(dir, ch), qecResolver(dir, ch), oversamplerResolver(dir, ch)));
         }
     }
 
@@ -1318,57 +1334,6 @@ OpStatus LimeSDR_Micro::SetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t chan
 /// latency, it is all compensated on Tx: a sample transmitted at timestamp T is received at Rx timestamp T.
 static constexpr double converterPipelineDelay = 32;
 
-/// @brief Group delay of an LMS7002M channel's analog baseband filter as it is configured, in seconds, 0 when bypassed.
-/// Measured on LimeSDR-Micro with frontendDelayTest (interpolated correlation peak) over the internal RF loopback,
-/// sweeping one filter with the other bypassed: about k / bandwidth, k within +-12% over each filter's range (Rx 4-160 MHz,
-/// Tx 5.3-160 MHz). The chip can't report the bandwidth, and another program may have set it, so it is recovered from the
-/// filter's tuning codes by inverting lms7002m_set_rx_lpf() and lms7002m_set_tx_lpf().
-static double LMS7002M_LPFGroupDelay(LMS7002M& chip, TRXDir dir, uint8_t channel)
-{
-    LMS7002M::ChannelScope scope(&chip, channel == 0 ? LMS7002M::Channel::ChA : LMS7002M::Channel::ChB);
-    double bandwidth_MHz = 0;
-    double k_ns_MHz = 0;
-    if (dir == TRXDir::Rx)
-    {
-        switch (chip.Get_SPI_Reg_bits(LMS7002MCSR::INPUT_CTL_PGA_RBB))
-        {
-        case 0: // low band, C_CTL_LPFL_RBB = 120e6 * 18 / (bandwidth * 2 / 3) - 103
-            bandwidth_MHz = 3240.0 / (chip.Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFL_RBB) + 103);
-            k_ns_MHz = 740;
-            break;
-        case 1: // high band, C_CTL_LPFH_RBB = 120e6 * 50 / (bandwidth * 2 / 3) - 50
-            bandwidth_MHz = 9000.0 / (chip.Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFH_RBB) + 50);
-            k_ns_MHz = 570;
-            break;
-        default: // bypassed, loopback or power detector
-            return 0;
-        }
-    }
-    else if (!chip.Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFH_TBB))
-    {
-        // high band, RCAL_LPFH_TBB = 1.13 * bandwidth_MHz - 63.3
-        bandwidth_MHz = (chip.Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFH_TBB) + 63.3) / 1.13;
-        k_ns_MHz = 230;
-    }
-    else if (!chip.Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFLAD_TBB) && !chip.Get_SPI_Reg_bits(LMS7002MCSR::BYPLADDER_TBB))
-    {
-        // low band ladder, RCAL_LPFLAD_TBB piecewise linear in x = bandwidth / 100 kHz
-        const int rcal = chip.Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFLAD_TBB);
-        double x;
-        if (rcal <= 34)
-            x = (rcal + 54.4) / 1.04;
-        else if (rcal <= 180)
-            x = (rcal + 47.8) / 0.941;
-        else
-            x = (rcal + 17.7) / 0.839;
-        bandwidth_MHz = x / 10;
-        k_ns_MHz = 900;
-    }
-    else
-        return 0; // bypassed
-    return bandwidth_MHz > 0 ? k_ns_MHz / bandwidth_MHz * 1e-9 : 0;
-}
-
 void LimeSDR_Micro::UpdateTimestampDelays()
 {
     if (!iqstreamer || !iqstreamer->IsTimestampDelaySupported())
@@ -1386,7 +1351,7 @@ void LimeSDR_Micro::UpdateTimestampDelays()
             const uint32_t oversample = oversampler ? oversampler->GetOversample() : 1;
 
             const double filters = LA9310_IQStreamer::GetOversamplerDelay(dir, oversample);
-            const double lpf = LMS7002M_LPFGroupDelay(lms, dir, ch) * converterRate;
+            const double lpf = LMS7002M_LPF(&lms, dir, ch, lpfDelayModel).GetGroupDelay() * converterRate;
             const double frontend = dir == TRXDir::Tx ? converterPipelineDelay : 0;
             lime::debug("%s ch%i timestamp delay: %.2f converter samples (oversampling x%u %.2f, LPF %.2f, converters %.0f)",
                 ToString(dir).c_str(),

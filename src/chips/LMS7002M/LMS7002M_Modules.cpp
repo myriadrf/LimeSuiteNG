@@ -163,11 +163,13 @@ OpStatus LMS7002M_GainStage::GetValue(double& value)
 
 // LMS7002M_LPF
 
-LMS7002M_LPF::LMS7002M_LPF(LMS7002M* chip, TRXDir dir, uint8_t channel)
+LMS7002M_LPF::LMS7002M_LPF(LMS7002M* chip, TRXDir dir, uint8_t channel, const GroupDelayModel& delayModel)
     : mChip(chip)
     , mDir(dir)
     , mChannel(channel)
+    , mDelayModel(delayModel)
     , mBandwidth_Hz(0)
+    , mRecoveredBandwidth_Hz(0)
 {
     assert(chip);
 }
@@ -176,14 +178,91 @@ OpStatus LMS7002M_LPF::SetBandwidth(double bandwidth_Hz)
 {
     LMS7002M::ChannelScope scope(mChip, mChannel);
     const OpStatus status = mDir == TRXDir::Tx ? mChip->SetTxLPF(bandwidth_Hz) : mChip->SetRxLPF(bandwidth_Hz);
-    if (status == OpStatus::Success)
-        mBandwidth_Hz = bandwidth_Hz;
+    if (status != OpStatus::Success)
+        return status;
+    double recovered = 0;
+    ReadSection(recovered);
+    // The driver moves bandwidths outside of the filters' ranges (and in the Tx 33-56 MHz gap) to the nearest one it
+    // can set, keep the requested value only if the codes agree with it within their quantization.
+    const bool matches = recovered > 0 && std::abs(bandwidth_Hz - recovered) <= 0.05 * recovered;
+    mBandwidth_Hz = matches ? bandwidth_Hz : recovered;
+    mRecoveredBandwidth_Hz = recovered;
     return status;
 }
 
 double LMS7002M_LPF::GetBandwidth()
 {
-    return mBandwidth_Hz;
+    double recovered = 0;
+    ReadSection(recovered);
+    // The codes are quantized, so return the exact set value while they still hold what was set.
+    return recovered == mRecoveredBandwidth_Hz ? mBandwidth_Hz : recovered;
+}
+
+LMS7002M_LPF::Section LMS7002M_LPF::ReadSection(double& bandwidth_Hz)
+{
+    bandwidth_Hz = 0;
+    LMS7002M::ChannelScope scope(mChip, mChannel);
+    if (mDir == TRXDir::Rx)
+    {
+        // PGA input: 0 - low band LPF, 1 - high band LPF, 2 - LPF bypass, 3/4 - loopback/power detector
+        switch (mChip->Get_SPI_Reg_bits(LMS7002MCSR::INPUT_CTL_PGA_RBB))
+        {
+        case 0: // C_CTL_LPFL_RBB = 120e6 * 18 / (bandwidth * 2 / 3) - 103
+            bandwidth_Hz = 3240e6 / (mChip->Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFL_RBB) + 103);
+            return Section::RxLowBand;
+        case 1: // C_CTL_LPFH_RBB = 120e6 * 50 / (bandwidth * 2 / 3) - 50
+            bandwidth_Hz = 9000e6 / (mChip->Get_SPI_Reg_bits(LMS7002MCSR::C_CTL_LPFH_RBB) + 50);
+            return Section::RxHighBand;
+        default:
+            return Section::Bypassed;
+        }
+    }
+
+    if (!mChip->Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFH_TBB))
+    {
+        // RCAL_LPFH_TBB = 1.13 * bandwidth_MHz - 63.3
+        bandwidth_Hz = (mChip->Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFH_TBB) + 63.3) / 1.13 * 1e6;
+        return Section::TxHighBand;
+    }
+    if (!mChip->Get_SPI_Reg_bits(LMS7002MCSR::PD_LPFLAD_TBB) && !mChip->Get_SPI_Reg_bits(LMS7002MCSR::BYPLADDER_TBB))
+    {
+        // RCAL_LPFLAD_TBB piecewise linear in x = bandwidth / 100 kHz
+        const int rcal = mChip->Get_SPI_Reg_bits(LMS7002MCSR::RCAL_LPFLAD_TBB);
+        double x;
+        if (rcal <= 34) // x <= 85
+            x = (rcal + 54.4) / 1.04;
+        else if (rcal <= 180) // x <= 240 (codes 179-183 are not used)
+            x = (rcal + 47.8) / 0.941;
+        else
+            x = (rcal + 17.7) / 0.839;
+        bandwidth_Hz = x * 100e3;
+        return Section::TxLowBand;
+    }
+    return Section::Bypassed;
+}
+
+double LMS7002M_LPF::GetGroupDelay()
+{
+    double bandwidth_Hz = 0;
+    double k = 0;
+    switch (ReadSection(bandwidth_Hz))
+    {
+    case Section::RxLowBand:
+        k = mDelayModel.rxLowBand;
+        break;
+    case Section::RxHighBand:
+        k = mDelayModel.rxHighBand;
+        break;
+    case Section::TxLowBand:
+        k = mDelayModel.txLowBand;
+        break;
+    case Section::TxHighBand:
+        k = mDelayModel.txHighBand;
+        break;
+    case Section::Bypassed:
+        return 0;
+    }
+    return bandwidth_Hz > 0 ? k / bandwidth_Hz : 0;
 }
 
 TriState LMS7002M_LPF::IsEnabled()
