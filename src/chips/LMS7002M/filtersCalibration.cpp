@@ -28,6 +28,11 @@ static const float_type RxLPF_RF_LimitHigh = 130e6;
 LMS7002M_RegistersMap* LMS7002M::BackupRegisterMap(void)
 {
     //BackupAllRegisters(); return NULL;
+    // The register cache holds what this object wrote, which is not the chip's state when it was configured by another
+    // program (or process), e.g. limeConfig changing a single parameter: RestoreRegisterMap() would write the cached
+    // defaults back. Read the chip first.
+    if (DownloadAll() != OpStatus::Success)
+        lime::warning("Failed to read the LMS7002M registers, they may not be restored correctly"s);
     auto backup = new LMS7002M_RegistersMap();
     Channel chBck = GetActiveChannel();
     SetActiveChannel(Channel::ChA);
