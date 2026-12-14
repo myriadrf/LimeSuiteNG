@@ -19,6 +19,10 @@
 #include <thread>
 #include <vector>
 
+#ifndef M_PI // <cmath> defines it on MSVC only with _USE_MATH_DEFINES
+    #define M_PI 3.14159265358979323846
+#endif
+
 using namespace lime;
 using namespace std;
 
