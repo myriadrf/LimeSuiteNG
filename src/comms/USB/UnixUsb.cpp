@@ -4,7 +4,18 @@
 #include <thread>
 #include <cassert>
 #include <cinttypes>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
+#include <string_view>
+
+#ifdef __linux__
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
 
 #ifdef __GNUC__
     #ifdef __GNUC__
@@ -81,6 +92,12 @@ static int SessionRefCountIncrement()
 {
     if (++activeUSBconnections == 1)
     {
+#if defined(__ANDROID__) && defined(LIBUSB_API_VERSION) && (LIBUSB_API_VERSION >= 0x01000107)
+        // Apps can't scan /dev/bus/usb (SELinux), libusb must not try: devices are only opened from the
+        // file descriptors that the app gets from Android's UsbManager (ConnectByAddress("usbfd:N")).
+        // The option has to be set before the context is created.
+        libusb_set_option(nullptr, LIBUSB_OPTION_WEAK_AUTHORITY); // LIBUSB_OPTION_NO_DEVICE_DISCOVERY since 1.0.24
+#endif
         int returnCode = libusb_init(&gContextLibUsb); // Initialize the library for the session we just declared
         if (returnCode < 0)
             lime::error("UnixUsb::libusb_init Error %i", returnCode); // There was an error
@@ -165,7 +182,7 @@ void UnixUsb::AsyncContext::Reset()
     bytesXfered = 0;
 }
 
-static std::string GetStringDescriptor(libusb_device_handle* handle, const libusb_device_descriptor& src, uint8_t index)
+static std::string GetStringDescriptor(libusb_device_handle* handle, uint8_t index)
 {
     char ctemp[512];
     int strLen = libusb_get_string_descriptor_ascii(handle, index, reinterpret_cast<unsigned char*>(ctemp), sizeof(ctemp));
@@ -175,26 +192,52 @@ static std::string GetStringDescriptor(libusb_device_handle* handle, const libus
         lime::warning("Failed to get descriptor string"s);
         return std::string();
     }
-    return std::string(ctemp);
+    return std::string(ctemp, static_cast<size_t>(strLen));
 }
 
-static void TransferUSBDescriptor(libusb_device* device, USBDescriptor& dest, const libusb_device_descriptor& src)
+static USBSpeed GetSpeed(libusb_device* device)
+{
+    switch (libusb_get_device_speed(device))
+    {
+    case LIBUSB_SPEED_LOW:
+        return USBSpeed::USB1_0;
+    case LIBUSB_SPEED_FULL:
+        return USBSpeed::USB1_1;
+    case LIBUSB_SPEED_HIGH:
+        return USBSpeed::USB2_0;
+    case LIBUSB_SPEED_SUPER:
+        return USBSpeed::USB3_0;
+    case LIBUSB_SPEED_SUPER_PLUS:
+        return USBSpeed::USB3_1;
+    default:
+        return USBSpeed::Unknown;
+    }
+}
+
+static void ReadStringDescriptors(libusb_device_handle* handle, USBDescriptor& dest, const libusb_device_descriptor& src)
+{
+    if (src.iSerialNumber > 0)
+        dest.serial = GetStringDescriptor(handle, src.iSerialNumber);
+
+    if (src.iProduct > 0)
+        dest.product = GetStringDescriptor(handle, src.iProduct);
+}
+
+/// @brief Describes a device from its device descriptor and what libusb knows about it, without communicating with it.
+static void DescribeFromSystem(libusb_device* device, USBDescriptor& dest, const libusb_device_descriptor& src)
 {
     dest.vid = src.idVendor;
     dest.pid = src.idProduct;
-
-    libusb_device_handle* handle;
-    int openStatus = libusb_open(device, &handle);
-    if (openStatus != LIBUSB_SUCCESS)
-        return;
-
-    if (src.iSerialNumber > 0)
-        dest.serial = GetStringDescriptor(handle, src, src.iSerialNumber);
-
-    if (src.iProduct > 0)
-        dest.product = GetStringDescriptor(handle, src, src.iProduct);
-
-    libusb_close(handle);
+    dest.speed = GetSpeed(device);
+#ifdef __linux__
+    char path[32];
+    std::snprintf(path,
+        sizeof(path),
+        "/dev/bus/usb/%03u/%03u",
+        static_cast<unsigned>(libusb_get_bus_number(device)),
+        static_cast<unsigned>(libusb_get_device_address(device)));
+    dest.address = path;
+#endif
 }
 
 std::vector<USBDescriptor> UnixUsb::enumerateDevices(const std::set<IUSB::VendorProductId>& ids)
@@ -223,28 +266,13 @@ std::vector<USBDescriptor> UnixUsb::enumerateDevices(const std::set<IUSB::Vendor
             continue;
 
         USBDescriptor dest;
-        TransferUSBDescriptor(devs[i], dest, desc);
+        DescribeFromSystem(devs[i], dest, desc);
 
-        const int speed = libusb_get_device_speed(devs[i]);
-        switch (speed)
+        libusb_device_handle* handle;
+        if (libusb_open(devs[i], &handle) == LIBUSB_SUCCESS)
         {
-        case LIBUSB_SPEED_LOW:
-            dest.speed = USBSpeed::USB1_0;
-            break;
-        case LIBUSB_SPEED_FULL:
-            dest.speed = USBSpeed::USB1_1;
-            break;
-        case LIBUSB_SPEED_HIGH:
-            dest.speed = USBSpeed::USB2_0;
-            break;
-        case LIBUSB_SPEED_SUPER:
-            dest.speed = USBSpeed::USB3_0;
-            break;
-        case LIBUSB_SPEED_SUPER_PLUS:
-            dest.speed = USBSpeed::USB3_1;
-            break;
-        default:
-            dest.speed = USBSpeed::Unknown;
+            ReadStringDescriptors(handle, dest, desc);
+            libusb_close(handle);
         }
         devDescriptors.push_back(dest);
     }
@@ -252,8 +280,102 @@ std::vector<USBDescriptor> UnixUsb::enumerateDevices(const std::set<IUSB::Vendor
     return devDescriptors;
 }
 
+libusb_device_handle* UnixUsb::WrapSystemDevice(const std::string& address, int& fd, bool quiet)
+{
+    fd = -1;
+    const LogLevel level = quiet ? LogLevel::Debug : LogLevel::Error;
+#if defined(__linux__) && defined(LIBUSB_API_VERSION) && (LIBUSB_API_VERSION >= 0x01000107)
+    if (!IsSystemAddress(address) || !gContextLibUsb)
+        return nullptr;
+
+    constexpr std::string_view fdPrefix{ "usbfd:" };
+    if (address.compare(0, fdPrefix.size(), fdPrefix) == 0)
+    {
+        // The caller keeps its descriptor (e.g. Android's UsbDeviceConnection owns it), work on a duplicate
+        const long callerFd = std::strtol(address.c_str() + fdPrefix.size(), nullptr, 10);
+        if (callerFd < 0 || callerFd > INT32_MAX)
+            return nullptr;
+        fd = fcntl(static_cast<int>(callerFd), F_DUPFD_CLOEXEC, 0);
+    }
+    else
+        fd = open(address.c_str(), O_RDWR | O_CLOEXEC);
+
+    if (fd < 0)
+    {
+        lime::log(level, "UnixUsb: cannot open %s: %s", address.c_str(), std::strerror(errno));
+        return nullptr;
+    }
+
+    // libusb reads the descriptors that the kernel keeps for the device from the file descriptor, it doesn't
+    // communicate with the device. The handle doesn't own the descriptor, it is closed after the handle.
+    libusb_device_handle* handle{ nullptr };
+    const int returnCode = libusb_wrap_sys_device(gContextLibUsb, static_cast<intptr_t>(fd), &handle);
+    if (returnCode != LIBUSB_SUCCESS)
+    {
+        lime::log(level, "UnixUsb: %s is not a USB device: %s", address.c_str(), libusb_strerror(libusb_error(returnCode)));
+        close(fd);
+        fd = -1;
+        return nullptr;
+    }
+    return handle;
+#else
+    (void)address;
+    (void)quiet;
+    return nullptr;
+#endif
+}
+
+static void CloseSystemDevice(libusb_device_handle* handle, int fd)
+{
+    libusb_close(handle);
+#ifdef __linux__
+    if (fd >= 0)
+        close(fd);
+#else
+    (void)fd;
+#endif
+}
+
+bool UnixUsb::DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings)
+{
+    int fd = -1;
+    libusb_device_handle* handle = WrapSystemDevice(address, fd, true);
+    if (!handle)
+        return false;
+
+    libusb_device* device = libusb_get_device(handle);
+    libusb_device_descriptor src{};
+    const bool ok = libusb_get_device_descriptor(device, &src) == LIBUSB_SUCCESS;
+    if (ok)
+    {
+        desc = USBDescriptor{};
+        DescribeFromSystem(device, desc, src);
+        desc.address = address;
+        if (readStrings)
+            ReadStringDescriptors(handle, desc, src);
+    }
+    CloseSystemDevice(handle, fd);
+    return ok;
+}
+
+bool UnixUsb::ConnectByAddress(const std::string& address)
+{
+    Disconnect();
+    dev_handle = WrapSystemDevice(address, systemDeviceFd, false);
+    if (!dev_handle)
+        return false;
+
+    if (ClaimInterface(0) != OpStatus::Success)
+    {
+        Disconnect();
+        return false;
+    }
+    return true;
+}
+
 UnixUsb::UnixUsb()
     : dev_handle(nullptr)
+    , systemDeviceFd(-1)
 {
     SessionRefCountIncrement();
 }
@@ -266,6 +388,7 @@ UnixUsb::~UnixUsb()
 
 bool UnixUsb::Connect(uint16_t vid, uint16_t pid, const char* serial)
 {
+    Disconnect();
     libusb_device** devs; // Pointer to pointer of device, used to retrieve a list of devices
     int usbDeviceCount = libusb_get_device_list(gContextLibUsb, &devs);
 
@@ -324,7 +447,7 @@ bool UnixUsb::Connect(uint16_t vid, uint16_t pid, const char* serial)
                 foundSerial = std::string(data, static_cast<size_t>(stringLength));
         }
 
-        if (std::string{ serial }.empty() || std::string{ serial } == foundSerial)
+        if (serial == nullptr || serial[0] == '\0' || foundSerial == serial)
             break; //found it
 
         libusb_close(dev_handle);
@@ -359,9 +482,10 @@ void UnixUsb::Disconnect()
     {
         libusb_release_interface(dev_handle, 0);
         libusb_release_interface(dev_handle, 1);
-        libusb_close(dev_handle);
+        CloseSystemDevice(dev_handle, systemDeviceFd);
     }
     dev_handle = nullptr;
+    systemDeviceFd = -1;
 }
 
 int32_t UnixUsb::BulkTransfer(uint8_t endPointAddr, uint8_t* data, size_t length, int32_t timeout_ms)

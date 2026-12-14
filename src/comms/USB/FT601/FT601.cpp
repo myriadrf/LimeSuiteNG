@@ -78,21 +78,7 @@ bool FT601::Connect(uint16_t vid, uint16_t pid, const char* serial)
 {
     Disconnect();
 #if defined(__unix__) || defined(__GNUC__)
-    if (libusb_impl.Connect(vid, pid, serial))
-    {
-        OpStatus status = libusb_impl.ClaimInterface(1);
-        if (status != OpStatus::Success)
-        {
-            Disconnect();
-            return false;
-        }
-        FT_FlushPipe(CONTROL_BULK_READ_ADDRESS); // Clear control endpoint rx buffer
-        FT_SetStreamPipe(CONTROL_BULK_READ_ADDRESS, 64);
-        FT_SetStreamPipe(CONTROL_BULK_WRITE_ADDRESS, 64);
-        ResetStreamBuffers();
-        return true;
-    }
-    return false;
+    return libusb_impl.Connect(vid, pid, serial) && SetupConnection();
 #else
     DWORD devCount;
     FT_STATUS ftStatus = FT_OK;
@@ -137,6 +123,42 @@ bool FT601::Connect(uint16_t vid, uint16_t pid, const char* serial)
     FT_SetPipeTimeout(mFTHandle, STREAM_BULK_READ_ADDRESS, 100);
     FT_SetPipeTimeout(mFTHandle, STREAM_BULK_WRITE_ADDRESS, 100);
     return true;
+#endif
+}
+
+#if defined(__unix__) || defined(__GNUC__)
+bool FT601::SetupConnection()
+{
+    OpStatus status = libusb_impl.ClaimInterface(1);
+    if (status != OpStatus::Success)
+    {
+        Disconnect();
+        return false;
+    }
+    FT_FlushPipe(CONTROL_BULK_READ_ADDRESS); // Clear control endpoint rx buffer
+    FT_SetStreamPipe(CONTROL_BULK_READ_ADDRESS, 64);
+    FT_SetStreamPipe(CONTROL_BULK_WRITE_ADDRESS, 64);
+    ResetStreamBuffers();
+    return true;
+}
+#endif
+
+bool FT601::DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings)
+{
+#if defined(__unix__) || defined(__GNUC__)
+    return libusb_impl.DescribeDevice(address, desc, readStrings);
+#else
+    return IUSB::DescribeDevice(address, desc, readStrings);
+#endif
+}
+
+bool FT601::ConnectByAddress(const std::string& address)
+{
+    Disconnect();
+#if defined(__unix__) || defined(__GNUC__)
+    return libusb_impl.ConnectByAddress(address) && SetupConnection();
+#else
+    return IUSB::ConnectByAddress(address);
 #endif
 }
 

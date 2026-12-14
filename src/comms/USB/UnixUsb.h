@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <mutex>
 
+struct libusb_device;
 struct libusb_device_handle;
 struct libusb_transfer;
 
@@ -21,6 +22,8 @@ class UnixUsb : IUSB
     static constexpr int32_t defaultTimeout = 1000; ///< The default timeout to use if none is specified.
 
     bool Connect(uint16_t vid, uint16_t pid, const char* serial) override;
+    bool DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings) override;
+    bool ConnectByAddress(const std::string& address) override;
     bool IsConnected() override;
 
     void Disconnect() override;
@@ -46,6 +49,14 @@ class UnixUsb : IUSB
 
   private:
     libusb_device_handle* dev_handle; //a device handle
+    int systemDeviceFd; ///< The usbfs file descriptor that dev_handle wraps (ConnectByAddress()), closed after it, or -1.
+
+    /// @brief Opens the device at a system address and wraps it in a libusb handle.
+    /// @param address The system address of the device (IUSB::IsSystemAddress()).
+    /// @param[out] fd The usbfs file descriptor the handle wraps, to close after the handle.
+    /// @param quiet Log failures at debug level only (describing, the device registry tries every address on several entries).
+    /// @return The handle, or null on failure.
+    static libusb_device_handle* WrapSystemDevice(const std::string& address, int& fd, bool quiet);
 
     static void process_libusbtransfer(libusb_transfer* trans);
 

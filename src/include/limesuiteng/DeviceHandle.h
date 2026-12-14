@@ -30,7 +30,7 @@ class LIME_API DeviceHandle
     /**
       @brief Create from serialized string with key=value pairs.
       Key=value pairs must be separated with commas (,). Example: 
-      "LimeSDR Mini V2, media=USB2.0, addr=0403:601f, serial=1111111FFFFFFF"
+      "LimeSDR Mini V2, media=USB2.0, addr=/dev/bus/usb/001/005, serial=1111111FFFFFFF"
       @param args A serialized string with key=value pairs.
      */
     DeviceHandle(const std::string& args);
@@ -44,7 +44,7 @@ class LIME_API DeviceHandle
     /// The name of the device. Example: "LimeSDR-USB", "LimeSDR X3", "LimeSDR Mini".
     std::string name;
 
-    /// An address such a URL, IP address, VID:PID or similar.
+    /// An address such a URL, IP address, device node (e.g. /dev/limepcie0, /dev/bus/usb/001/005), VID:PID or similar.
     std::string addr;
 
     /// A serial number which is unique to a particular device.

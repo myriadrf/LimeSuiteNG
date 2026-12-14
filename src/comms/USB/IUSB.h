@@ -27,6 +27,9 @@ struct USBDescriptor {
     uint16_t vid; ///< The Vendor ID of the device.
     uint16_t pid; ///< The Product ID of the device.
     USBSpeed speed;
+    /// The system address of the device, which IUSB::ConnectByAddress() accepts: its usbfs node
+    /// "/dev/bus/usb/BBB/DDD" on Linux. Empty where the system has no such address.
+    std::string address;
 };
 
 /// @brief A generic class to communicate with a USB devices.
@@ -62,6 +65,44 @@ class IUSB
       @return The status of the operation (true on success).
      */
     virtual bool Connect(uint16_t vid, uint16_t pid, const char* serial = nullptr) = 0;
+
+    /**
+      @brief Whether the text is a system address of a USB device, which DescribeDevice() and ConnectByAddress()
+      take without enumerating the devices (Linux and Android only):
+      - "/dev/bus/usb/BBB/DDD": the device's usbfs node, which is opened.
+      - "usbfd:N": a usbfs file descriptor that the caller has opened and keeps owning, such as the one an Android app
+        gets from UsbDeviceConnection.getFileDescriptor(). It is duplicated, the caller may close it after connecting.
+      @param address The text to check.
+      @return True if it has the form of a system address.
+     */
+    static bool IsSystemAddress(const std::string& address);
+
+    /**
+      @brief Describes the device at a system address (see IsSystemAddress()). Without its string descriptors, the
+      description comes from what the system keeps about the device, without communicating with it.
+      @param address The system address of the device.
+      @param[out] desc The description of the device.
+      @param readStrings Also read the product name and serial number from the device.
+      @return True on success, false if the device can't be opened or the system has no such addresses.
+     */
+    virtual bool DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings)
+    {
+        (void)address;
+        (void)desc;
+        (void)readStrings;
+        return false;
+    }
+
+    /**
+      @brief Connects to the device at a system address (see IsSystemAddress()), without enumerating the devices.
+      @param address The system address of the device.
+      @return The status of the operation (true on success).
+     */
+    virtual bool ConnectByAddress(const std::string& address)
+    {
+        (void)address;
+        return false;
+    }
 
     /**
       @brief Returns whether this instance is connected to a device.

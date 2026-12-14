@@ -12,10 +12,13 @@
 
 namespace lime {
 
-/// @brief The base of the registry entries for USB devices, whose handle address is their "vid:pid".
-/// It enumerates the devices with the entry's vendor and product IDs, and identifies a "vid:pid" address
-/// that has one of them without enumerating anything. The derived class makes the device: a board that has
-/// IDs of its own makes it directly, an entry whose IDs several boards share probes it first.
+/// @brief The base of the registry entries for USB devices. The handle address of a device is its system address
+/// (IUSB::IsSystemAddress()) where the system has one: the usbfs node "/dev/bus/usb/BBB/DDD" on Linux, or "usbfd:N",
+/// a usbfs file descriptor that an Android app got from UsbManager. Elsewhere (Windows) it is "vid:pid", which the
+/// serial number tells apart. A "vid:pid" address is still accepted everywhere.
+/// The entry enumerates the devices with its vendor and product IDs, and identifies a device at a system address or a
+/// "vid:pid" address with one of them without communicating with it. The derived class makes the device: a board that
+/// has IDs of its own makes it directly, an entry whose IDs several boards share probes it first.
 class USBDeviceFactory : public DeviceRegistryEntry
 {
   public:
@@ -28,8 +31,18 @@ class USBDeviceFactory : public DeviceRegistryEntry
     std::vector<DeviceHandle> identify(const DeviceHandle& hint) override;
 
   protected:
+    /// @brief Parses a "vid:pid" address.
+    static bool ParseIds(const std::string& addr, IUSB::VendorProductId& id);
+
     /// @brief Gets the vendor and product ID from a "vid:pid" handle address, if they are this entry's.
     bool GetIds(const DeviceHandle& handle, IUSB::VendorProductId& id) const;
+
+    /// @brief Connects to the device of a handle: by its system address, or by "vid:pid" and the serial number.
+    static bool Connect(IUSB& usb, const DeviceHandle& handle);
+
+    /// @brief The serial number of the device of a handle: the handle's, or read from the device at its system address
+    /// if the handle has none (a handle from identify()).
+    std::string GetSerial(const DeviceHandle& handle) const;
 
     const std::set<IUSB::VendorProductId> ids;
 

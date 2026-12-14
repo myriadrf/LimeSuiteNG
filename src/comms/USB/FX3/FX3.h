@@ -24,6 +24,8 @@ class FX3 : public IUSB
     virtual ~FX3();
 
     bool Connect(uint16_t vid, uint16_t pid, const char* serial) override;
+    bool DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings) override;
+    bool ConnectByAddress(const std::string& address) override;
     void Disconnect() override;
     bool IsConnected() override;
 

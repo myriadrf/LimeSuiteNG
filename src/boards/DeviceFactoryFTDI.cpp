@@ -27,10 +27,10 @@ DeviceFactoryFTDI::DeviceFactoryFTDI()
 {
 }
 
-static SDRDevice* make_LimeSDR_Mini(const DeviceHandle& handle, uint16_t vid, uint16_t pid)
+SDRDevice* DeviceFactoryFTDI::make_LimeSDR_Mini(const DeviceHandle& handle)
 {
     auto usbComms = std::make_shared<FT601>();
-    if (!usbComms->Connect(vid, pid, handle.serial.c_str()))
+    if (!Connect(*usbComms, handle))
     {
         const std::string reason = "Unable to connect to device using handle ("s + handle.Serialize() + ")"s;
         throw std::runtime_error(reason);
@@ -47,14 +47,14 @@ static SDRDevice* make_LimeSDR_Mini(const DeviceHandle& handle, uint16_t vid, ui
     auto board = new LimeSDR_Mini(route_lms7002m, route_fpga, usbComms, usbPipe);
     // LimeSDR-Mini serial number is taken from USB chip's descriptor.
     // TODO: add serial number getter into UnixUsb, and use it inside LimeSDR_mini
-    board->SetSerialNumber(handle.serial);
+    board->SetSerialNumber(GetSerial(handle));
     return board;
 }
 
-static SDRDevice* make_LimeNET_Micro(const DeviceHandle& handle, uint16_t vid, uint16_t pid)
+SDRDevice* DeviceFactoryFTDI::make_LimeNET_Micro(const DeviceHandle& handle)
 {
     auto usbComms = std::make_shared<FT601>();
-    if (!usbComms->Connect(vid, pid, handle.serial.c_str()))
+    if (!Connect(*usbComms, handle))
     {
         const std::string reason = "Unable to connect to device using handle ("s + handle.Serialize() + ")"s;
         throw std::runtime_error(reason);
@@ -71,23 +71,17 @@ static SDRDevice* make_LimeNET_Micro(const DeviceHandle& handle, uint16_t vid, u
     auto board = new LimeNET_Micro(route_lms7002m, route_fpga, usbComms, usbPipe);
     // LimeNET Micro serial number is taken from USB chip's descriptor.
     // TODO: add serial number getter into UnixUsb, and use it inside LimeSDR_mini
-    board->SetSerialNumber(handle.serial);
+    board->SetSerialNumber(GetSerial(handle));
     return board;
 }
 
 SDRDevice* DeviceFactoryFTDI::make(const DeviceHandle& handle)
 {
-    IUSB::VendorProductId id{};
-    if (!GetIds(handle, id))
-        return nullptr;
-    const uint16_t vid = id.vendorId;
-    const uint16_t pid = id.productId;
-
     // The boards share the USB IDs, ask the board what it is
     LMS64CProtocol::FirmwareInfo fw{};
     {
         auto usbComms = std::make_shared<FT601>();
-        if (!usbComms->Connect(vid, pid, handle.serial.c_str()))
+        if (!Connect(*usbComms, handle))
             return nullptr;
         auto usbPipe = std::make_shared<FTDI_SerialPort>(*usbComms);
         LMS64CProtocol::GetFirmwareInfo(*usbPipe.get(), fw, 0);
@@ -96,11 +90,11 @@ SDRDevice* DeviceFactoryFTDI::make(const DeviceHandle& handle)
     switch (fw.deviceId)
     {
     case LMS_DEV_LIMENET_MICRO:
-        return make_LimeNET_Micro(handle, vid, pid);
+        return make_LimeNET_Micro(handle);
     case LMS_DEV_LIMESDRMINI:
     case LMS_DEV_LIMESDRMINI_V2:
     default:
-        return make_LimeSDR_Mini(handle, vid, pid);
+        return make_LimeSDR_Mini(handle);
     }
     return nullptr;
 }

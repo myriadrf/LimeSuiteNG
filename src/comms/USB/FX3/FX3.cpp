@@ -127,6 +127,25 @@ bool FX3::Connect(uint16_t vid, uint16_t pid, const char* serial)
     return true;
 }
 
+bool FX3::DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings)
+{
+#if defined(__unix__) || defined(__GNUC__)
+    return libusb_impl.DescribeDevice(address, desc, readStrings);
+#else
+    return IUSB::DescribeDevice(address, desc, readStrings);
+#endif
+}
+
+bool FX3::ConnectByAddress(const std::string& address)
+{
+    Disconnect();
+#if defined(__unix__) || defined(__GNUC__)
+    return libusb_impl.ConnectByAddress(address);
+#else
+    return IUSB::ConnectByAddress(address);
+#endif
+}
+
 void FX3::Disconnect()
 {
 #if defined(__unix__) || defined(__GNUC__)

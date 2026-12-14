@@ -20,6 +20,8 @@ class FT601 : public IUSB
     virtual ~FT601();
 
     bool Connect(uint16_t vid, uint16_t pid, const char* serial) override;
+    bool DescribeDevice(const std::string& address, USBDescriptor& desc, bool readStrings) override;
+    bool ConnectByAddress(const std::string& address) override;
     void Disconnect() override;
     bool IsConnected() override;
 
@@ -45,6 +47,8 @@ class FT601 : public IUSB
   private:
 #if defined(__unix__) || defined(__GNUC__)
     UnixUsb libusb_impl;
+    /// @brief Claims the FT601's second interface and sets up its pipes after libusb_impl has connected.
+    bool SetupConnection();
     int FT_SetStreamPipe(unsigned char ep, size_t size);
     int FT_FlushPipe(unsigned char ep);
     uint32_t mUsbCounter;

@@ -15,6 +15,10 @@ class DeviceFactoryFTDI : public USBDeviceFactory
   public:
     DeviceFactoryFTDI();
     SDRDevice* make(const DeviceHandle& handle) override;
+
+  private:
+    SDRDevice* make_LimeSDR_Mini(const DeviceHandle& handle);
+    SDRDevice* make_LimeNET_Micro(const DeviceHandle& handle);
 };
 
 } // namespace lime

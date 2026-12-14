@@ -26,12 +26,8 @@ class DeviceFactoryLimeSDR : public USBDeviceFactory
 
     SDRDevice* make(const DeviceHandle& handle) override
     {
-        IUSB::VendorProductId id{};
-        if (!GetIds(handle, id))
-            return nullptr;
-
         auto usbComms = std::make_shared<FX3>();
-        if (!usbComms->Connect(id.vendorId, id.productId, handle.serial.c_str()))
+        if (!Connect(*usbComms, handle))
         {
             const std::string reason = "Unable to connect to device using handle ("s + handle.Serialize() + ")"s;
             throw std::runtime_error(reason);
