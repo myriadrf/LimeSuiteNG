@@ -235,7 +235,7 @@ LA9310_TRX::~LA9310_TRX()
 /// @return The current timestamp of the hardware.
 uint64_t LA9310_TRX::GetHardwareTimestamp() const
 {
-    return mRx.lastTimestamp.load(std::memory_order_relaxed) + mTimestampOffset;
+    return iqstreamer->GetHardwareTimestamp() + mTimestampOffset;
 }
 
 /// @brief Sets the hardware timestamp.
@@ -243,7 +243,7 @@ uint64_t LA9310_TRX::GetHardwareTimestamp() const
 /// @return The status of the operation.
 OpStatus LA9310_TRX::SetHardwareTimestamp(const uint64_t now)
 {
-    mTimestampOffset = now - mRx.lastTimestamp.load(std::memory_order_relaxed);
+    mTimestampOffset = now - iqstreamer->GetHardwareTimestamp();
     return OpStatus::Success;
 }
 
@@ -319,6 +319,15 @@ OpStatus LA9310_TRX::Start()
     if (status != OpStatus::Success)
         return status;
 
+    // The stream time counts the samples of the Tx channel, the one whose timestamps the firmware schedules, or of the
+    // first Rx channel. Configured before anything is submitted: Tx submissions are held back by its horizon.
+    const auto& txChannels = mConfig.channels.at(TRXDir::Tx);
+    const auto& rxChannels = mConfig.channels.at(TRXDir::Rx);
+    if (!txChannels.empty())
+        iqstreamer->ConfigureStreamClock(TRXDir::Tx, ApiToVSPATxChannel(txChannels.front()), mConfig.hintSampleRate);
+    else if (!rxChannels.empty())
+        iqstreamer->ConfigureStreamClock(TRXDir::Rx, ApiToVSPARxChannel(rxChannels.front()), mConfig.hintSampleRate);
+
     mRx.terminate.store(false, std::memory_order_relaxed);
     mTx.terminate.store(false, std::memory_order_relaxed);
     {
@@ -365,10 +374,23 @@ OpStatus LA9310_TRX::Start()
 
     uint64_t value = (uint64_t(hiword) << 32) | loword;
     uint64_t result = 0;
+    const uint32_t phytimeBefore = iqstreamer->ReadPhyTimer();
     status = iqstreamer->fw->mailbox->Message(0, 0, value, &result);
     if (status != OpStatus::Success)
         return status;
 
+    uint32_t origin = 0;
+    if (iqstreamer->ReadStreamOrigin(&origin))
+        iqstreamer->StartStreamClock(origin); // exact, the firmware has set it before replying
+    else if (mConfig.extraConfig.waitPPS)
+        iqstreamer->StartStreamClock(loword);
+    else
+    {
+        // Older firmware: it takes the origin 256 ticks after the PHY timer value at which it handles the command, some
+        // time within the command's round trip
+        const uint32_t phytimeAfter = iqstreamer->ReadPhyTimer();
+        iqstreamer->StartStreamClock(phytimeBefore + (phytimeAfter - phytimeBefore) / 2 + 256);
+    }
     return status;
 }
 
@@ -457,6 +479,7 @@ void LA9310_TRX::Stop()
         printf("failed to disable stream\n");
     }
     mNeedsRearm = true;
+    iqstreamer->StopStreamClock();
 
     for (int i = 0; i < 4; ++i)
     {
@@ -1990,6 +2013,10 @@ void LA9310_TRX::TransmitPacketsLoop()
             mRx.stats.timestamp,
             (wrInfo.size & 0xFFFF) | uint32_t((counters.requests & 0xFFFF) << 16),
             (flags & 0xFF) | ((pendingWrites.size() & 0xFF) << 8) | ((fifo->size() & 0xFF) << 16));
+        // too far ahead for the firmware's 32 bit PHY timer: hold the batch until it is within the horizon
+        const auto terminated = [this]() { return mTx.terminate.load(std::memory_order_relaxed); };
+        if (hasTimestamp && !TxWaitForSchedule(txtimestamp, chrono::steady_clock::time_point::max(), terminated))
+            break;
         const OpStatus status = tx_dma->SubmitTransfer(dmaBuffers.at(stagingBufferIndex), wrInfo.size, txtimestamp, flags);
         if (status != OpStatus::Success)
         {
@@ -2072,6 +2099,32 @@ void LA9310_TRX::TxTeardown()
 
     delete mTx.fifo.release();
     delete mTx.packetsPool.release();
+}
+
+int64_t LA9310_TRX::TxScheduleExcess(int64_t timestamp)
+{
+    const int64_t now = iqstreamer->IsStreamClockRunning() ? static_cast<int64_t>(iqstreamer->GetHardwareTimestamp()) : 0;
+    return timestamp - now - iqstreamer->GetTxScheduleHorizon();
+}
+
+bool LA9310_TRX::TxWaitForSchedule(
+    int64_t timestamp, std::chrono::steady_clock::time_point deadline, const std::function<bool()>& stop)
+{
+    for (int64_t excess = TxScheduleExcess(timestamp); excess >= 0; excess = TxScheduleExcess(timestamp))
+    {
+        if (stop())
+            return false;
+        const auto now = chrono::steady_clock::now();
+        if (now >= deadline)
+            return false;
+        // until the timestamp gets within the horizon, in short steps so that stopping the stream does not wait long
+        auto step = chrono::duration_cast<chrono::steady_clock::duration>(
+            chrono::duration<double>((excess + 1) / std::max(mConfig.hintSampleRate, 1.0)));
+        step = std::min<chrono::steady_clock::duration>(step, chrono::milliseconds(50));
+        step = std::min(step, deadline - now);
+        std::this_thread::sleep_for(step);
+    }
+    return true;
 }
 
 /// @brief Forgets all Tx batches, also the one being filled. Called with mTxDirect.mutex held.
@@ -2182,6 +2235,9 @@ OpStatus LA9310_TRX::TxDirectSubmitPending()
     {
         const size_t index = d.submitted % d.batches.size();
         const TxDirect::Batch& batch = d.batches[index];
+        // Too far ahead for the firmware's 32 bit PHY timer: stays pending, later Transmit() calls submit it in time
+        if ((batch.flags & IQSTREAM_HAS_TIMESTAMP) && TxScheduleExcess(batch.timestamp) >= 0)
+            break;
         trace.add('S',
             batch.timestamp,
             mRx.stats.timestamp,
@@ -2238,10 +2294,7 @@ uint32_t LA9310_TRX::TxDirectTemplate(
 {
     static_assert(sizeof(T) == sizeof(complex16_t) || std::is_same_v<T, complex32f_t>);
     TxDirect& d = mTxDirect;
-    std::lock_guard<std::mutex> lock(d.mutex);
-    if (!d.enabled || d.batches.empty() || !samples || !samples[0])
-        return 0;
-
+    const auto deadline = chrono::steady_clock::now() + timeout;
     const bool useTimestamp = meta && meta->hasTimestamp;
     const bool flush = meta && (meta->flags & StreamTxMeta::EndOfBurst);
     int64_t ts = 0;
@@ -2252,11 +2305,21 @@ uint32_t LA9310_TRX::TxDirectTemplate(
         ts = t.GetTicks();
     }
 
+    // Samples timestamped further ahead than the firmware's 32 bit PHY timer can tell apart wait here, without the lock,
+    // until their last batch can be submitted. Not before Start(): the samples are kept until it, Start() holds back
+    // those that are too far ahead.
+    if (useTimestamp && d.running.load(std::memory_order_relaxed) &&
+        !TxWaitForSchedule(ts + count, deadline, [&d]() { return !d.running.load(std::memory_order_relaxed); }))
+        return 0;
+
+    std::lock_guard<std::mutex> lock(d.mutex);
+    if (!d.enabled || d.batches.empty() || !samples || !samples[0])
+        return 0;
+
     TxTrace& trace = TxTrace::Get();
     if (trace.on() && useTimestamp)
         trace.add('W', ts, mRx.stats.timestamp, count, (flush ? 1 : 0) | (((d.finalized - d.completed) & 0xFFFF) << 1));
 
-    const auto deadline = chrono::steady_clock::now() + timeout;
     const std::shared_ptr<IQStreamer_DMA>& tx_dma = iqstreamer->tx_dma;
     const size_t bufferCount = d.batches.size();
     const uint32_t batchSamples = mTxArgs.samplesInPacket * mTxArgs.packetsToBatch;
@@ -2284,6 +2347,7 @@ uint32_t LA9310_TRX::TxDirectTemplate(
                 std::min<chrono::milliseconds>(chrono::milliseconds(10), chrono::ceil<chrono::milliseconds>(deadline - now));
             tx_dma->Wait(step);
             TxDirectPoll();
+            submit(); // batches held back by the schedule horizon
         }
         return true;
     };

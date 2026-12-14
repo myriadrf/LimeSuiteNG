@@ -72,6 +72,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , tx_qec_params(nullptr)
     , rx_channel_configs(nullptr)
     , tx_channel_configs(nullptr)
+    , stream_origin(nullptr)
     , rxPipeCount(0)
     , txPipeCount(0)
     , rxChannelCount(0)
@@ -146,6 +147,8 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         rx_channel_configs = reinterpret_cast<volatile vspa_channel_config_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_RX_CONFIG_ARRAY));
         tx_channel_configs = reinterpret_cast<volatile vspa_channel_config_t*>(fw->GetVSPAHIF(VSPA_CHANNEL_TX_CONFIG_ARRAY));
     }
+    // optional, older firmware does not expose its stream origin
+    stream_origin = reinterpret_cast<const volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_STREAM_ORIGIN));
 }
 
 OpStatus LA9310_IQStreamer::PipelineEnable(uint32_t rxmask, uint32_t txmask, bool enable)
@@ -229,11 +232,6 @@ OpStatus LA9310_IQStreamer::SetPipelineSampleFormat(lime::TRXDir dir, uint32_t p
         return status;
 
     return response == 0 ? OpStatus::Success : OpStatus::Error;
-}
-
-uint64_t LA9310_IQStreamer::GetHardwareTimestamp()
-{
-    return 0;
 }
 
 // VSPA DMEM is accessed in 32-bit words, the channel config's bitfields are read and written as a whole word
@@ -417,6 +415,103 @@ OpStatus LA9310_IQStreamer::SetTimestampDelay(TRXDir dir, uint32_t channel, doub
     value.delay_phyticks = static_cast<uint32_t>(std::min(ticks, 65535.0));
     WriteChannelConfig(config, value);
     return OpStatus::Success;
+}
+
+// Comparator 10 is kept capturing by the M4 firmware (timer64), its value register follows the PHY timer
+static constexpr uint8_t phytimer_running_comparator = 10;
+
+bool LA9310_IQStreamer::ReadStreamOrigin(uint32_t* originPhyticks) const
+{
+    if (!stream_origin)
+        return false;
+    *originPhyticks = *stream_origin;
+    return true;
+}
+
+uint32_t LA9310_IQStreamer::ReadPhyTimer()
+{
+    return fw->phytimer.GetTimerControl(phytimer_running_comparator).ReadCounter();
+}
+
+void LA9310_IQStreamer::ConfigureStreamClock(TRXDir dir, uint32_t channel, double sampleRate)
+{
+    volatile vspa_channel_config_t* config = nullptr;
+    if (dir == TRXDir::Rx && rx_channel_configs && channel < rxChannelCount)
+        config = &rx_channel_configs[channel];
+    else if (dir == TRXDir::Tx && tx_channel_configs && channel < txChannelCount)
+        config = &tx_channel_configs[channel];
+    // older firmware, without channel configs: no oversampling, timestamps count PHY timer ticks
+    vspa_channel_config_t value{};
+    if (config)
+        value = ReadChannelConfig(config);
+
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    StreamClock& c = streamClock;
+    c.running = false;
+    c.oversampleExponent = value.oversample_exponent;
+    c.dividerDisabled = value.clock_divider_disabled;
+    c.ticksPerSecond = std::ldexp(sampleRate, c.oversampleExponent - c.dividerDisabled);
+}
+
+void LA9310_IQStreamer::StartStreamClock(uint32_t originPhyticks)
+{
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    StreamClock& c = streamClock;
+    c.origin = originPhyticks;
+    c.ticks = 0;
+    c.timestamp = 0;
+    c.readTime = std::chrono::steady_clock::now();
+    c.running = true;
+    UpdateStreamClock();
+}
+
+void LA9310_IQStreamer::StopStreamClock()
+{
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    if (!streamClock.running)
+        return;
+    UpdateStreamClock();
+    streamClock.running = false;
+}
+
+bool LA9310_IQStreamer::IsStreamClockRunning()
+{
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    return streamClock.running;
+}
+
+void LA9310_IQStreamer::UpdateStreamClock()
+{
+    StreamClock& c = streamClock;
+    const uint32_t phytime = ReadPhyTimer() - c.origin;
+    const auto now = std::chrono::steady_clock::now();
+    // The PHY timer wraps around every 2^32 ticks (70 s with 122.88 MHz converters). The host clock tells how far it
+    // has gone since the last read, however long ago that was: take the 64 bit value nearest to that estimate with the
+    // same low bits.
+    const double elapsed = std::chrono::duration<double>(now - c.readTime).count();
+    const int64_t estimate = c.ticks + static_cast<int64_t>(elapsed * c.ticksPerSecond);
+    c.ticks = estimate + static_cast<int32_t>(phytime - static_cast<uint32_t>(estimate));
+    c.readTime = now;
+    // negative until the stream origin, which is a little ahead of the start command, or at the next PPS
+    if (c.ticks > 0)
+        c.timestamp = (static_cast<uint64_t>(c.ticks) << c.dividerDisabled) >> c.oversampleExponent;
+}
+
+uint64_t LA9310_IQStreamer::GetHardwareTimestamp()
+{
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    if (streamClock.running)
+        UpdateStreamClock();
+    return streamClock.timestamp;
+}
+
+int64_t LA9310_IQStreamer::GetTxScheduleHorizon()
+{
+    // A quarter of the PHY timer period, which also covers the firmware's ambiguity with the clock divider disabled,
+    // less a margin for the host's estimate of the stream origin and the firmware's timestamp delay compensation
+    constexpr int64_t horizonTicks = (int64_t{ 1 } << 30) - (int64_t{ 1 } << 24);
+    std::lock_guard<std::mutex> lock(streamClock.mutex);
+    return (horizonTicks << streamClock.dividerDisabled) >> streamClock.oversampleExponent;
 }
 
 // VSPA DMEM is accessed in 32-bit words

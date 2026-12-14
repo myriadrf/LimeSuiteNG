@@ -2,6 +2,8 @@
 #define LIME_LA9310_IQPLAYER_H
 
 #include <array>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -135,7 +137,33 @@ class LIME_API LA9310_IQStreamer
 
     void HostToVCPU_Flag(uint32_t mask);
 
+    /// @brief Configures the stream clock for the next stream: its timestamps count the samples of a VSPA channel, from
+    /// the stream origin. Stops the clock, it runs again from StartStreamClock().
+    /// @param dir Rx: channel is e_rx_channel, Tx: e_tx_channel
+    /// @param sampleRate The channel's sample rate, only used to unwrap the 32 bit PHY timer
+    void ConfigureStreamClock(TRXDir dir, uint32_t channel, double sampleRate);
+    /// @brief Starts the stream clock at the stream origin, timestamp 0.
+    /// @param originPhyticks The PHY timer at the stream origin, as given to or taken by the firmware's stream start
+    void StartStreamClock(uint32_t originPhyticks);
+    /// @brief Stops the stream clock, GetHardwareTimestamp() keeps returning its last value.
+    void StopStreamClock();
+    /// @return Whether the stream clock runs (between StartStreamClock() and StopStreamClock())
+    bool IsStreamClockRunning();
+    /// @return The current PHY timer value
+    uint32_t ReadPhyTimer();
+    /// @brief Reads the PHY timer value at stream timestamp 0 of the current or last stream, as the firmware took or was
+    /// given it at the stream start (VSPA_MMAP_STREAM_ORIGIN). Valid once the stream start command has replied.
+    /// @return false if the firmware does not expose it (older firmware)
+    bool ReadStreamOrigin(uint32_t* originPhyticks) const;
+    /// @brief The current stream time: the PHY timer, unwrapped to 64 bits, converted to samples of the channel given to
+    /// ConfigureStreamClock(), counted from the stream origin. The same time base as the Rx and Tx sample timestamps.
+    /// 0 before the first stream start and until the stream origin, frozen while the clock is stopped.
     uint64_t GetHardwareTimestamp();
+    /// @brief The firmware converts the Tx timestamps into the 32 bit PHY timer, it can only tell those apart that are
+    /// within half its period (2^31 ticks) of the current time, a quarter (2^30 ticks) with the converter clock divider
+    /// disabled. A timestamp further ahead must not be submitted yet.
+    /// @return How far ahead of GetHardwareTimestamp() a Tx timestamp can be submitted, in samples
+    int64_t GetTxScheduleHorizon();
 
     std::shared_ptr<IQStreamer_DMA> rx_dma[4];
     std::shared_ptr<IQStreamer_DMA> tx_dma;
@@ -156,6 +184,7 @@ class LIME_API LA9310_IQStreamer
     volatile vspa_qec_params* tx_qec_params;
     volatile vspa_channel_config* rx_channel_configs; ///< per channel, nullptr for older firmware
     volatile vspa_channel_config* tx_channel_configs;
+    const volatile uint32_t* stream_origin; ///< VSPA_MMAP_STREAM_ORIGIN, nullptr for older firmware
     uint8_t rxPipeCount; ///< from the firmware's fw_info
     uint8_t txPipeCount;
     uint8_t rxChannelCount; ///< from the firmware's fw_info
@@ -165,6 +194,21 @@ class LIME_API LA9310_IQStreamer
     bool timestampDelaySupported; ///< from the firmware's fw_info
     bool halfDuplexSupported; ///< from the firmware's fw_info
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
+
+    /// @brief Host side 64 bit stream time from the 32 bit PHY timer
+    struct StreamClock {
+        std::mutex mutex;
+        bool running{ false };
+        uint32_t origin{ 0 }; ///< PHY timer at timestamp 0
+        uint8_t oversampleExponent{ 0 }; ///< of the channel the timestamps count samples of
+        uint8_t dividerDisabled{ 0 }; ///< one PHY timer tick is 2^dividerDisabled converter samples
+        double ticksPerSecond{ 0 };
+        int64_t ticks{ 0 }; ///< PHY timer ticks since the origin at the last read, unwrapped
+        std::chrono::steady_clock::time_point readTime; ///< of the last read
+        uint64_t timestamp{ 0 }; ///< samples since the origin at the last read
+    };
+    StreamClock streamClock;
+    void UpdateStreamClock(); ///< called with streamClock.mutex held, while it runs
 };
 
 } // namespace lime

@@ -224,6 +224,15 @@ class LA9310_TRX : public RFStream
     template<class T>
     uint32_t RxDirectTemplate(T* const* dest, uint32_t count, StreamRxMeta* meta, std::chrono::microseconds timeout);
 
+    /// @return By how many samples a Tx timestamp is beyond the firmware's schedule horizon: it can be submitted when
+    /// this is negative. Before the stream clock runs the stream starts at timestamp 0.
+    int64_t TxScheduleExcess(int64_t timestamp);
+    /// @brief Waits until a Tx timestamp is within the firmware's schedule horizon (IQStreamer::GetTxScheduleHorizon()),
+    /// so that the 32 bit PHY timer it is converted into is not ambiguous.
+    /// @param stop Polled between short waits, ends the wait early
+    /// @return Whether the timestamp can be submitted, false if the deadline passed or stop() returned true first
+    bool TxWaitForSchedule(int64_t timestamp, std::chrono::steady_clock::time_point deadline, const std::function<bool()>& stop);
+
     void TxDirectReset();
     void TxDirectPoll();
     OpStatus TxDirectSubmitPending();

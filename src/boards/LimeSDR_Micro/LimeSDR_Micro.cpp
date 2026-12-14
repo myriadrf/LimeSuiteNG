@@ -1006,9 +1006,13 @@ OpStatus LimeSDR_Micro::SetGFIR(uint8_t moduleIndex, TRXDir trx, uint8_t channel
     return OpStatus::NotImplemented;
 }
 
+/// @return The stream time: samples since the origin of the current or last stream, the time base of the stream's
+/// sample timestamps. 0 before the first stream start.
 uint64_t LimeSDR_Micro::GetHardwareTimestamp(uint8_t moduleIndex)
 {
-    return 0;
+    if (moduleIndex != 0 || !iqstreamer)
+        return 0;
+    return iqstreamer->GetHardwareTimestamp();
 }
 
 OpStatus LimeSDR_Micro::SetHardwareTimestamp(uint8_t moduleIndex, const uint64_t now)

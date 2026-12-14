@@ -44,6 +44,9 @@ typedef enum {
     VSPA_CHANNEL_RX_CONFIG_ARRAY,
     VSPA_CHANNEL_TX_CONFIG_ARRAY,
     VSPA_PIPE_RX_OUTPUT_ARRAY, // dma_tcd_fifo_t per Rx pipe, completed TCDs
+    // uint32_t, read only: the PHY timer value at stream timestamp 0 of the current or last stream. Set by
+    // MBOX_OPC_STREAM_START before it replies, the host reads it after the reply. Absent in older firmware.
+    VSPA_MMAP_STREAM_ORIGIN,
 } e_vspa_feature;
 
 typedef struct {
