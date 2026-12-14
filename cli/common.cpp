@@ -80,6 +80,39 @@ static DeviceHandle AddressHint(const std::string_view hintArguments)
     return hint;
 }
 
+// Whether an enumerated handle matches a -d argument, in serialized handle form or as text in one of its fields
+static bool MatchesArgument(const DeviceHandle& handle, const std::string_view argument)
+{
+    const DeviceHandle deserializedHandle(std::string{ argument });
+    return handle.IsEqualIgnoringEmpty(deserializedHandle) || FuzzyHandleMatch(handle, argument);
+}
+
+std::vector<DeviceHandle> FindDevices(const std::string_view argument)
+{
+    if (argument.empty())
+        return DeviceRegistry::enumerate();
+
+    // An address that a registry entry recognizes on its own: the entries describe only the device there
+    const DeviceHandle addressHint = AddressHint(argument);
+    if (!addressHint.addr.empty())
+    {
+        const auto identified = DeviceRegistry::identify(addressHint);
+        if (!identified.empty())
+        {
+            const auto described = DeviceRegistry::enumerate(addressHint);
+            return described.empty() ? identified : described;
+        }
+    }
+
+    std::vector<DeviceHandle> filteredHandles;
+    for (const DeviceHandle& h : DeviceRegistry::enumerate())
+    {
+        if (MatchesArgument(h, argument))
+            filteredHandles.push_back(h);
+    }
+    return filteredHandles;
+}
+
 static SDRDevice* ConnectUsingNameHint(const std::string_view hintArguments)
 {
     // An address that a registry entry recognizes on its own is connected to without enumerating the devices
@@ -99,13 +132,10 @@ static SDRDevice* ConnectUsingNameHint(const std::string_view hintArguments)
         return nullptr;
     }
 
-    DeviceHandle deserializedHandle(std::string{ hintArguments });
     std::vector<DeviceHandle> filteredHandles;
     for (const DeviceHandle& h : handles)
     {
-        // compare hint as if it was in serialized handle form.
-        // if it's not, compare using basic text search among handle fields
-        if (h.IsEqualIgnoringEmpty(deserializedHandle) || FuzzyHandleMatch(h, hintArguments))
+        if (MatchesArgument(h, hintArguments))
             filteredHandles.push_back(h);
     }
 

@@ -80,7 +80,8 @@ int main(int argc, char* argv[])
     args::Flag fullFlag(parser, "full", "Force print detailed device(s) info", { 'f', "full" });
     args::Flag readDevLogFlag(
         parser, "read-devlog", "Print the messages that the device's firmware logged since the previous read", { "read-devlog" });
-    args::ValueFlag<std::string> deviceFlag(parser, "device", "Specifies which device to use", { 'd', "device" }, "");
+    args::ValueFlag<std::string> deviceFlag(
+        parser, "device", "Specifies which device(s) to list, or to use with --read-devlog", { 'd', "device" }, "");
 
     try
     {
@@ -98,10 +99,14 @@ int main(int argc, char* argv[])
     if (readDevLogFlag)
         return ReadDeviceLog(args::get(deviceFlag));
 
-    auto handles = DeviceRegistry::enumerate();
+    const std::string deviceArgument = args::get(deviceFlag);
+    const auto handles = FindDevices(deviceArgument);
     if (handles.size() == 0)
     {
-        cerr << "No devices found"sv << endl;
+        if (deviceArgument.empty())
+            cerr << "No devices found"sv << endl;
+        else
+            cerr << "No devices found that match: "sv << deviceArgument << endl;
         return -1;
     }
     cerr << "Found "sv << handles.size() << " device(s) :"sv << endl;
