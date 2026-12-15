@@ -19,40 +19,31 @@ static std::string_view trim(const std::string_view s)
     return out;
 }
 
+// Parses "[name][, key=value]...": comma-separated fields, a first field without '=' is the name
 static std::map<std::string, std::string> argsToMap(const std::string_view args)
 {
     std::map<std::string, std::string> kwmap;
 
-    bool inKey = true;
-    std::string key, val;
-    for (size_t i = 0; i < args.size(); i++)
+    size_t begin = 0;
+    for (bool first = true; begin <= args.size(); first = false)
     {
-        const char ch = args[i];
-        if (inKey)
+        size_t end = args.find(',', begin);
+        if (end == std::string_view::npos)
+            end = args.size();
+        const std::string_view field = trim(args.substr(begin, end - begin));
+        begin = end + 1;
+
+        const size_t separator = field.find('=');
+        if (separator == std::string_view::npos)
         {
-            if (ch == '=')
-                inKey = false;
-            else if (ch == ',')
-                inKey = true;
-            else
-                key += ch;
+            if (first && !field.empty())
+                kwmap["name"s] = std::string{ field };
+            continue;
         }
-        else
-        {
-            if (ch == ',')
-                inKey = true;
-            else
-                val += ch;
-        }
-        if ((inKey && !val.empty()) || ((i + 1) == args.size()))
-        {
-            key = trim(key);
-            val = trim(val);
-            if (!key.empty())
-                kwmap[key] = val;
-            key = ""s;
-            val = ""s;
-        }
+
+        const std::string_view key = trim(field.substr(0, separator));
+        if (!key.empty())
+            kwmap[std::string{ key }] = std::string{ trim(field.substr(separator + 1)) };
     }
 
     return kwmap;
@@ -75,7 +66,7 @@ DeviceHandle::DeviceHandle(const std::string& args)
     , addr()
     , serial()
 {
-    auto kwmap = argsToMap("name="s + args); // Append name= since it was stripped in serialize
+    auto kwmap = argsToMap(args); // Serialize() writes the name without its key
     if (kwmap.count("media"s) != 0)
         media = kwmap.at("media"s);
     if (kwmap.count("name"s) != 0)

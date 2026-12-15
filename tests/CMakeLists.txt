@@ -60,6 +60,7 @@ target_sources(
         # parsers/CoefficientFileParserTest.cpp
         protocols/BufferInterleavingTest.cpp
         protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
+        boards/DeviceHandle_tests.cpp
         boards/LMS7002M_SDRDevice_GFIR_tests.cpp
         boards/LMS7002M_MIMOPhaseDifference_tests.cpp
         chips/LMS7002M/LMS7002M_LPF_tests.cpp
