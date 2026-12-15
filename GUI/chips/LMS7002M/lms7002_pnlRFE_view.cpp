@@ -1,6 +1,7 @@
 #include "lms7002_pnlRFE_view.h"
 #include "commonWxHeaders.h"
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 #include <map>
 #include <vector>
 #include <cassert>
@@ -491,6 +492,7 @@ lms7002_pnlRFE_view::lms7002_pnlRFE_view(wxWindow* parent, wxWindowID id, const 
 
 void lms7002_pnlRFE_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     ILMS7002MTab::UpdateGUI();
 
     uint16_t value;

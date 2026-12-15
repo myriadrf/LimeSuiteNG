@@ -7,6 +7,7 @@
 #include <wx/stattext.h>
 #include <wx/checkbox.h>
 #include <wx/statbox.h>
+#include <wx/wupdlock.h>
 
 #include "limesuiteng/SDRDevice.h"
 
@@ -130,6 +131,7 @@ void pnlGPIO::OnUsrGPIOChange(wxCommandEvent& event)
 
 void pnlGPIO::UpdatePanel()
 {
+    wxWindowUpdateLocker noUpdates(this);
     uint8_t gpio[2] = { 0 };
     uint8_t dir[2] = { 0 };
 

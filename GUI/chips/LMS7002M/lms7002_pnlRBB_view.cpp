@@ -3,6 +3,7 @@
 #include <map>
 #include <wx/msgdlg.h>
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 #include "numericSlider.h"
 #include "lms7002_gui_utilities.h"
 
@@ -473,6 +474,7 @@ void lms7002_pnlRBB_view::OncmbBBLoopbackSelected(wxCommandEvent& event)
 
 void lms7002_pnlRBB_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (lmsControl == nullptr)
         return;
     LMS7002_WXGUI::UpdateControlsByMap(this, lmsControl, wndId2Enum, mChannel);
@@ -503,7 +505,8 @@ void lms7002_pnlRBB_view::UpdateGUI()
     {
         value = ReadParam(LMS7002MCSR::MIMO_SISO);
         if (value != 0)
-            wxMessageBox(_("MIMO channel B is disabled"), _("Warning"));
+            // shown after the update, the panel is frozen until then
+            CallAfter([] { wxMessageBox(_("MIMO channel B is disabled"), _("Warning")); });
     }
 
     value = ReadParam(LMS7002MCSR::TRX_GAIN_SRC);

@@ -1,4 +1,5 @@
 #include "commonWxHeaders.h"
+#include <wx/wupdlock.h>
 #include "lms7002_pnlTRF_view.h"
 #include <map>
 #include <vector>
@@ -474,6 +475,7 @@ void lms7002_pnlTRF_view::OnBandChange(wxCommandEvent& event)
 
 void lms7002_pnlTRF_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (lmsControl == nullptr)
         return;
     LMS7002_WXGUI::UpdateControlsByMap(this, lmsControl, wndId2Enum, mChannel);

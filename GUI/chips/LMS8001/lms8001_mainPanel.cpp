@@ -15,6 +15,7 @@
 #include <wx/msgdlg.h>
 #include <iostream>
 #include <wx/filedlg.h>
+#include <wx/wupdlock.h>
 
 #include "limesuiteng/OpStatus.h"
 #include "limesuiteng/ToString.h"
@@ -130,6 +131,7 @@ lms8001_mainPanel::~lms8001_mainPanel()
 
 void lms8001_mainPanel::UpdateVisiblePanel()
 {
+    wxWindowUpdateLocker noUpdates(this);
     wxLongLong t1, t2;
     t1 = wxGetUTCTimeMillis();
     long visibleTabId = tabsNotebook->GetCurrentPage()->GetId();

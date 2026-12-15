@@ -25,6 +25,7 @@
 #include <wx/filedlg.h>
 #include <wx/notebook.h>
 #include <wx/bookctrl.h>
+#include <wx/wupdlock.h>
 #include "lms7002_pnlMCU_BD_view.h"
 #include "lms7002_pnlR3.h"
 #include "SOC_GUIFactory.h"
@@ -218,6 +219,7 @@ lms7002_mainPanel::~lms7002_mainPanel()
 
 void lms7002_mainPanel::UpdateVisiblePanel()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (soc == nullptr)
         return;
 
@@ -351,6 +353,7 @@ void lms7002_mainPanel::OnSaveProject(wxCommandEvent& event)
 
 void lms7002_mainPanel::OnChannelOrSOCChange(wxCommandEvent& event)
 {
+    wxWindowUpdateLocker noUpdates(this);
     int channel = -1;
     if (rbChannelA->GetValue())
         channel = 0;

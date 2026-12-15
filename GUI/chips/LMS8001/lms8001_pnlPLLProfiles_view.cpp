@@ -1,5 +1,6 @@
 ﻿#include "lms8001_pnlPLLProfiles_view.h"
 #include "lms8001_gui_utilities.h"
+#include <wx/wupdlock.h>
 #include "events.h"
 
 #include <map>
@@ -1195,6 +1196,7 @@ lms8001_pnlPLLProfiles_view::lms8001_pnlPLLProfiles_view(
 
 void lms8001_pnlPLLProfiles_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     ILMS8001Tab::UpdateGUI();
 
     txtRefClock->SetValue(wxString::Format(_("%.4f"), chip->mRefClk_MHz));

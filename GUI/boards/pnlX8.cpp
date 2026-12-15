@@ -7,6 +7,7 @@
 #include <wx/checkbox.h>
 #include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 #include "events.h"
 #include "limesuiteng/SDRDevice.h"
 
@@ -61,6 +62,7 @@ pnlX8::~pnlX8()
 
 void pnlX8::UpdatePanel()
 {
+    wxWindowUpdateLocker noUpdates(this);
     for (auto& pnl : subPanels)
         pnl->UpdatePanel();
 }

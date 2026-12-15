@@ -11,6 +11,7 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 
@@ -141,6 +142,7 @@ bool RFTimingPanel::Initialize(void* soc)
 
 void RFTimingPanel::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (!timing)
         return;
 

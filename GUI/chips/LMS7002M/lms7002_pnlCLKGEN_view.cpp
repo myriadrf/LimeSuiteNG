@@ -3,6 +3,7 @@
 #include <map>
 #include <wx/msgdlg.h>
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 #include "lms7002_gui_utilities.h"
 #include "numericSlider.h"
 #include "events.h"
@@ -921,6 +922,7 @@ void lms7002_pnlCLKGEN_view::onbtnTuneClick(wxCommandEvent& event)
 
 void lms7002_pnlCLKGEN_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     ILMS7002MTab::UpdateGUI();
     wxCommandEvent evt;
     OnbtnReadComparators(evt);

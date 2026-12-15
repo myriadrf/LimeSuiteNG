@@ -7,6 +7,7 @@
 #include <wx/stattext.h>
 #include <wx/checkbox.h>
 #include <wx/statbox.h>
+#include <wx/wupdlock.h>
 
 #include "limesuiteng/SDRDevice.h"
 
@@ -58,6 +59,7 @@ pnlGPIO_Interface::~pnlGPIO_Interface()
 
 void pnlGPIO_Interface::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     assert(control);
     OpStatus status = control->ReadAll();
     if (status != OpStatus::Success)

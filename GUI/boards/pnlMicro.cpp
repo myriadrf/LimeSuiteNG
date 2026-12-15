@@ -8,6 +8,7 @@
 #include <wx/statbox.h>
 #include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 #include "events.h"
 #include "limesuiteng/SDRDevice.h"
 #include "limesuiteng/SDRDescriptor.h"
@@ -158,6 +159,7 @@ void pnlMicro::OnClockSourceChanged(wxCommandEvent& event)
 
 void pnlMicro::UpdatePanel()
 {
+    wxWindowUpdateLocker noUpdates(this);
     uint8_t value = 0;
     device->I2CRead(0, i2c_expander_address, gpio_b_offset, 1, &value, 1);
 

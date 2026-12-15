@@ -5,6 +5,7 @@
 #include "lms7002_gui_utilities.h"
 #include "limesuiteng/LMS7002MCSR.h"
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 
@@ -1993,6 +1994,7 @@ void lms7002_pnlLimeLightPAD_view::onbtnReadVerRevMask(wxCommandEvent& event)
 
 void lms7002_pnlLimeLightPAD_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     wxArrayString padStrengths;
     uint16_t value = 0;
     value = ReadParam(LMS7002MCSR::MASK);

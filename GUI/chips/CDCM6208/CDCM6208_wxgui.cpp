@@ -1,4 +1,5 @@
 #include "CDCM6208_wxgui.h"
+#include <wx/wupdlock.h>
 #include "limesuiteng/Logger.h"
 
 #include "SOC_GUIFactory.h"
@@ -1004,6 +1005,7 @@ void CDCM6208_panelgui::OnButton(wxCommandEvent& event)
 
 void CDCM6208_panelgui::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     CDCM_VCO VCO = CDCM->GetVCO();
     CDCM_Outputs Outputs = CDCM->GetOutputs();
     //Primary input

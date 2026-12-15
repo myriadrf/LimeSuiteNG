@@ -8,6 +8,7 @@
 #include <wx/statbox.h>
 #include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 #include "events.h"
 #include "limesuiteng/SDRDevice.h"
 #include "limesuiteng/SDRDescriptor.h"
@@ -150,6 +151,7 @@ void pnlXTRX::UpdatePanel()
         wxMessageBox(_("Failed to read FPGA registers"), _("Error"), wxICON_ERROR | wxOK);
         return;
     }
+    wxWindowUpdateLocker noUpdates(this);
     bool autoSwitching = value & (1 << 11);
     cmbRxPath->Enable(!autoSwitching);
     cmbTxPath->Enable(!autoSwitching);

@@ -16,6 +16,7 @@
 #include <wx/spinctrl.h>
 #include <wx/object.h>
 #include <wx/tooltip.h>
+#include <wx/wupdlock.h>
 #include "limesuiteng/LMS7002M.h"
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
 
@@ -26,7 +27,8 @@ void LMS7002_WXGUI::UpdateControlsByMap(
 {
     if (panel == nullptr || lmsControl == nullptr)
         return;
-    panel->Freeze();
+    // RAII, so the panel is thawed also when a register read throws
+    wxWindowUpdateLocker noUpdates(panel);
 
     wxObject* wnd;
     uint16_t value = 0;
@@ -103,7 +105,6 @@ void LMS7002_WXGUI::UpdateControlsByMap(
             // #endif
         }
     }
-    panel->Thaw();
 }
 
 int LMS7002_WXGUI::index2value(int index, const indexValueMap& pairs)

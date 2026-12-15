@@ -13,6 +13,7 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
+#include <wx/wupdlock.h>
 
 #include <array>
 
@@ -145,6 +146,7 @@ bool PPSDO_wxgui::Initialize(void* soc)
 
 void PPSDO_wxgui::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (!ppsdo)
         return;
 

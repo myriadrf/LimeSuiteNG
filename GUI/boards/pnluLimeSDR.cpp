@@ -9,6 +9,7 @@
 #include <wx/checkbox.h>
 #include <wx/msgdlg.h>
 #include <wx/choice.h>
+#include <wx/wupdlock.h>
 #include "events.h"
 #include "pnlGPIO.h"
 #include "limesuiteng/SDRDescriptor.h"
@@ -140,6 +141,7 @@ void pnluLimeSDR::UpdatePanel()
         }
     }
 
+    wxWindowUpdateLocker noUpdates(this);
     chkTxLBSH->SetValue((value >> 2) & 0x1);
     chkTxLBAT->SetValue((value >> 1) & 0x1);
     cmbRxPath->SetSelection((value >> 9) & 0x1);

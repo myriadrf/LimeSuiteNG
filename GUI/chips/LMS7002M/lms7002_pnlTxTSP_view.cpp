@@ -9,6 +9,7 @@
 #include "limesuiteng/Logger.h"
 
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 using namespace LMS7002_WXGUI;
@@ -1692,6 +1693,7 @@ void lms7002_pnlTXTSP_view::UpdateNCOinputs()
 
 void lms7002_pnlTXTSP_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     ILMS7002MTab::UpdateGUI();
     float_type freq;
     freq = lmsControl->GetReferenceClk_TSP(TRXDir::Tx);
@@ -1741,7 +1743,8 @@ void lms7002_pnlTXTSP_view::UpdateGUI()
     {
         value = ReadParam(LMS7002MCSR::MIMO_SISO);
         if (value != 0)
-            wxMessageBox(_("MIMO channel B is disabled"), _("Warning"));
+            // shown after the update, the panel is frozen until then
+            CallAfter([] { wxMessageBox(_("MIMO channel B is disabled"), _("Warning")); });
     }
 }
 

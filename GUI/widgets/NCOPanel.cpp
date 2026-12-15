@@ -12,6 +12,7 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 
@@ -109,6 +110,8 @@ void NCOPanel::CreatePresetRows(uint8_t count)
 
 void NCOPanel::Initialize(lime::INCO* dev)
 {
+    // the parent is laid out again too, freeze it with this panel
+    wxWindowUpdateLocker noUpdates(GetParent() ? GetParent() : this);
     device = dev;
     Enable(device != nullptr);
     CreatePresetRows(device ? device->GetPresetCount() : 0);
@@ -117,6 +120,8 @@ void NCOPanel::Initialize(lime::INCO* dev)
 
 void NCOPanel::UpdateGUI()
 {
+    // the parent is laid out again too, freeze it with this panel
+    wxWindowUpdateLocker noUpdates(GetParent() ? GetParent() : this);
     if (device)
     {
         // The frequency range depends on the sample rate, so it is refreshed on every read back.

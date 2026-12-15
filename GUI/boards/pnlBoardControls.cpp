@@ -6,6 +6,7 @@
 
 #include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 
 #include "pnluLimeSDR.h"
 #include "pnlLimeSDR.h"
@@ -378,6 +379,7 @@ bool pnlBoardControls::Initialize(lime::SDRDevice* device)
 
 void pnlBoardControls::Update()
 {
+    wxWindowUpdateLocker noUpdates(this);
     assert(mParameters.size() == mGUI_widgets.size());
     for (size_t i = 0; i < mParameters.size(); ++i)
     {
@@ -451,7 +453,7 @@ void pnlBoardControls::OnDACWrite(wxCommandEvent& event)
 
 void pnlBoardControls::SetupControls(const std::string_view boardID)
 {
-
+    wxWindowUpdateLocker noUpdates(this);
     if (additionalControls)
     {
         additionalControls->Destroy();

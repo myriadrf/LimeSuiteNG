@@ -8,6 +8,7 @@
 #include "limesuiteng/Logger.h"
 
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 
@@ -1891,6 +1892,7 @@ void lms7002_pnlRXTSP_view::UpdateNCOinputs()
 
 void lms7002_pnlRXTSP_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (lmsControl == nullptr)
         return;
     LMS7002_WXGUI::UpdateControlsByMap(this, lmsControl, wndId2Enum, mChannel);
@@ -1936,7 +1938,8 @@ void lms7002_pnlRXTSP_view::UpdateGUI()
     {
         value = ReadParam(LMS7002MCSR::MIMO_SISO);
         if (value != 0)
-            wxMessageBox(_("MIMO channel B is disabled"), _("Warning"));
+            // shown after the update, the panel is frozen until then
+            CallAfter([] { wxMessageBox(_("MIMO channel B is disabled"), _("Warning")); });
     }
 }
 

@@ -6,6 +6,7 @@
 #include "events.h"
 #include <wx/busyinfo.h>
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/LMS7002MCSR.h"
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
@@ -482,6 +483,7 @@ void lms7002_pnlCalibrations_view::ParameterChangeHandler(wxCommandEvent& event)
 
 void lms7002_pnlCalibrations_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (!lmsControl)
         return;
     ILMS7002MTab::UpdateGUI();

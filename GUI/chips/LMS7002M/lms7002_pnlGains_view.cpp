@@ -8,6 +8,7 @@
 #include "limesuiteng/LMS7002MCSR.h"
 
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 
@@ -296,6 +297,7 @@ void lms7002_pnlGains_view::ParameterChangeHandler(wxCommandEvent& event)
 
 void lms7002_pnlGains_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     ILMS7002MTab::UpdateGUI();
     uint16_t value;
     value = ReadParam(LMS7002MCSR::G_LNA_RFE_R3);

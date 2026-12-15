@@ -2,6 +2,7 @@
 #include "commonWxHeaders.h"
 #include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 #include "lms7002_gui_utilities.h"
 #include <chrono>
 #include <thread>
@@ -500,6 +501,7 @@ void lms7002_pnlR3_view::Initialize(LMS7002M* pControl)
 
 void lms7002_pnlR3_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (!lmsControl)
         return;
     lmsControl->DownloadAll();

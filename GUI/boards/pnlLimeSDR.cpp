@@ -10,6 +10,7 @@
 #include <wx/statbox.h>
 #include <wx/choice.h>
 #include <wx/msgdlg.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 using namespace std;
@@ -143,6 +144,8 @@ void pnlLimeSDR::UpdatePanel()
         {
             device->SPI(fpgaSelect, &mosi, &miso, 1);
             value = miso & 0xFFFF;
+            // not frozen around the message box below: a frozen panel doesn't repaint while it is shown
+            wxWindowUpdateLocker noUpdates(this);
             chkRFLB_A_EN->SetValue((value >> 0) & 0x1);
             chkTX1_2_LB_AT->SetValue((value >> 1) & 0x1);
             chkTX1_2_LB_SH->SetValue((value >> 2) & 0x1);

@@ -10,6 +10,7 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/wupdlock.h>
 
 using namespace lime;
 using namespace GainStageFormat;
@@ -56,6 +57,8 @@ void GainStagesPanel::Initialize(lime::IRFChannel* channel)
 
 void GainStagesPanel::Initialize(const std::vector<lime::IGainStage*>& stages)
 {
+    // the parent is laid out again too, freeze it with this panel
+    wxWindowUpdateLocker noUpdates(GetParent() ? GetParent() : this);
     grid->Clear(true);
     values.clear();
     gainStages = stages;
@@ -100,6 +103,7 @@ void GainStagesPanel::Initialize(const std::vector<lime::IGainStage*>& stages)
 
 void GainStagesPanel::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     for (size_t i = 0; i < gainStages.size(); ++i)
     {
         double value = 0;

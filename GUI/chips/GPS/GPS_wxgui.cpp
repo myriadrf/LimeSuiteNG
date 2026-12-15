@@ -8,6 +8,7 @@
 #include <wx/checkbox.h>
 #include <wx/font.h>
 #include <wx/stattext.h>
+#include <wx/wupdlock.h>
 
 #include <vector>
 
@@ -98,6 +99,8 @@ bool GPS_wxgui::Initialize(void* soc)
 
 void GPS_wxgui::UpdateGUI()
 {
+    // the parent is laid out again too, freeze it with this panel
+    wxWindowUpdateLocker noUpdates(GetParent() ? GetParent() : this);
     if (!gps)
         return;
 

@@ -5,6 +5,7 @@
 #include <wx/valnum.h>
 #include <wx/msgdlg.h>
 #include <wx/spinctrl.h>
+#include <wx/wupdlock.h>
 #include <map>
 #include <cassert>
 #include "numericSlider.h"
@@ -965,6 +966,7 @@ void lms7002_pnlSX_view::OnbtnTuneClick(wxCommandEvent& event)
 
 void lms7002_pnlSX_view::UpdateGUI()
 {
+    wxWindowUpdateLocker noUpdates(this);
     if (lmsControl == nullptr)
         return;
     LMS7002_WXGUI::UpdateControlsByMap(this, lmsControl, wndId2Enum, mChannel);

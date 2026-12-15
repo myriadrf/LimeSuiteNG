@@ -16,6 +16,7 @@
 #include <wx/object.h>
 #include <wx/tooltip.h>
 #include <wx/radiobut.h>
+#include <wx/wupdlock.h>
 #include <sstream>
 
 #include "numericSlider.h"
@@ -28,7 +29,8 @@ void LMS8001_WXGUI::UpdateControlsByMap(
 {
     if (panel == nullptr || lmsControl == nullptr)
         return;
-    panel->Freeze();
+    // RAII, so the panel is thawed also when a register read throws
+    wxWindowUpdateLocker noUpdates(panel);
 
     wxObject* wnd;
     unsigned long value = 0;
@@ -120,7 +122,6 @@ void LMS8001_WXGUI::UpdateControlsByMap(
 #endif
         }
     }
-    panel->Thaw();
 }
 
 int LMS8001_WXGUI::index2value(int index, const indexValueMap& pairs)

@@ -11,6 +11,7 @@
 #include <wx/radiobut.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/wupdlock.h>
 #include "events.h"
 #include "limesuiteng/SDRDevice.h"
 #include "limesuiteng/SDRDescriptor.h"
@@ -467,20 +468,24 @@ void pnlX3::UpdatePanel()
         return;
     }
 
-    cmbLms3Rx1Path->SetSelection((value >> 0) & 1);
-    cmbLms3Rx2Path->SetSelection((value >> 1) & 1);
-    cmbLms2Rx1CPath->SetSelection((value >> 2) & 1);
-    cmbLms2Rx1InPath->SetSelection((value >> 3) & 1);
-    cmbLms2Rx2CPath->SetSelection((value >> 4) & 1);
-    cmbLms2Rx2InPath->SetSelection((value >> 5) & 1);
-    cmbLms2Trx1Path->SetSelection((value >> 6) & 1);
-    cmbLms2Trx1TPath->SetSelection((value >> 7) & 1);
-    cmbLms2Trx2Path->SetSelection((value >> 8) & 1);
-    cmbLms2Trx2TPath->SetSelection((value >> 9) & 1);
-    cmbLms1Rx2Path->SetSelection((value >> 10) & 1);
-    cmbLms1Rx1Path->SetSelection((value >> 11) & 1);
-    cmbLms1Tx2Path->SetSelection((value >> 12) & 1);
-    cmbLms1Tx1Path->SetSelection((value >> 13) & 1);
+    {
+        // locked only between the reads: a frozen panel doesn't repaint while a message box is shown
+        wxWindowUpdateLocker noUpdates(this);
+        cmbLms3Rx1Path->SetSelection((value >> 0) & 1);
+        cmbLms3Rx2Path->SetSelection((value >> 1) & 1);
+        cmbLms2Rx1CPath->SetSelection((value >> 2) & 1);
+        cmbLms2Rx1InPath->SetSelection((value >> 3) & 1);
+        cmbLms2Rx2CPath->SetSelection((value >> 4) & 1);
+        cmbLms2Rx2InPath->SetSelection((value >> 5) & 1);
+        cmbLms2Trx1Path->SetSelection((value >> 6) & 1);
+        cmbLms2Trx1TPath->SetSelection((value >> 7) & 1);
+        cmbLms2Trx2Path->SetSelection((value >> 8) & 1);
+        cmbLms2Trx2TPath->SetSelection((value >> 9) & 1);
+        cmbLms1Rx2Path->SetSelection((value >> 10) & 1);
+        cmbLms1Rx1Path->SetSelection((value >> 11) & 1);
+        cmbLms1Tx2Path->SetSelection((value >> 12) & 1);
+        cmbLms1Tx1Path->SetSelection((value >> 13) & 1);
+    }
 
     addr = 0x00D2;
     value = 0;
@@ -490,6 +495,7 @@ void pnlX3::UpdatePanel()
         return;
     }
 
+    wxWindowUpdateLocker noUpdates(this);
     Lms2Lna2En->SetValue(!((value >> 0) & 1));
     Lms2Lna1En->SetValue(!((value >> 1) & 1));
     Lms2tx2En->SetValue((value >> 2) & 1);
