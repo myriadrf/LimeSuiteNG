@@ -7,6 +7,8 @@
 #include <wx/msgdlg.h>
 #include <wx/persist/toplevel.h>
 #include <wx/splitter.h>
+#include <wx/display.h>
+#include <algorithm>
 
 #include "chips/LMS7002M/lms7002_mainPanel.h"
 #include "chips/LMS8001/lms8001_mainPanel.h"
@@ -422,8 +424,6 @@ void limeGUIFrame::OnDeviceHandleChange(wxCommandEvent& event)
         evt.SetString(_("Connected ") + controlDev);
         wxPostEvent(this, evt);
         UpdateConnections(lmsControl);
-
-        Fit();
     } catch (std::runtime_error& e)
     {
         lime::error("Failed to connect "s + e.what());
@@ -512,8 +512,32 @@ void limeGUIFrame::DeviceTreeSelectionChanged(wxTreeEvent& event)
         return;
     mContent->Show();
     contentSizer->Add(mContent, 0, 0, 5);
-    contentSizer->Layout();
-    m_scrolledWindow1->SetSizerAndFit(contentSizer);
-    Layout();
-    Fit();
+    GrowToFitContent();
+}
+
+/** @brief Enlarges the window when the selected panel doesn't fit in the content area.
+
+    The window is never shrunk, so switching between panels doesn't resize it every time. A panel that doesn't
+    fit even on the whole screen is scrolled.
+*/
+void limeGUIFrame::GrowToFitContent()
+{
+    // the virtual size follows the content, scrollbars appear where it doesn't fit
+    m_scrolledWindow1->FitInside();
+    m_scrolledWindow1->Layout();
+
+    if (IsMaximized() || IsFullScreen())
+        return;
+
+    const wxSize needed = contentSizer->GetMinSize();
+    const wxSize available = m_scrolledWindow1->GetClientSize();
+    const wxSize grow(std::max(0, needed.x - available.x), std::max(0, needed.y - available.y));
+    if (grow.x == 0 && grow.y == 0)
+        return;
+
+    wxSize size = GetSize() + grow;
+    const int displayIndex = wxDisplay::GetFromWindow(this);
+    const wxRect screen = wxDisplay(displayIndex == wxNOT_FOUND ? 0 : displayIndex).GetClientArea();
+    size.DecTo(screen.GetSize());
+    SetSize(size);
 }

@@ -56,6 +56,7 @@ class limeGUIFrame : public wxFrame
     void OnDeviceDisconnect();
 
     void DeviceTreeSelectionChanged(wxTreeEvent& event);
+    void GrowToFitContent();
 
   public:
     limeGUIFrame(wxWindow* parent, const AppArgs& appArgs);
