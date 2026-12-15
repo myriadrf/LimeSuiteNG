@@ -123,6 +123,7 @@ target_sources(
         utility/CSR_wxgui.cpp
         utility/dlgFullMessageLog.cpp
         utility/utilities_gui.cpp
+        utility/GTKBackdrop.cpp
         dlgAbout_view.cpp
         dlgAbout.cpp
         numericSlider/numericSlider.cpp
@@ -150,6 +151,7 @@ add_subdirectory(oglGraph)
 add_subdirectory(widgets)
 
 target_link_libraries(limeGUI PUBLIC limesuiteng ${wxWidgets_LIBRARIES})
+target_link_libraries(limeGUI PRIVATE ${CMAKE_DL_LIBS}) # utility/GTKBackdrop.cpp
 
 if(MSVC)
     target_compile_definitions(limeGUI PRIVATE WIN32_LEAN_AND_MEAN)

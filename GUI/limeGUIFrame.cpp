@@ -24,6 +24,7 @@
 #include "utility/pnlMiniLog.h"
 #include "utility/SPI_wxgui.h"
 #include "utility/CSR_wxgui.h"
+#include "utility/GTKBackdrop.h"
 #include <wx/string.h>
 #include <functional>
 #include "boards/pnlBoardControls.h"
@@ -227,6 +228,9 @@ limeGUIFrame::limeGUIFrame(wxWindow* parent, const AppArgs& appArgs)
 
     // restore the last used window size and position, and save them on exit
     wxPersistentRegisterAndRestore(this, "limeGUIFrame");
+
+    // focus changes would otherwise repaint every control
+    DisableBackdropRestyle(this);
 
 #ifndef __unix__
     SetIcon(wxIcon(_("aaaaAPPicon")));
@@ -445,6 +449,7 @@ void limeGUIFrame::AddModule(IModuleFrame* module, const std::string& title)
     mnuModules->Append(item);
 
     mModules[moduleId] = module;
+    DisableBackdropRestyle(module);
     module->Connect(wxEVT_CLOSE_WINDOW, wxCloseEventHandler(limeGUIFrame::OnModuleClose), nullptr, this);
     Connect(item->GetId(), wxEVT_COMMAND_MENU_SELECTED, wxCommandEventHandler(limeGUIFrame::OnShowModule));
 }
