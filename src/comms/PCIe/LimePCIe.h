@@ -116,6 +116,8 @@ class LIME_API LimePCIe
         Backend backend{ Backend::Unknown }; ///< The backend that serves it (sysfs attribute "backend").
         uint16_t vendorId{ 0 }; ///< The PCI vendor ID of the device.
         uint16_t deviceId{ 0 }; ///< The PCI device ID of the device.
+        uint8_t linkGeneration{ 0 }; ///< The PCIe generation of the link's current speed, 0 if unknown.
+        uint8_t linkWidth{ 0 }; ///< The link's current number of lanes, 0 if unknown.
     };
 
     /// @brief Gets the device nodes (/dev/limepcie<N>) of the limepcie driver's devices served by the given backend.

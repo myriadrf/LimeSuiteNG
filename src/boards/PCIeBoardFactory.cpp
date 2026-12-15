@@ -16,6 +16,14 @@ using namespace std::literals::string_literals;
 
 static const std::string pcieMedia = "PCIe"s;
 
+/// The node's media: PCIe<generation>x<lanes> (e.g. PCIe3x1), just PCIe if sysfs doesn't tell the link.
+static std::string MediaOf(const LimePCIe::DeviceNode& node)
+{
+    if (node.linkGeneration == 0 || node.linkWidth == 0)
+        return pcieMedia;
+    return pcieMedia + std::to_string(node.linkGeneration) + "x"s + std::to_string(node.linkWidth);
+}
+
 /*******************************************************************
  * The boards that PCIeBoardFactory entries registered, the probing
  * factories look them up by GET_INFO device ID.
@@ -115,9 +123,9 @@ static bool NodeOfAddress(const DeviceHandle& hint, LimePCIe::DeviceNode& node)
 {
     if (hint.addr.empty())
         return false;
-    if (!hint.media.empty() && pcieMedia.find(hint.media) == std::string::npos)
+    if (!LimePCIe::GetDeviceNode(hint.addr, node))
         return false;
-    return LimePCIe::GetDeviceNode(hint.addr, node);
+    return hint.media.empty() || MediaOf(node).find(hint.media) != std::string::npos;
 }
 
 /*******************************************************************
@@ -143,7 +151,7 @@ bool PCIeBoardFactory::Serves(const LimePCIe::DeviceNode& node) const
 DeviceHandle PCIeBoardFactory::MakeHandle(const LimePCIe::DeviceNode& node) const
 {
     DeviceHandle handle;
-    handle.media = pcieMedia;
+    handle.media = MediaOf(node);
     handle.name = board.name;
     handle.addr = node.path;
     return handle;
@@ -241,7 +249,7 @@ std::vector<DeviceHandle> PCIeProbingFactory::enumerate(const DeviceHandle& hint
             continue;
 
         DeviceHandle handle;
-        handle.media = pcieMedia;
+        handle.media = MediaOf(node);
         handle.addr = node.path;
         // Skip the devices that the hint rules out before communicating with them
         if (!handle.IsEqualIgnoringEmpty(knownHint))
@@ -264,7 +272,7 @@ std::vector<DeviceHandle> PCIeProbingFactory::identify(const DeviceHandle& hint)
 
     // The node is served here, but which board it is needs probing: the name stays empty
     DeviceHandle handle;
-    handle.media = pcieMedia;
+    handle.media = MediaOf(node);
     handle.addr = node.path;
     return { handle };
 }

@@ -3,8 +3,10 @@
 #include "limesuiteng/Logger.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cinttypes>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -72,6 +74,31 @@ static uint16_t ReadPCIId(const std::filesystem::path& attribute)
     return static_cast<uint16_t>(std::strtoul(text.c_str(), nullptr, 16));
 }
 
+// Reads the PCIe generation from the link speed attribute, such as "8.0 GT/s PCIe", 0 if unknown
+static uint8_t ReadLinkGeneration(const std::filesystem::path& attribute)
+{
+    std::ifstream file(attribute);
+    double gtps = 0;
+    if (!(file >> gtps))
+        return 0;
+    // The transfer rate per lane of each generation
+    static constexpr std::array<double, 6> rates{ 2.5, 5.0, 8.0, 16.0, 32.0, 64.0 };
+    for (size_t i = 0; i < rates.size(); ++i)
+        if (std::abs(gtps - rates[i]) < 0.1)
+            return static_cast<uint8_t>(i + 1);
+    return 0;
+}
+
+// Reads the link width attribute, the number of lanes, 0 if unknown
+static uint8_t ReadLinkWidth(const std::filesystem::path& attribute)
+{
+    std::ifstream file(attribute);
+    unsigned width = 0;
+    if (!(file >> width) || width > 32)
+        return 0;
+    return static_cast<uint8_t>(width);
+}
+
 // Reads the description of /sys/class/limepcie/<name>, false if the node does not exist
 static bool ReadDeviceNode(const std::string& name, LimePCIe::DeviceNode& node)
 {
@@ -85,6 +112,8 @@ static bool ReadDeviceNode(const std::string& name, LimePCIe::DeviceNode& node)
     // "device" links to the PCI device, the parent of the node
     node.vendorId = ReadPCIId(sysfsNode / "device" / "vendor");
     node.deviceId = ReadPCIId(sysfsNode / "device" / "device");
+    node.linkGeneration = ReadLinkGeneration(sysfsNode / "device" / "current_link_speed");
+    node.linkWidth = ReadLinkWidth(sysfsNode / "device" / "current_link_width");
     return true;
 }
 
