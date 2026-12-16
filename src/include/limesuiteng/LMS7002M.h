@@ -935,6 +935,9 @@ class LIME_API LMS7002M : public IRFSOC
     LMS7002M_RegistersMap* BackupRegisterMap();
     void RestoreRegisterMap(LMS7002M_RegistersMap* backup);
 
+    /// @brief SPI transaction hook of the embedded C driver: sends runs of consecutive writes or reads as batches.
+    int SPI16_transact(const uint32_t* mosi, uint32_t* miso, uint32_t count);
+
     CGENChangeCallbackType mCallback_onCGENChange;
     void* mCallback_onCGENChange_userData;
 

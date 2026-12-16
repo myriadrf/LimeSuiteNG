@@ -17,6 +17,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string_view>
 #include <unordered_set>
 #include <thread>
@@ -263,26 +264,72 @@ void LMS7002M::SetConnection(std::shared_ptr<ISPI> port)
     mcuControl->Initialize(port, byte_array_size);
 }
 
-static int spi16_transact(const uint32_t* mosi, uint32_t* miso, uint32_t count, void* userData)
+int LMS7002M::SPI16_transact(const uint32_t* mosi, uint32_t* miso, uint32_t count)
 {
-    LMS7002M* chip = reinterpret_cast<LMS7002M*>(userData);
-    for (uint32_t i = 0; i < count; ++i)
+    constexpr uint32_t writeBit = 1u << 31;
+    // SPI_*_batch() take a 16 bit count
+    constexpr uint32_t maxRunLength = std::numeric_limits<uint16_t>::max();
+
+    std::vector<uint16_t> addrs;
+    std::vector<uint16_t> values;
+    std::vector<uint16_t> chipAddrs;
+    std::vector<uint32_t> chipIndexes;
+
+    uint32_t runStart = 0;
+    while (runStart < count)
     {
-        if (mosi[i] & (1 << 31))
+        // a run of consecutive words of the same direction keeps the order of writes and reads
+        const bool isWrite = (mosi[runStart] & writeBit) != 0;
+        uint32_t runEnd = runStart + 1;
+        while (runEnd < count && runEnd - runStart < maxRunLength && ((mosi[runEnd] & writeBit) != 0) == isWrite)
+            ++runEnd;
+        const uint32_t runLength = runEnd - runStart;
+
+        addrs.resize(runLength);
+        for (uint32_t i = 0; i < runLength; ++i)
+            addrs[i] = (mosi[runStart + i] >> 16) & 0x7FFF;
+
+        if (isWrite)
         {
-            uint16_t addr = mosi[i] >> 16;
-            addr &= 0x7FFF; // clear write bit for now
-            uint16_t value = mosi[i] & 0xFFFF;
-            chip->SPI_write(addr, value);
+            values.resize(runLength);
+            for (uint32_t i = 0; i < runLength; ++i)
+                values[i] = mosi[runStart + i] & 0xFFFF;
+            if (SPI_write_batch(addrs.data(), values.data(), runLength) != OpStatus::Success)
+                return -1;
         }
         else
         {
-            uint16_t addr = mosi[i] >> 16;
-            uint16_t value = 0;
-            value = chip->SPI_read(addr);
-            if (miso)
-                miso[i] = value;
+            // same as SPI_read(): registers that are neither volatile nor uncached are served from the cache,
+            // the rest are read from the chip in one batch
+            chipAddrs.clear();
+            chipIndexes.clear();
+            for (uint32_t i = 0; i < runLength; ++i)
+            {
+                const bool fromChip = controlPort && (!useCache || GetVolatileMask(addrs[i]) != 0);
+                if (fromChip)
+                {
+                    chipAddrs.push_back(addrs[i]);
+                    chipIndexes.push_back(runStart + i);
+                }
+                else
+                {
+                    const uint16_t value = SPI_read(addrs[i]);
+                    if (miso)
+                        miso[runStart + i] = value;
+                }
+            }
+
+            if (!chipAddrs.empty())
+            {
+                values.resize(chipAddrs.size());
+                if (SPI_read_batch(chipAddrs.data(), values.data(), chipAddrs.size()) != OpStatus::Success)
+                    return -1;
+                if (miso)
+                    for (size_t i = 0; i < chipIndexes.size(); ++i)
+                        miso[chipIndexes[i]] = values[i];
+            }
         }
+        runStart = runEnd;
     }
     return 0;
 }
@@ -311,7 +358,9 @@ LMS7002M::LMS7002M(std::shared_ptr<ISPI> port)
     memset(&hooks, 0, sizeof(hooks));
 
     hooks.spi16_userData = this;
-    hooks.spi16_transact = spi16_transact;
+    hooks.spi16_transact = [](const uint32_t* mosi, uint32_t* miso, uint32_t count, void* userData) -> int {
+        return reinterpret_cast<LMS7002M*>(userData)->SPI16_transact(mosi, miso, count);
+    };
     hooks.log = log_hook;
     hooks.log_userData = this;
     hooks.on_cgen_frequency_changed_userData = this;
