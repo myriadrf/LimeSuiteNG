@@ -4,6 +4,7 @@
 #include "limesuiteng/config.h"
 #include "limesuiteng/OpStatus.h"
 #include "comms/II2C.h"
+#include "comms/Serial/SerialPort.h"
 
 #include <chrono>
 #include <cstdint>
@@ -47,8 +48,8 @@ class LIME_API ILimeRFE_Comms
 
 /** @brief A LimeRFE family board connected directly over its USB serial port.
 
-  The LimeRFE uses an FT232R USB serial converter (/dev/ttyUSB<N>), the LimeRFE-8001P is a USB CDC
-  device (/dev/ttyACM<N>). Both run at 9600 baud 8N1.
+  The LimeRFE uses an FT232R USB serial converter (/dev/ttyUSB<N> on Linux), the LimeRFE-8001P is a USB CDC
+  device (/dev/ttyACM<N> on Linux). Both run at 9600 baud 8N1. On Windows both are COM ports. See SerialPort.
  */
 class LIME_API LimeRFE_SerialComms : public ILimeRFE_Comms
 {
@@ -60,16 +61,18 @@ class LIME_API LimeRFE_SerialComms : public ILimeRFE_Comms
     static constexpr int HelloAttempts = 10;
     static constexpr std::chrono::milliseconds HelloInterval{ 200 };
     static constexpr std::chrono::milliseconds DefaultTimeout{ 1000 };
+    static constexpr uint32_t BaudRate = 9600;
 
     LimeRFE_SerialComms();
     ~LimeRFE_SerialComms() override;
     LimeRFE_SerialComms(const LimeRFE_SerialComms&) = delete;
     LimeRFE_SerialComms& operator=(const LimeRFE_SerialComms&) = delete;
 
+    /// @param portPath The serial port, for example /dev/ttyUSB0 or COM3.
     OpStatus Open(const std::string& portPath);
     void Close();
     bool IsOpen() const;
-    const std::string& GetPortPath() const { return mPortPath; }
+    const std::string& GetPortPath() const;
 
     /// @brief How long a transfer waits for the reply.
     void SetTimeout(std::chrono::milliseconds timeout) { mTimeout = timeout; }
@@ -79,13 +82,9 @@ class LIME_API LimeRFE_SerialComms : public ILimeRFE_Comms
     OpStatus Hello() override;
 
   private:
-    OpStatus Write(const uint8_t* data, std::size_t length);
-    OpStatus Read(uint8_t* data, std::size_t length, std::chrono::milliseconds timeout);
-
-    std::mutex mLock;
-    std::string mPortPath;
+    mutable std::mutex mLock;
+    SerialPort mPort;
     std::chrono::milliseconds mTimeout;
-    int mFd;
 };
 
 /** @brief A LimeRFE family board daisy chained to an I2C bus.

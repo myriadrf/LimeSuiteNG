@@ -58,7 +58,7 @@ LIME_API OpStatus ProbeLimeRFE(
 
 /// @brief A USB serial port that a LimeRFE family board may be connected to.
 struct LimeRFE_SerialPort {
-    std::string path; ///< For example /dev/ttyACM0
+    std::string path; ///< For example /dev/ttyACM0 (Linux) or COM3 (Windows)
     std::string serial; ///< USB serial number, can be empty
     /// @brief The product the USB IDs point to. The LimeRFE's FT232R has the converter's generic IDs, so such a port
     /// may be any FT232R device and has to be identified before it is used.
@@ -66,12 +66,12 @@ struct LimeRFE_SerialPort {
 };
 
 /// @brief Lists the USB serial ports with the USB IDs of a LimeRFE family board, without opening them.
-/// Only implemented on Linux, elsewhere the list is empty.
+/// Implemented on Linux and Windows, elsewhere the list is empty (see SerialPort::ListUSB()).
 LIME_API std::vector<LimeRFE_SerialPort> ListLimeRFESerialPorts();
 
 /// @brief Finds the serial port at a path among ListLimeRFESerialPorts(), without opening it.
-/// Symbolic links such as /dev/serial/by-id/... are followed.
-/// @param[out] port The port, with the canonical /dev/tty<X> path.
+/// Symbolic links such as /dev/serial/by-id/... are followed, on Windows COM3 and \\.\COM3 are the same port.
+/// @param[out] port The port, with the path that ListLimeRFESerialPorts() gives (/dev/tty<X>, COM<N>).
 /// @return Whether the port has the USB IDs of a LimeRFE family board.
 LIME_API bool FindLimeRFESerialPort(const std::string& path, LimeRFE_SerialPort& port);
 

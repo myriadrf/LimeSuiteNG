@@ -52,7 +52,7 @@ class LimeRFESerialFactory : public DeviceRegistryEntry
 
   Which board it is can only be found by opening the port and asking the board (IdentifyLimeRFE()), then the
   LimeRFESerialFactory registered for that product makes it. Such ports are never enumerated, only a handle with
-  the port's address ("addr=/dev/ttyS0", or any address with "media=Serial") is probed.
+  the port's address ("addr=/dev/ttyS0", "addr=COM1", or any address with "media=Serial") is probed.
  */
 class LimeRFESerialProbingFactory : public DeviceRegistryEntry
 {

@@ -86,7 +86,7 @@ class LIME_API LimeRFE_8001P
     LimeRFE_8001P& operator=(const LimeRFE_8001P&) = delete;
 
     /// @brief Opens the board connected directly over USB.
-    /// @param portPath The serial port, for example /dev/ttyACM0.
+    /// @param portPath The serial port, for example /dev/ttyACM0 or COM3.
     /// @return The board, or nullptr if the port could not be opened or no LimeRFE-8001P answered.
     static std::unique_ptr<LimeRFE_8001P> OpenSerial(const std::string& portPath);
 

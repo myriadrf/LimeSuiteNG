@@ -173,7 +173,7 @@ class LIME_API LimeRFE
     LimeRFE& operator=(const LimeRFE&) = delete;
 
     /// @brief Opens the board connected directly over USB.
-    /// @param portPath The serial port, for example /dev/ttyUSB0.
+    /// @param portPath The serial port, for example /dev/ttyUSB0 or COM3.
     /// @return The board, or nullptr if the port could not be opened or no LimeRFE answered.
     static std::unique_ptr<LimeRFE> OpenSerial(const std::string& portPath);
 

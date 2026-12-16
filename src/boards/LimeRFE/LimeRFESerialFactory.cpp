@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 
+#include "comms/Serial/SerialPort.h"
 #include "limesuiteng/Logger.h"
 
 using namespace lime;
@@ -141,7 +142,7 @@ std::vector<DeviceHandle> LimeRFESerialFactory::identify(const DeviceHandle& hin
     if (!FindLimeRFESerialPort(hint.addr, port) || port.product != board.product)
         return {};
 
-    // The serial number is the USB device's, read from sysfs as well
+    // The serial number is the USB device's, found along with the USB IDs
     DeviceHandle handle = MakeHandle(port);
     handle.addr = hint.addr;
     return { handle };
@@ -158,12 +159,13 @@ SDRDevice* LimeRFESerialFactory::make(const DeviceHandle& handle)
  * LimeRFESerialProbingFactory
  ******************************************************************/
 /// Whether the hint names a serial port that no LimeRFESerialFactory recognizes by its USB IDs.
-/// Without media=Serial only tty paths are taken, so the addresses of other boards are not claimed.
+/// Without media=Serial only serial port paths are taken (SerialPort::IsPortPath()), so the addresses of other boards
+/// are not claimed.
 static bool IsUnknownSerialPort(const DeviceHandle& hint)
 {
     if (hint.addr.empty() || !IsSerialMedia(hint))
         return false;
-    const bool serialPath = !hint.media.empty() || hint.addr.rfind("/dev/tty", 0) == 0 || hint.addr.rfind("/dev/serial/", 0) == 0;
+    const bool serialPath = !hint.media.empty() || SerialPort::IsPortPath(hint.addr);
     if (!serialPath)
         return false;
     LimeRFE_SerialPort port;

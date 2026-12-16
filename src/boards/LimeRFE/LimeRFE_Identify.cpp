@@ -1,12 +1,11 @@
 #include "LimeRFE_Identify.h"
 
 #include "LimeRFE_Comms.h"
+#include "comms/Serial/SerialPort.h"
 #include "limesuiteng/Logger.h"
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
-#include <fstream>
 
 using namespace std::literals::string_view_literals;
 
@@ -20,13 +19,13 @@ constexpr uint8_t LIMERFE_CMD_GET_INFO = 0xE1;
 
 /// @brief USB IDs of the products' serial ports.
 struct UsbId {
-    std::string_view vendor;
-    std::string_view productId; ///< empty - any
+    uint16_t vendor;
+    uint16_t productId; ///< 0 - any
     LimeRFE_Product product;
 };
 constexpr std::array<UsbId, 2> usbIds{ {
-    { "2e8a"sv, ""sv, LimeRFE_Product::LimeRFE_8001P }, // Raspberry Pi RP2040
-    { "0403"sv, "6001"sv, LimeRFE_Product::LimeRFE }, // FTDI FT232R
+    { 0x2E8A, 0, LimeRFE_Product::LimeRFE_8001P }, // Raspberry Pi RP2040
+    { 0x0403, 0x6001, LimeRFE_Product::LimeRFE }, // FTDI FT232R
 } };
 
 /// @brief Runs one GET_INFO style command.
@@ -131,15 +130,12 @@ OpStatus ProbeLimeRFE(ILimeRFE_Comms& comms, LimeRFE_Product expected, const std
 
 bool FindLimeRFESerialPort(const std::string& path, LimeRFE_SerialPort& port)
 {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path target = fs::canonical(path, ec);
-    if (ec)
+    const std::string target = SerialPort::CanonicalPath(path);
+    if (target.empty())
         return false;
-    // Not fs::equivalent(): libstdc++ fails it with ENOTSUP for character devices such as ttys
     for (const LimeRFE_SerialPort& candidate : ListLimeRFESerialPorts())
     {
-        if (fs::canonical(candidate.path, ec) == target)
+        if (SerialPort::CanonicalPath(candidate.path) == target)
         {
             port = candidate;
             return true;
@@ -171,39 +167,19 @@ LimeRFE_Product GetLimeRFESerialPortProductOrIdentify(const std::string& path)
 std::vector<LimeRFE_SerialPort> ListLimeRFESerialPorts()
 {
     std::vector<LimeRFE_SerialPort> ports;
-#ifdef __linux__
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator("/sys/class/tty", ec))
+    for (const SerialPort::USBPortInfo& usb : SerialPort::ListUSB())
     {
-        const std::string tty = entry.path().filename().string();
-        if (tty.rfind("ttyACM", 0) != 0 && tty.rfind("ttyUSB", 0) != 0)
-            continue;
-        // .../tty<X>/device is the USB interface (or, for usb-serial, its port below it): find the USB device above it
-        fs::path path = fs::canonical(entry.path() / "device", ec);
-        if (ec)
-            continue;
-        while (!path.empty() && path != path.root_path() && !fs::exists(path / "idVendor", ec))
-            path = path.parent_path();
-        if (!fs::exists(path / "idVendor", ec))
-            continue;
-        std::string vendor;
-        std::string productId;
-        std::ifstream(path / "idVendor") >> vendor;
-        std::ifstream(path / "idProduct") >> productId;
         auto id = std::find_if(usbIds.begin(), usbIds.end(), [&](const UsbId& u) {
-            return u.vendor == vendor && (u.productId.empty() || u.productId == productId);
+            return u.vendor == usb.vendorId && (u.productId == 0 || u.productId == usb.productId);
         });
         if (id == usbIds.end())
             continue;
         LimeRFE_SerialPort port;
-        port.path = "/dev/" + tty;
+        port.path = usb.path;
+        port.serial = usb.serial;
         port.product = id->product;
-        std::ifstream(path / "serial") >> port.serial;
         ports.push_back(port);
     }
-    std::sort(ports.begin(), ports.end(), [](const LimeRFE_SerialPort& a, const LimeRFE_SerialPort& b) { return a.path < b.path; });
-#endif
     return ports;
 }
 

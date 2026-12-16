@@ -52,6 +52,7 @@ target_sources(
 target_sources(
     ${TESTS_CONTAINER_TARGET}
     PRIVATE
+        comms/SerialPort_tests.cpp
         comms/SPI_utilities_tests.cpp
         DSP/FFT_tests.cpp
         streaming/samplesConversion_tests.cpp

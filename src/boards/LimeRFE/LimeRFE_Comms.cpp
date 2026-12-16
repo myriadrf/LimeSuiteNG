@@ -8,13 +8,6 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
-    #include <fcntl.h>
-    #include <poll.h>
-    #include <termios.h>
-    #include <unistd.h>
-#endif
-
 namespace lime {
 
 /*******************************************************************************
@@ -23,7 +16,6 @@ namespace lime {
 
 LimeRFE_SerialComms::LimeRFE_SerialComms()
     : mTimeout(DefaultTimeout)
-    , mFd(-1)
 {
 }
 
@@ -34,118 +26,41 @@ LimeRFE_SerialComms::~LimeRFE_SerialComms()
 
 bool LimeRFE_SerialComms::IsOpen() const
 {
-    return mFd >= 0;
+    std::lock_guard<std::mutex> lock(mLock);
+    return mPort.IsOpen();
 }
 
-#ifndef _WIN32
+const std::string& LimeRFE_SerialComms::GetPortPath() const
+{
+    return mPort.GetPath();
+}
+
 OpStatus LimeRFE_SerialComms::Open(const std::string& portPath)
 {
     std::lock_guard<std::mutex> lock(mLock);
-    if (mFd >= 0)
-        return OpStatus::Success;
-
-    int fd = open(portPath.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (fd < 0)
-        return ReportError(OpStatus::IOFailure, "LimeRFE: failed to open %s: %s", portPath.c_str(), strerror(errno));
-
-    termios tty{};
-    if (tcgetattr(fd, &tty) != 0)
-    {
-        close(fd);
-        return ReportError(OpStatus::IOFailure, "LimeRFE: %s is not a serial port", portPath.c_str());
-    }
-    // Raw 8N1, 9600 baud (only nominal for the LimeRFE-8001P's USB CDC port)
-    cfmakeraw(&tty);
-    cfsetispeed(&tty, B9600);
-    cfsetospeed(&tty, B9600);
-    tty.c_cflag &= ~(PARENB | CSTOPB | CSIZE | CRTSCTS);
-    tty.c_cflag |= CS8 | CREAD | CLOCAL;
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 0;
-    if (tcsetattr(fd, TCSANOW, &tty) != 0)
-    {
-        close(fd);
-        return ReportError(OpStatus::IOFailure, "LimeRFE: failed to configure %s", portPath.c_str());
-    }
-    tcflush(fd, TCIOFLUSH);
-    mFd = fd;
-    mPortPath = portPath;
-    return OpStatus::Success;
+    // 9600 baud is only nominal for the LimeRFE-8001P's USB CDC port
+    return mPort.Open(portPath, BaudRate);
 }
 
 void LimeRFE_SerialComms::Close()
 {
     std::lock_guard<std::mutex> lock(mLock);
-    if (mFd >= 0)
-        close(mFd);
-    mFd = -1;
-}
-
-OpStatus LimeRFE_SerialComms::Write(const uint8_t* data, std::size_t length)
-{
-    std::size_t written = 0;
-    while (written < length)
-    {
-        ssize_t n = write(mFd, data + written, length - written);
-        if (n < 0)
-        {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            return ReportError(OpStatus::IOFailure, "LimeRFE: write to %s failed: %s", mPortPath.c_str(), strerror(errno));
-        }
-        written += n;
-    }
-    return OpStatus::Success;
-}
-
-OpStatus LimeRFE_SerialComms::Read(uint8_t* data, std::size_t length, std::chrono::milliseconds timeout)
-{
-    std::size_t received = 0;
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (received < length)
-    {
-        const auto remaining =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-        if (remaining <= 0)
-            return OpStatus::Timeout;
-        pollfd pfd{ mFd, POLLIN, 0 };
-        int ret = poll(&pfd, 1, static_cast<int>(remaining));
-        if (ret < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            return OpStatus::IOFailure;
-        }
-        if (ret == 0)
-            return OpStatus::Timeout;
-        ssize_t n = read(mFd, data + received, length - received);
-        if (n < 0)
-        {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            return OpStatus::IOFailure;
-        }
-        if (n == 0)
-            return OpStatus::IOFailure; // device gone
-        received += n;
-    }
-    return OpStatus::Success;
+    mPort.Close();
 }
 
 OpStatus LimeRFE_SerialComms::Transfer(const uint8_t* request, uint8_t* reply, std::size_t length)
 {
     std::lock_guard<std::mutex> lock(mLock);
-    if (mFd < 0)
+    if (!mPort.IsOpen())
         return OpStatus::NotConnected;
 
     // Drop leftovers of an earlier transfer that timed out, so they are not taken as this reply
-    tcflush(mFd, TCIFLUSH);
-    OpStatus status = Write(request, length);
+    mPort.FlushInput();
+    OpStatus status = mPort.Write(request, length, mTimeout);
     if (status != OpStatus::Success)
         return status;
     std::vector<uint8_t> buffer(length);
-    status = Read(buffer.data(), length, mTimeout);
+    status = mPort.Read(buffer.data(), length, mTimeout);
     if (status != OpStatus::Success)
         return status;
     std::memcpy(reply, buffer.data(), length);
@@ -155,59 +70,29 @@ OpStatus LimeRFE_SerialComms::Transfer(const uint8_t* request, uint8_t* reply, s
 OpStatus LimeRFE_SerialComms::Hello()
 {
     std::lock_guard<std::mutex> lock(mLock);
-    if (mFd < 0)
+    if (!mPort.IsOpen())
         return OpStatus::NotConnected;
 
     for (int attempt = 0; attempt < HelloAttempts; ++attempt)
     {
-        tcflush(mFd, TCIFLUSH);
-        OpStatus status = Write(&HelloCommand, 1);
+        mPort.FlushInput();
+        OpStatus status = mPort.Write(&HelloCommand, 1, mTimeout);
         if (status != OpStatus::Success)
             return status;
         uint8_t answer = 0xFF;
-        status = Read(&answer, 1, HelloInterval);
+        status = mPort.Read(&answer, 1, HelloInterval);
         if (status == OpStatus::IOFailure)
             return status;
         if (status == OpStatus::Success && answer == HelloCommand)
         {
             // A packet the MCU was in the middle of may still be answered: let it arrive and drop it
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            tcflush(mFd, TCIFLUSH);
+            mPort.FlushInput();
             return OpStatus::Success;
         }
     }
-    return ReportError(OpStatus::Timeout, "LimeRFE: no answer to HELLO on %s", mPortPath.c_str());
+    return ReportError(OpStatus::Timeout, "LimeRFE: no answer to HELLO on %s", mPort.GetPath().c_str());
 }
-#else
-OpStatus LimeRFE_SerialComms::Open(const std::string& portPath)
-{
-    return ReportError(OpStatus::NotImplemented, "LimeRFE: serial ports are not supported on this platform");
-}
-
-void LimeRFE_SerialComms::Close()
-{
-}
-
-OpStatus LimeRFE_SerialComms::Write(const uint8_t* data, std::size_t length)
-{
-    return OpStatus::NotImplemented;
-}
-
-OpStatus LimeRFE_SerialComms::Read(uint8_t* data, std::size_t length, std::chrono::milliseconds timeout)
-{
-    return OpStatus::NotImplemented;
-}
-
-OpStatus LimeRFE_SerialComms::Transfer(const uint8_t* request, uint8_t* reply, std::size_t length)
-{
-    return OpStatus::NotImplemented;
-}
-
-OpStatus LimeRFE_SerialComms::Hello()
-{
-    return OpStatus::NotImplemented;
-}
-#endif
 
 /*******************************************************************************
  * I2C
