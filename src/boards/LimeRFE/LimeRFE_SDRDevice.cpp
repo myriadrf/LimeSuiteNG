@@ -27,6 +27,14 @@ OpStatus LimeRFE_SDRDevice::Configure(const SDRConfig& config, uint8_t moduleInd
 {
     return NoRF();
 }
+OpStatus LimeRFE_SDRDevice::CustomParameterWrite(const std::vector<CustomParameterIO>& parameters)
+{
+    return OpStatus::NotSupported;
+}
+OpStatus LimeRFE_SDRDevice::CustomParameterRead(std::vector<CustomParameterIO>& parameters)
+{
+    return OpStatus::NotSupported;
+}
 OpStatus LimeRFE_SDRDevice::GetGPSLock(GPS::Status* status)
 {
     return NoRF();

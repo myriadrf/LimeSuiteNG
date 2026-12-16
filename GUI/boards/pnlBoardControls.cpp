@@ -295,8 +295,9 @@ void pnlBoardControls::OnReadAll(wxCommandEvent& event)
         params.push_back({ mParameters[i].channel, 0, ""s });
     }
 
+    // A device without custom parameters reports NotSupported, that is no error
     OpStatus status = ReadCustomBoardParam(mDevice, params);
-    if (status != OpStatus::Success)
+    if (status != OpStatus::Success && status != OpStatus::NotSupported)
     {
         wxMessageBox(_("Error reading board parameters"), _("Warning"));
     }
@@ -348,7 +349,7 @@ void pnlBoardControls::OnWriteAll(wxCommandEvent& event)
     }
 
     OpStatus status = WriteCustomBoardParam(mDevice, params);
-    if (status != OpStatus::Success)
+    if (status != OpStatus::Success && status != OpStatus::NotSupported)
     {
         wxMessageBox(_("Failed to write values"), _("Warning"));
         return;

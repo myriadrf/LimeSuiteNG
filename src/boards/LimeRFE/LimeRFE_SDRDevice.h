@@ -22,6 +22,9 @@ class LIME_API LimeRFE_SDRDevice : public SDRDevice
 
     // No RF data path: everything below is not supported
     OpStatus Configure(const SDRConfig& config, uint8_t moduleIndex) override;
+    /// @brief The boards have no custom parameters (yet): NotSupported, without reporting an error.
+    OpStatus CustomParameterWrite(const std::vector<CustomParameterIO>& parameters) override;
+    OpStatus CustomParameterRead(std::vector<CustomParameterIO>& parameters) override;
     OpStatus GetGPSLock(GPS::Status* status) override;
     OpStatus EnableChannel(uint8_t moduleIndex, TRXDir trx, uint8_t channel, bool enable) override;
     double GetClockFreq(uint8_t clk_id, uint8_t channel) override;
