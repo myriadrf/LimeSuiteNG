@@ -1065,7 +1065,7 @@ lms8001_pnlChannel_view::lms8001_pnlChannel_view(
     fgSizer881111->Fit(ID_PANEL_CH_RB);
     ID_NOTEBOOK_CH_PROGRAM->AddPage(ID_PANEL_CH_RB, wxT("Readback"), false);
 
-    fgSizer125->Add(ID_NOTEBOOK_CH_PROGRAM, 1, wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL | wxEXPAND, 5);
+    fgSizer125->Add(ID_NOTEBOOK_CH_PROGRAM, 1, wxEXPAND, 5);
 
     fgSizer69->Add(fgSizer125, 1, wxEXPAND, 5);
 
@@ -1921,7 +1921,7 @@ lms8001_pnlChannel_view::lms8001_pnlChannel_view(
     fgSizer69->Fit(ID_PANEL_CHANNEL);
     ID_NOTEBOOK_CHANNEL->AddPage(ID_PANEL_CHANNEL, wxT("Channel"), false);
 
-    fgSizer68->Add(ID_NOTEBOOK_CHANNEL, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
+    fgSizer68->Add(ID_NOTEBOOK_CHANNEL, 1, wxEXPAND, 5);
 
     this->SetSizer(fgSizer68);
     this->Layout();

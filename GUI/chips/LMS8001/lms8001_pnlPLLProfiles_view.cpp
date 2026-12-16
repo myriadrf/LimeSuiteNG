@@ -715,7 +715,7 @@ lms8001_pnlPLLProfiles_view::lms8001_pnlPLLProfiles_view(
     txtRefClock->SetToolTip(wxT("Reference clock frequency [MHz]"));
     txtRefClock->SetMinSize(wxSize(90, -1));
 
-    sbSizer1131->Add(txtRefClock, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
+    sbSizer1131->Add(txtRefClock, 0, wxALL, 5);
 
     sbSizer1151->Add(sbSizer1131, 0, wxEXPAND, 0);
 

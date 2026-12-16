@@ -932,7 +932,7 @@ lms8001_pnlPLLConfig_view::lms8001_pnlPLLConfig_view(
     fgSizer69->Fit(ID_PANEL_PLLCONFIG);
     ID_NOTEBOOK_PLLCONFIG->AddPage(ID_PANEL_PLLCONFIG, wxT("PLL Configuration"), false);
 
-    fgSizer68->Add(ID_NOTEBOOK_PLLCONFIG, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
+    fgSizer68->Add(ID_NOTEBOOK_PLLCONFIG, 1, wxEXPAND, 5);
 
     this->SetSizer(fgSizer68);
     this->Layout();

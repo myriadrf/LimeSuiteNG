@@ -860,7 +860,7 @@ lms8001_pnlHLMIX_view::lms8001_pnlHLMIX_view(wxWindow* parent, wxWindowID id, co
     fgSizer69->Fit(ID_PANEL_HLMIX);
     ID_NOTEBOOK_HLMIX->AddPage(ID_PANEL_HLMIX, wxT("HLMIX"), false);
 
-    fgSizer68->Add(ID_NOTEBOOK_HLMIX, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
+    fgSizer68->Add(ID_NOTEBOOK_HLMIX, 1, wxEXPAND, 5);
 
     this->SetSizer(fgSizer68);
     this->Layout();
