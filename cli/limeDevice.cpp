@@ -82,6 +82,8 @@ int main(int argc, char* argv[])
         parser, "read-devlog", "Print the messages that the device's firmware logged since the previous read", { "read-devlog" });
     args::ValueFlag<std::string> deviceFlag(
         parser, "device", "Specifies which device(s) to list, or to use with --read-devlog", { 'd', "device" }, "");
+    args::ValueFlag<std::string> logFlag(
+        parser, "level", "Log verbosity: info, warning, error, verbose, debug", { 'l', "log" }, "warning");
 
     try
     {
@@ -95,6 +97,9 @@ int main(int argc, char* argv[])
         cerr << e.what() << endl;
         return EXIT_FAILURE;
     }
+
+    logVerbosity = strToLogLevel(args::get(logFlag));
+    lime::registerLogHandler(lime::cli::LogCallback);
 
     if (readDevLogFlag)
         return ReadDeviceLog(args::get(deviceFlag));

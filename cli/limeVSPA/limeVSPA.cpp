@@ -384,6 +384,8 @@ int main(int argc, char* argv[])
     args::ArgumentParser parser("limeVSPA - VSPA memory dispaly", "");
     args::HelpFlag help(parser, "help", "Display this help menu", { 'h', "help" });
     args::ValueFlag<std::string> devName(parser, "name", "Specifies which device to use", { 'd', "device" }, "");
+    args::ValueFlag<std::string> logFlag(
+        parser, "level", "Log verbosity: info, warning, error, verbose, debug", { 'l', "log" }, "warning");
 
     args::Flag trace(parser, "trace", "Event trace", { 't' });
     args::Flag gpio(parser, "gpio", "print VSPA GPIN GPOUT", { 'g' });
@@ -408,6 +410,9 @@ int main(int argc, char* argv[])
         cerr << e.what() << endl;
         return EXIT_FAILURE;
     }
+
+    cli::logVerbosity = cli::strToLogLevel(args::get(logFlag));
+    lime::registerLogHandler(cli::LogCallback);
 
     auto handles = DeviceRegistry::enumerate();
     if (handles.size() == 0)

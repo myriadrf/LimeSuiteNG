@@ -148,6 +148,7 @@ int main(int argc, char** argv)
     args::Group                             arguments(parser, "arguments", args::Group::Validators::DontCare, args::Options::Global); // NOLINT(cppcoreguidelines-slicing)
     args::ValueFlag<std::string>            deviceFlag(arguments, "name", "Specifies which device to use", {'d', "device"}, "");
     args::ValueFlag<std::string>            chipFlag(arguments, "name", "Selects destination chip", {'c', "chip"}, "");
+    args::ValueFlag<std::string>            logFlag(arguments, "level", "Log verbosity: info, warning, error, verbose, debug", {'l', "log"}, "warning");
     args::Group                             writeGroup(arguments, "Data options");
     args::ValueFlag<std::string>            fileFlag(arguments, "file", "File", {'f', "file"});
     args::ValueFlag<std::string>            streamFlag(arguments, "stream", "Stream", {'s', "stream"});
@@ -165,6 +166,9 @@ int main(int argc, char** argv)
         cerr << e.what() << std::endl;
         return EXIT_FAILURE;
     }
+
+    logVerbosity = strToLogLevel(args::get(logFlag));
+    lime::registerLogHandler(lime::cli::LogCallback);
 
     if (fileFlag == streamFlag)
     {
