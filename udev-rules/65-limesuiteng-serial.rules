@@ -1,0 +1,7 @@
+# Serial ports of the LimeRFE family boards.
+# These USB IDs are generic (any RP2040 board, any FT232R), so access goes to the logged-in user only
+# (uaccess) rather than to everyone.
+# LimeRFE-8001P (RP2040, USB CDC, /dev/ttyACM<N>)
+ACTION=="add", SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", TAG+="uaccess"
+# LimeRFE (FTDI FT232R, /dev/ttyUSB<N>)
+ACTION=="add", SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", TAG+="uaccess"
