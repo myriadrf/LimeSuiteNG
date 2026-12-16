@@ -136,9 +136,10 @@ bool FindLimeRFESerialPort(const std::string& path, LimeRFE_SerialPort& port)
     const fs::path target = fs::canonical(path, ec);
     if (ec)
         return false;
+    // Not fs::equivalent(): libstdc++ fails it with ENOTSUP for character devices such as ttys
     for (const LimeRFE_SerialPort& candidate : ListLimeRFESerialPorts())
     {
-        if (fs::equivalent(candidate.path, target, ec))
+        if (fs::canonical(candidate.path, ec) == target)
         {
             port = candidate;
             return true;
