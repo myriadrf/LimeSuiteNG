@@ -49,9 +49,9 @@ enum class TimestampType {
 /// @brief Configuration settings for a stream.
 struct LIME_API StreamConfig {
     /// @brief Extra configuration settings for a stream.
-    struct Extras {
+    struct LIME_API Extras {
         /// @brief The settings structure for a packet transmission.
-        struct PacketTransmission {
+        struct LIME_API PacketTransmission {
             PacketTransmission();
 
             uint16_t samplesInPacket; ///< The amount of samples to transfer in a single packet.

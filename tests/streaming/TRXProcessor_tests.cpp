@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -54,7 +55,7 @@ class ToneStream : public RFStream
         std::this_thread::sleep_for(200us);
         for (uint32_t i = 0; i < count; ++i)
         {
-            const double phase = 2 * M_PI * toneHz * static_cast<double>(ticks + i) / sampleRate;
+            const double phase = 2 * std::numbers::pi * toneHz * static_cast<double>(ticks + i) / sampleRate;
             for (std::size_t c = 0; c < channels; ++c)
             {
                 const double a = amplitude * (c + 1);
