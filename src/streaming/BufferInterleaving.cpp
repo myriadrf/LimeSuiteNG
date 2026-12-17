@@ -9,13 +9,17 @@ template<class SrcT, class DestT>
 static int DeinterleaveMIMO(DestT* const* dest, const uint8_t* buffer, uint32_t length, const DataConversion& fmt)
 {
     int samplesProduced = length / sizeof(SrcT);
-    const bool mimo = fmt.channelCount > 1;
-    if (!mimo)
-        PathSelection(dest[0], reinterpret_cast<const SrcT*>(buffer), length / sizeof(SrcT));
+    if (fmt.channelCount == 1)
+        PathSelection(dest[0], reinterpret_cast<const SrcT*>(buffer), samplesProduced);
+    else if (fmt.channelCount == 2)
+    {
+        PathSelectionUnzip(dest[0], dest[1], reinterpret_cast<const SrcT*>(buffer), samplesProduced);
+        samplesProduced /= 2;
+    }
     else
     {
-        PathSelectionUnzip(dest[0], dest[1], reinterpret_cast<const SrcT*>(buffer), length / sizeof(SrcT));
-        samplesProduced /= 2;
+        unzip_multichannel<DestT, SrcT>(dest, fmt.channelCount, reinterpret_cast<const SrcT*>(buffer), samplesProduced);
+        samplesProduced /= fmt.channelCount;
     }
     return samplesProduced;
 }
@@ -57,13 +61,17 @@ static int InterleaveMIMO(uint8_t* buffer, const SrcT* const* input, uint32_t co
 {
     DestT* dest = reinterpret_cast<DestT*>(buffer);
     int bytesProduced = count * sizeof(DestT);
-    const bool mimo = fmt.channelCount > 1;
-    if (!mimo)
+    if (fmt.channelCount == 1)
         PathSelection(dest, input[0], count);
-    else
+    else if (fmt.channelCount == 2)
     {
         PathSelectionZip(dest, input[0], input[1], count);
-        bytesProduced *= 2;
+        bytesProduced *= fmt.channelCount;
+    }
+    else
+    {
+        zip_multichannel(dest, fmt.channelCount, input, count);
+        bytesProduced *= fmt.channelCount;
     }
     return bytesProduced;
 }

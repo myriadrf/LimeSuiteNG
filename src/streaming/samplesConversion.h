@@ -159,6 +159,19 @@ template<class DestT, class SrcT> static void slowPath_convert_unzip(DestT* dest
     }
 }
 
+template<class DestT, class SrcT>
+static void unzip_multichannel(DestT* const* dest, uint32_t destCount, const SrcT* src, uint32_t srcCount)
+{
+    for (uint32_t i = 0; i < srcCount / destCount; ++i)
+    {
+        for (uint32_t d = 0; d < destCount; ++d)
+        {
+            Rescale(dest[d][i], *src);
+            ++src;
+        }
+    }
+}
+
 template<class DestT, class SrcT> static void PathSelectionUnzip(DestT* destA, DestT* destB, const SrcT* src, uint32_t srcCount)
 {
     switch (srcCount)
@@ -222,6 +235,20 @@ template<class DestT, class SrcT> static void PathSelectionZip(DestT* dest, SrcT
     default:
         slowPath_convert_zip(dest, srcA, srcB, srcCount);
         break;
+    }
+}
+
+template<class DestT, class SrcT>
+static void zip_multichannel(DestT* dest, uint32_t channelCount, const SrcT* const* src, uint32_t samplesCount)
+{
+    uint32_t destIndex = 0;
+    for (uint32_t s = 0; s < samplesCount; ++s)
+    {
+        for (uint32_t c = 0; c < channelCount; ++c)
+        {
+            Rescale(dest[destIndex], src[c][s]);
+            ++destIndex;
+        }
     }
 }
 
