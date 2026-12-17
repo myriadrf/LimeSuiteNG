@@ -10,6 +10,7 @@
 #include <map>
 #include <vector>
 #include <deque>
+#include <optional>
 
 /// Interface for providing parameters from configuration file
 class LIME_API LimeSettingsProvider
@@ -41,6 +42,11 @@ struct LIME_API DirectionalSettings {
     int power_dBm{ 0 }; ///< The maximum power level of the direction.
     bool powerAvailable{ false }; ///< Whether the maximum power level value #power_dBm is available
     bool gfir_enable{ false }; ///< Whether the General Finite Impulse Response filter is enabled.
+    double samplerate{ 0 };
+    std::optional<uint32_t> samplesInPacket;
+    std::optional<uint32_t> packetsInBatch;
+    std::optional<uint32_t> latency;
+    std::optional<uint32_t> workers;
 };
 
 /// @brief Configuration settings for a device

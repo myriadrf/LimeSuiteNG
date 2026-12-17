@@ -633,6 +633,11 @@ static void GatherDirectionalSettings(LimeSettingsProvider* settings, Directiona
     }
     GetSetting(settings, &dir->calibration, "%s_calibration", varPrefix);
     GetSetting(settings, &dir->oversample, "%s_oversample", varPrefix);
+    GetSetting(settings, &dir->samplerate, "%s_samplerate", varPrefix);
+    GetSetting(settings, &dir->samplesInPacket, "%s_samplesInPacket", varPrefix);
+    GetSetting(settings, &dir->packetsInBatch, "%s_packetsInBatch", varPrefix);
+    GetSetting(settings, &dir->latency, "%s_latency", varPrefix);
+    GetSetting(settings, &dir->workers, "%s_workers", varPrefix);
 }
 
 static void GatherConfigSettings(ConfigSettings* param, LimeSettingsProvider* settings, const char* prefix)
@@ -892,6 +897,7 @@ static OpStatus TransferDeviceDirectionalSettings(
 {
     trx.enabled = false;
     trx.oversample = settings.oversample;
+    trx.sampleRate = settings.samplerate;
     trx.gfir.enabled = settings.gfir_enable;
     trx.gfir.bandwidth = settings.gfir_bandwidth;
 
@@ -1110,7 +1116,8 @@ static void TransferRuntimeParametersToConfig(
                                                   : channelMap[i].parent->config.channel[channelMap[i].chipChannel].rx;
         trxConfig.enabled = true;
         const int portIndex = channelMap[i].parent->portIndex;
-        trxConfig.sampleRate = runtimeParams.rf_ports[portIndex].sample_rate;
+        if (trxConfig.sampleRate <= 0)
+            trxConfig.sampleRate = runtimeParams.rf_ports[portIndex].sample_rate;
         if (trxConfig.centerFrequency == 0)
             trxConfig.centerFrequency = params.freq[i];
         else
@@ -1200,6 +1207,31 @@ OpStatus ConfigureStreaming(LimePluginContext* context, const LimeRuntimeParamet
         {
             if (!dev->assignedToPort)
                 continue;
+
+            streamCfg.extraConfig.rx.samplesInPacket = 0;
+            streamCfg.extraConfig.rx.packetsInBatch = 0;
+            streamCfg.extraConfig.tx.packetsInBatch = 0;
+            streamCfg.extraConfig.tx.samplesInPacket = 0;
+
+            if (dev->configInputs.rx.samplesInPacket)
+                streamCfg.extraConfig.rx.samplesInPacket = dev->configInputs.rx.samplesInPacket.value();
+            if (dev->configInputs.rx.packetsInBatch)
+                streamCfg.extraConfig.rx.packetsInBatch = dev->configInputs.rx.packetsInBatch.value();
+
+            if (dev->configInputs.tx.samplesInPacket)
+                streamCfg.extraConfig.tx.samplesInPacket = dev->configInputs.tx.samplesInPacket.value();
+            if (dev->configInputs.tx.packetsInBatch)
+                streamCfg.extraConfig.tx.packetsInBatch = dev->configInputs.tx.packetsInBatch.value();
+
+            if (dev->configInputs.tx.latency)
+                streamCfg.extraConfig.tx.latency = std::chrono::microseconds(dev->configInputs.tx.latency.value());
+            if (dev->configInputs.rx.latency)
+                streamCfg.extraConfig.rx.latency = std::chrono::microseconds(dev->configInputs.rx.latency.value());
+
+            if (dev->configInputs.tx.workers)
+                streamCfg.extraConfig.tx.workerCount = dev->configInputs.tx.workers.value();
+            if (dev->configInputs.rx.workers)
+                streamCfg.extraConfig.rx.workerCount = dev->configInputs.rx.workers.value();
 
             streamCfg.channels[TRXDir::Rx].clear();
             for (int i = 0; i < dev->configInputs.maxChannelsToUse && rx_channel_remaining > 0; ++i)
