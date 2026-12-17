@@ -101,6 +101,9 @@ class LIME_API LA9310_IQStreamer
     OpStatus SetTxDDRChannels(uint8_t count, uint8_t multiBurstMask);
     /// @return Whether the firmware supports Rx half duplex (SetRxHalfDuplex())
     bool IsHalfDuplexSupported() const { return halfDuplexSupported; }
+    /// @brief The firmware writes Rx samples packed to 12 bits (fw_config_t::rx_packed12 has the layout), it
+    /// can't stream Tx.
+    bool IsRxPacked12() const { return rxPacked12; }
     /// @brief Rx half duplex (vspa_channel_config_t::half_duplex): the firmware drops the Rx samples that overlap Tx
     /// transmission windows instead of writing them to host memory, which leaves its DMA write engine to the DAC while
     /// transmitting. The transfer that is being filled at a gap completes early, the first one after the gap is flagged
@@ -193,6 +196,7 @@ class LIME_API LA9310_IQStreamer
     uint8_t maxInterpolationPow2;
     bool timestampDelaySupported; ///< from the firmware's fw_info
     bool halfDuplexSupported; ///< from the firmware's fw_info
+    bool rxPacked12 = false; ///< from the firmware's fw_info
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 
     /// @brief Host side 64 bit stream time from the 32 bit PHY timer

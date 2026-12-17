@@ -117,6 +117,10 @@ typedef struct fw_config {
     uint32_t channel_delay : 1; // applies vspa_channel_config_t::delay_phyticks, 0 in older firmware
     uint32_t half_duplex : 1; // supports vspa_channel_config_t::half_duplex, 0 in older firmware
     uint32_t tx_ddr_max_channels : 3; // Tx host DDR read channels, vspa_channel_config_t::tx_ddr_extra_channels, 0 = 1
+    // Rx samples are written to the host packed to 12 bits: blocks of 768 samples in 2304 bytes, comp16_12b layout (the
+    // 16-bit words of 18 DMEM lines of 64: the top 12 bits of the first 576 samples, their low 4 bits carry the last
+    // 192 samples' 12 bits). Rx only, Tx streaming unsupported.
+    uint32_t rx_packed12 : 1;
 } fw_config_t;
 
 #endif

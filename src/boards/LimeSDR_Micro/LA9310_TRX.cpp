@@ -51,6 +51,9 @@ static constexpr bool showStats{ false };
 static constexpr bool addZeroesToBurstEnds = true;
 
 static constexpr int statsPeriod_ms{ 1000 };
+// 12-bit packed Rx samples (fw_config_t::rx_packed12) come in blocks of 768 samples, 3 bytes each
+static constexpr uint32_t RxPacked12BlockSamples{ 768 };
+static constexpr uint32_t RxPacked12BlockBytes{ RxPacked12BlockSamples * 3 };
 
 static constexpr int64_t ts_to_us(int64_t fs, int64_t ts)
 {
@@ -271,8 +274,13 @@ OpStatus LA9310_TRX::Setup(const StreamConfig& cfg)
     bool needRx = cfg.channels.at(TRXDir::Rx).size() > 0;
 
     mConfig = cfg;
-    // Currently link is always 16bit, user can select is the values within are 16bit or 12bit fullscale
-    mConfig.linkFormat = DataFormat::I16;
+    // The link is 16 bit, user can select if the values within are 16bit or 12bit fullscale. Firmware that packs the Rx
+    // samples to 12 bits streams Rx only.
+    mRxPacked12 = iqstreamer->IsRxPacked12();
+    mConfig.linkFormat = mRxPacked12 ? DataFormat::I12 : DataFormat::I16;
+    if (mRxPacked12 && needTx)
+        return ReportError(
+            OpStatus::NotSupported, "LimeSDR-Micro: the VSPA firmware packs Rx samples to 12 bits, it can't stream Tx");
 
     if (!needTx && !needRx)
         return OpStatus::Success;
@@ -608,7 +616,8 @@ OpStatus LA9310_TRX::RxSetup()
             if (status != OpStatus::Success)
                 return status;
 
-            status = iqstreamer->SetPipelineSampleFormat(TRXDir::Rx, pipeIndex, mConfig.format);
+            // 12-bit packing keeps the top bits of 16-bit full scale samples, I12 is scaled down when reading them
+            status = iqstreamer->SetPipelineSampleFormat(TRXDir::Rx, pipeIndex, mRxPacked12 ? DataFormat::I16 : mConfig.format);
             if (status != OpStatus::Success)
             {
                 if (status == OpStatus::NotSupported)
@@ -653,9 +662,10 @@ OpStatus LA9310_TRX::RxSetup()
             lime::info("Rx: half duplex, Rx samples overlapping Tx bursts are dropped");
     }
     const int chCount = std::max(mConfig.channels.at(lime::TRXDir::Rx).size(), mConfig.channels.at(lime::TRXDir::Tx).size());
-    const int sampleSize = 4; // sizeof IQ pair
+    const int sampleSize = mRxPacked12 ? 3 : 4; // bytes per IQ pair in the DMA buffers
 
-    uint32_t packetSize = 2048;
+    // A packed transfer is made of whole 768-sample blocks, so they are the packets
+    uint32_t packetSize = mRxPacked12 ? RxPacked12BlockBytes : 2048;
     mRx.samplesInPkt = (packetSize) / (sampleSize * chCount);
 
     // The VSPA fills the lane's DMA buffers in turn without waiting for the reader, which may fall behind by
@@ -668,7 +678,7 @@ OpStatus LA9310_TRX::RxSetup()
     uint32_t packetsToBatch = 8; // without a sample rate hint
     if (mConfig.hintSampleRate > 0)
     {
-        const double bytesPerTransfer = rxMinBufferedTime * mConfig.hintSampleRate * sizeof(complex16_t) / (rxBufferCount - 1);
+        const double bytesPerTransfer = rxMinBufferedTime * mConfig.hintSampleRate * sampleSize / (rxBufferCount - 1);
         packetsToBatch = std::ceil(bytesPerTransfer / packetSize);
     }
     // larger transfers can be asked for, smaller ones would buffer less
@@ -700,13 +710,17 @@ OpStatus LA9310_TRX::RxSetup()
     {
         const char* useThread = std::getenv("LIME_RX_THREAD");
         std::lock_guard<std::mutex> lock(mRxDirect.mutex);
-        mRxDirect.enabled = !(useThread && useThread[0] == '1');
+        // the Rx thread does not unpack 12-bit samples
+        mRxDirect.enabled = mRxPacked12 || !(useThread && useThread[0] == '1');
         mRxDirect.running.store(false, std::memory_order_relaxed);
     }
     status = RxArm();
     if (status != OpStatus::Success)
         return status;
 
+    const char* linkName = mConfig.linkFormat == DataFormat::I12 ? "I12" : "I16";
+    if (mRxPacked12)
+        linkName = "I12 packed";
     char msg[256];
     std::snprintf(msg,
         sizeof(msg),
@@ -717,9 +731,8 @@ OpStatus LA9310_TRX::RxSetup()
         mRx.packetsToBatch,
         mRx.packetsToBatch * packetSize,
         rx_buffers[0].size(),
-        mConfig.hintSampleRate > 0 ? 1e3 * (rx_buffers[0].size() - 1) * dmaBatchSize / sizeof(complex16_t) / mConfig.hintSampleRate
-                                   : 0.0,
-        (mConfig.linkFormat == DataFormat::I12 ? "I12" : "I16"),
+        mConfig.hintSampleRate > 0 ? 1e3 * (rx_buffers[0].size() - 1) * dmaBatchSize / sampleSize / mConfig.hintSampleRate : 0.0,
+        linkName,
         mConfig.hintSampleRate,
         mRxDirect.enabled ? "direct" : "Rx thread");
     if (showStats)
@@ -1366,7 +1379,7 @@ bool LA9310_TRX::RxDirectLoad(std::chrono::steady_clock::time_point deadline)
             }
         }
 
-        const uint32_t samples = size / sizeof(complex16_t);
+        const uint32_t samples = mRxPacked12 ? size / RxPacked12BlockBytes * RxPacked12BlockSamples : size / sizeof(complex16_t);
         d.expectedTimestamp = timestamp + samples;
         if (samples == 0)
         {
@@ -1405,6 +1418,43 @@ void LA9310_TRX::RxDirectRelease()
         pcie->DMA_SyncForDevice(rx_buffers[c][index]);
     d.loaded = false;
     ++d.read;
+}
+
+/// @brief Unpacks 12-bit packed Rx samples (fw_config_t::rx_packed12) to 16-bit full scale, the 4 LSBs are 0.
+/// A block holds RxPacked12BlockSamples samples as 18 lines of 64 16-bit words (comp16_12b): words 0..1151 are the
+/// first 576 samples' I and Q, top 12 bits, the low 4 bits of lines 3t, 3t + 1 and 3t + 2 are bits 4-7, 8-11 and 12-15
+/// of word j of the block's line 18 + t (t 0..5), which are the I and Q of the last 192 samples.
+/// @param blocks the DMA buffer, starting at a block
+/// @param first sample index from the start of blocks
+static void UnpackRx12(complex16_t* dest, const uint16_t* blocks, uint32_t first, uint32_t count)
+{
+    constexpr uint32_t lineWords = 64;
+    constexpr uint32_t headSamples = 18 * lineWords / 2;
+    while (count > 0)
+    {
+        const uint16_t* block = &blocks[first / RxPacked12BlockSamples * (RxPacked12BlockBytes / 2)];
+        uint32_t k = first % RxPacked12BlockSamples;
+        const uint32_t end = std::min(RxPacked12BlockSamples, k + count);
+        const uint32_t n = end - k;
+        for (; k < std::min(end, headSamples); ++k, ++dest)
+        {
+            dest->real(static_cast<int16_t>(block[2 * k] & 0xFFF0));
+            dest->imag(static_cast<int16_t>(block[2 * k + 1] & 0xFFF0));
+        }
+        for (; k < end; ++k, ++dest)
+        {
+            // I and Q are words j and j + 1 of tail line t, both in lines 3t..3t + 2
+            const uint32_t word = 2 * k - 2 * headSamples;
+            const uint16_t* p = &block[3 * (word / lineWords) * lineWords + word % lineWords];
+            const auto nibbles = [](const uint16_t* w) {
+                return static_cast<int16_t>((w[0] & 0xF) << 4 | (w[lineWords] & 0xF) << 8 | (w[2 * lineWords] & 0xF) << 12);
+            };
+            dest->real(nibbles(p));
+            dest->imag(nibbles(p + 1));
+        }
+        first += n;
+        count -= n;
+    }
 }
 
 template<class T> static void ConvertRxSamples(T* dest, const complex16_t* src, uint32_t count, bool linkI12)
@@ -1517,7 +1567,26 @@ uint32_t LA9310_TRX::RxDirectTemplate(T* const* dest, uint32_t count, StreamRxMe
         const uint32_t toCopy = std::min(count - produced, available);
         const uint64_t index = d.read % bufferCount;
         for (size_t c = 0; c < chCount; ++c)
-            ConvertRxSamples(&dest[c][produced], &rx_buffers[c][index].va<complex16_t>()[d.blockOffset], toCopy, linkI12);
+        {
+            if (mRxPacked12)
+            {
+                // unpacked in steps through a stack buffer, then converted to the user format like 16-bit samples
+                complex16_t unpacked[RxPacked12BlockSamples];
+                for (uint32_t done = 0; done < toCopy;)
+                {
+                    const uint32_t n = std::min<uint32_t>(toCopy - done, RxPacked12BlockSamples);
+                    UnpackRx12(unpacked, rx_buffers[c][index].va<uint16_t>(), d.blockOffset + done, n);
+                    if (linkI12)
+                        for (uint32_t i = 0; i < n; ++i)
+                            unpacked[i] = complex16_t(
+                                static_cast<int16_t>(unpacked[i].real() >> 4), static_cast<int16_t>(unpacked[i].imag() >> 4));
+                    ConvertRxSamples(&dest[c][produced + done], unpacked, n, linkI12);
+                    done += n;
+                }
+            }
+            else
+                ConvertRxSamples(&dest[c][produced], &rx_buffers[c][index].va<complex16_t>()[d.blockOffset], toCopy, linkI12);
+        }
 
         // The VSPA does not wait for the reader: if it has started to overwrite the buffer, what was copied is
         // invalid. It starts once it has completed bufferCount transfers since this one.
