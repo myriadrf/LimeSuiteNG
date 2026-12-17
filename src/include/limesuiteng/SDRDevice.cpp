@@ -18,6 +18,8 @@ StreamConfig::Extras::Extras()
 StreamConfig::Extras::PacketTransmission::PacketTransmission()
     : samplesInPacket{ 0 }
     , packetsInBatch{ 0 }
+    , workerCount{ 0 }
+    , latency{ 0 }
 {
 }
 

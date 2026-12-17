@@ -11,6 +11,7 @@
 #include "limesuiteng/types.h"
 
 #include <cstdint>
+#include <chrono>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +57,9 @@ struct LIME_API StreamConfig {
 
             uint16_t samplesInPacket; ///< The amount of samples to transfer in a single packet.
             uint32_t packetsInBatch; ///< The amount of packets to send in a single transfer.
+            uint32_t workerCount; ///< Worker thread count
+            std::chrono::microseconds
+                latency; ///< Software will adjust data transfer parameters to accomodate as close as possible.
         };
 
         Extras();

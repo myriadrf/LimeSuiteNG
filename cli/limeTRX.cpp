@@ -69,8 +69,8 @@ int main(int argc, char** argv)
     args::ValueFlag<int>                txSamplesInPacketFlag(parser, "packets", "number of samples in Tx packet", {"txSamplesInPacket"}, 0, args::Options{});
     args::ValueFlag<int>                rxPacketsInBatchFlag(parser, "packets", "number of Rx packets in data transfer", {"rxPacketsInBatch"}, 0, args::Options{});
     args::ValueFlag<int>                txPacketsInBatchFlag(parser, "packets", "number of Tx packets in data transfer", {"txPacketsInBatch"}, 0, args::Options{});
-    args::ValueFlag<int>                latencyFlag(parser, "packets", "Expected latency (unused)", {"latency"}, 0, args::Options{});
-    args::ValueFlag<int>                workerCountFlag(parser, "workers", "Worker thread count (unused)", {"workers"}, 0, args::Options{});
+    args::ValueFlag<int>                latencyFlag(parser, "us", "Expected data transfer latency in microseconds", {"latency"}, 0, args::Options{});
+    args::ValueFlag<int>                workerCountFlag(parser, "workers", "Samples processing worker thread count", {"workers"}, 0, args::Options{});
     args::ValueFlag<int>                fftSizeFlag(parser, "samplesCount", "FFT size in samples", {"fftSize"}, 16384, args::Options{});
     args::ValueFlag<std::string>        windowFlag(parser, "name", "FFT window: none, blackman-harris, hamming, hann. Default: none, blackman-harris with --tui", {"window"}, "", args::Options{});
     args::ValueFlag<int>                averageFlag(parser, "count", "Number of FFTs to average. Default: 1, 4 with --tui", {"average"}, 0, args::Options{});
@@ -138,6 +138,10 @@ int main(int argc, char** argv)
     config.extraConfig.tx.samplesInPacket = args::get(txSamplesInPacketFlag);
     config.extraConfig.rx.packetsInBatch = args::get(rxPacketsInBatchFlag);
     config.extraConfig.tx.packetsInBatch = args::get(txPacketsInBatchFlag);
+    config.extraConfig.rx.latency = std::chrono::microseconds(args::get(latencyFlag));
+    config.extraConfig.tx.latency = config.extraConfig.rx.latency;
+    config.extraConfig.rx.workerCount = args::get(workerCountFlag);
+    config.extraConfig.tx.workerCount = args::get(workerCountFlag);
 
     if (args::get(fftSizeFlag) <= 0)
     {
