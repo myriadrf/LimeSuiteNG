@@ -8,6 +8,8 @@
 #include "DeviceTreeNode.h"
 #include "limesuiteng/Logger.h"
 
+#include "chips/LMS8001/LMS8001.h"
+
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -81,6 +83,7 @@ int main(int argc, char** argv)
     args::Flag                      storeTrimDacFlag(parser, "", "Stores the trim DAC value to the non-volatile memory, where the device loads it from at power up: the value given with --trimdac, or the current one", {"storetrimdac"});
 
     args::ValueFlag<std::string>    iniFlag(parser, "", "Path to LMS7002M .ini configuration file to use as a base", {"ini"}, "");
+    args::ValueFlag<std::string>    lms8ini(parser, "", "Path to LMS8001 .ini configuration file to use as a base", {"lms8ini"}, "");
     // clang-format on
 
     try
@@ -382,11 +385,26 @@ int main(int argc, char** argv)
 
         for (int moduleId : chipIndexes)
         {
-            IRFSOC* chip = device->GetRFSOC(moduleId);
-            if (!chip)
-                throw std::runtime_error("failed to get RF SoC "s + std::to_string(moduleId));
-            if (!configFilepath.empty() && chip->LoadConfig(configFilepath) != OpStatus::Success)
-                throw std::runtime_error("error loading file: "s + configFilepath);
+            if (lms8ini)
+            {
+                // relative paths resolve against the working directory, like --ini
+                const std::string lms8Filepath = args::get(lms8ini);
+                LMS8001* lms8 = static_cast<LMS8001*>(device->GetInternalChip(moduleId));
+                if (!lms8)
+                    throw std::runtime_error("failed to get internal chip "s + std::to_string(moduleId));
+                if (!lms8Filepath.empty() && lms8->LoadConfig(lms8Filepath) != OpStatus::Success)
+                    throw std::runtime_error("error loading file: "s + lms8Filepath);
+                if (lms8->SmartTune(args::get(txloFlag), 300e3, 50, 2, 0, 0) != OpStatus::Success)
+                    throw std::runtime_error("LMS8001 smart tune failed"s);
+            }
+            if (!lms8ini || !configFilepath.empty())
+            {
+                IRFSOC* chip = device->GetRFSOC(moduleId);
+                if (!chip)
+                    throw std::runtime_error("failed to get RF SoC "s + std::to_string(moduleId));
+                if (!configFilepath.empty() && chip->LoadConfig(configFilepath) != OpStatus::Success)
+                    throw std::runtime_error("error loading file: "s + configFilepath);
+            }
 
             const auto& chipDescriptor = device->GetDescriptor().rfSOC[moduleId];
 

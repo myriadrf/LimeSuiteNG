@@ -1,9 +1,6 @@
 #ifndef LIME_LMS8001_H
 #define LIME_LMS8001_H
 
-// #define REF_CLK_MHZ 30.72
-#define REF_CLK_MHZ 40.00
-
 // Temperature Sensor Default Coefficients
 #define TEMPSENS_T0 -105.45
 #define TEMPSENS_T1 1.2646
@@ -64,10 +61,53 @@ class LIME_API LMS8001
     double tempSens_T0;
     double mRefClk_MHz;
 
+    OpStatus SmartTune(double fLO, double loopBW, double pm, double bwef, uint8_t channel, uint32_t profileIndex);
+
   private:
     uint16_t MemorySectionAddresses[MEMORY_SECTIONS_COUNT][2];
     void BackupAllRegisters();
     void RestoreAllRegisters();
+
+    OpStatus setFLOCK(double bwef, int flock_N, uint8_t channel, uint32_t profileIndex);
+    void setLD(int LD_VCT, uint8_t channel, uint32_t profileIndex);
+    OpStatus optimCPandLD(uint8_t channel, uint32_t profileIndex);
+    void setCP(int PULSE, int OFS, int ICT_CP, uint8_t channel, uint32_t profileIndex);
+    void setLPF(int C1, int C2, int R2, int C3, int R3, uint8_t channel, uint32_t profileIndex);
+    OpStatus setLOFREQ(double fLO, int fref, bool slfbenXBUF, bool genIQ, bool intMode, uint8_t channel, uint32_t profileIndex);
+    OpStatus setFFDIV(int FFMOD, uint8_t channel, uint32_t profileIndex);
+    OpStatus configPLL(double fLO,
+        int fref,
+        bool slfbenXBUF,
+        bool genIQ,
+        bool intMode,
+        int loopBW,
+        double pm,
+        bool fitKVCO,
+        double bwef,
+        int flock_N,
+        uint8_t channel,
+        uint32_t profileIndex);
+
+    double getNDIV(uint8_t channel, uint32_t profileIndex);
+    OpStatus centerVTUNE2(int fref, bool slfbenXBUF, uint8_t channel, uint32_t profileIndex);
+    OpStatus optim_PLL_LoopBW(double PM_deg, double fc, bool fitKVCO, uint8_t channel, uint32_t profileIndex);
+    void enablePLL(bool pdiv2, bool intMode, bool slfbenXBUF, uint8_t channel, uint32_t profileIndex);
+    OpStatus vco_auto_ctune(uint8_t channel,
+        uint32_t profileIndex,
+        double fVCO,
+        int fref,
+        bool slfbenXBUF,
+        bool intMode,
+        bool pdiv2 = false,
+        int vtune_vct = 1,
+        int vco_sel_force = 0,
+        int vco_sel_init = 2,
+        int freq_init_pos = 7,
+        int freq_init = 0,
+        int freq_settling_N = 4,
+        int vtune_wait_N = 128,
+        int vco_sel_freq_max = 250,
+        int vco_sel_freq_min = 5);
 
     OpStatus SPI_write_batch(const uint16_t* spiAddr, const uint16_t* spiData, uint16_t cnt);
     OpStatus SPI_read_batch(const uint16_t* spiAddr, uint16_t* spiData, uint16_t cnt);
