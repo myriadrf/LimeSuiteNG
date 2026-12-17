@@ -127,7 +127,8 @@ Utility for receiving and/or transmitting RF samples.
 
 .. code-block:: bash
 
-	user@computer:~$ limeTRX --fft --output="receivedSamples.wfm" --samplesCount=20000000
+	user@computer:~$ limeTRX --fft --output="receivedSamples" --samplesCount=20000000
+	user@computer:~$ limeTRX --tui
 
 Full table of limeTRX utility configuration flags:
 
@@ -150,7 +151,7 @@ Full table of limeTRX utility configuration flags:
 |                                 |                                                                                        |
 | \-\-input[file path]            |                                                                                        |
 +---------------------------------+----------------------------------------------------------------------------------------+
-| -o[file path],                  | Waveform file to store received samples.                                               |
+| -o[file path],                  | Records received samples as SigMF: [file path].sigmf-data and .sigmf-meta.             |
 |                                 |                                                                                        |
 | \-\-output[file path]           |                                                                                        |
 +---------------------------------+----------------------------------------------------------------------------------------+
@@ -162,7 +163,19 @@ Full table of limeTRX utility configuration flags:
 +---------------------------------+----------------------------------------------------------------------------------------+
 | \-\-time=[ms]                   | Duration of sampling in RX channel in milliseconds.                                    |
 +---------------------------------+----------------------------------------------------------------------------------------+
-| \-\-fft                         | Display RX channel FFT plot.                                                           |
+| \-\-fft                         | Prints the strongest RX spectrum peak twice a second.                                  |
++---------------------------------+----------------------------------------------------------------------------------------+
+| \-\-tui                         | Full screen terminal UI that plots the RX spectrum with ASCII characters.              |
+|                                 | Keys: q quit, space freeze, w window, a/A average, up/down reference level,            |
+|                                 | +/- dB range, z/Z zoom, left/right pan, 0 full span, r autoscale, c channel,           |
+|                                 | h peak hold, i swap IQ, ? help.                                                        |
++---------------------------------+----------------------------------------------------------------------------------------+
+| \-\-fftSize=[samples]           | FFT size in samples. Default: 16384.                                                   |
++---------------------------------+----------------------------------------------------------------------------------------+
+| \-\-window=[name]               | FFT window: none, blackman-harris, hamming, hann.                                      |
+|                                 | Default: none, blackman-harris with \-\-tui.                                           |
++---------------------------------+----------------------------------------------------------------------------------------+
+| \-\-average=[count]             | Number of FFTs to average. Default: 1, 4 with \-\-tui.                                 |
 +---------------------------------+----------------------------------------------------------------------------------------+
 | -l[verbosity],                  | Log verbosity: info, warning, error, verbose, debug.                                   |
 |                                 |                                                                                        |

@@ -6,7 +6,9 @@ target_sources(
         BufferInterleaving.cpp
         AvgRmsCounter.cpp
         StreamComposite.cpp
-        Timespec.cpp)
+        Timespec.cpp
+        TRXProcessor.cpp)
+target_link_libraries(limesuiteng PRIVATE $<BUILD_INTERFACE:nlohmann_json>)
 
 add_executable(
     samplesConversionPerfTest

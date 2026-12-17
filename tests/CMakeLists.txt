@@ -45,6 +45,7 @@ endif()
 
 target_include_directories(${TESTS_CONTAINER_TARGET} PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(${TESTS_CONTAINER_TARGET} PUBLIC $<BUILD_INTERFACE:GTest::gtest> $<BUILD_INTERFACE:GTest::gmock>)
+target_link_libraries(${TESTS_CONTAINER_TARGET} PRIVATE $<BUILD_INTERFACE:nlohmann_json>) # streaming/TRXProcessor_tests.cpp
 target_sources(
     ${TESTS_CONTAINER_TARGET}
     PRIVATE TestEntry.cpp)
@@ -57,6 +58,7 @@ target_sources(
         streaming/samplesConversion_tests.cpp
         streaming/Timespec_tests.cpp
         streaming/TRXLooper_tests.cpp
+        streaming/TRXProcessor_tests.cpp
         # parsers/CoefficientFileParserTest.cpp
         protocols/BufferInterleavingTest.cpp
         protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
