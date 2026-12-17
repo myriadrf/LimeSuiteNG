@@ -25,6 +25,11 @@ class LIME_API GPIO
     std::string name;
 };
 
+struct GPIO_Group {
+    std::string title;
+    std::vector<uint8_t> gpio_pins;
+};
+
 class LIME_API GPIO_Interface
 {
   public:
@@ -35,10 +40,18 @@ class LIME_API GPIO_Interface
     OpStatus WriteAll();
     OpStatus ReadAll();
 
+    std::vector<GPIO_Group> GetGrouping() const;
+    void SetGrouping(const std::vector<GPIO_Group>& grouping);
+
+    OpStatus LoadFile(const std::string& filepath);
+    OpStatus SaveFile(const std::string& filepath);
+
   private:
     lime::SDRDevice* parent;
     std::vector<GPIO> pins;
     std::vector<uint8_t> values;
+
+    std::vector<GPIO_Group> groups;
 };
 
 } // namespace lime

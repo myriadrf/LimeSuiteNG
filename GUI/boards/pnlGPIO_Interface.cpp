@@ -7,14 +7,24 @@
 #include <wx/stattext.h>
 #include <wx/checkbox.h>
 #include <wx/statbox.h>
+#include <wx/button.h>
+#include <wx/filedlg.h>
 #include <wx/wupdlock.h>
 
 #include "limesuiteng/SDRDevice.h"
 
+#include "SOC_GUIFactory.h"
 #include "boards/GPIO.h"
 
 using namespace lime;
 using namespace std;
+
+static bool isRegistered = RegisterToFactory<SOC_GUIFactory, &pnlGPIO_Interface::Create>("GPIO");
+
+ISOCPanel* pnlGPIO_Interface::Create(wxWindow* parent, wxWindowID id)
+{
+    return new pnlGPIO_Interface(parent, id);
+}
 
 pnlGPIO_Interface::pnlGPIO_Interface(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, int style)
     : ISOCPanel(parent, id, pos, size, style)
@@ -25,32 +35,100 @@ pnlGPIO_Interface::pnlGPIO_Interface(wxWindow* parent, wxWindowID id, const wxPo
 #endif
 }
 
-void pnlGPIO_Interface::Initialize(lime::GPIO_Interface* pControl)
+bool pnlGPIO_Interface::Initialize(void* soc)
+{
+    return Initialize(reinterpret_cast<lime::GPIO_Interface*>(soc));
+}
+
+bool pnlGPIO_Interface::Initialize(lime::GPIO_Interface* pControl)
 {
     control = pControl;
     if (!control)
-        return;
+        return false;
 
     auto gpioSizer = new wxFlexGridSizer(0, 4, 0, 0);
+    auto groupSizer = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("GPIO Control")), wxVERTICAL);
+    auto headerSizer = new wxBoxSizer(wxHORIZONTAL);
+    auto btnLoad = new wxButton(this, wxID_REFRESH, wxT("Load"));
+    btnLoad->Bind(wxEVT_BUTTON, &pnlGPIO_Interface::OnLoad, this);
+    headerSizer->Add(btnLoad, 0, wxRIGHT, 5);
+
+    auto btnSave = new wxButton(this, wxID_REFRESH, wxT("Save"));
+    btnSave->Bind(wxEVT_BUTTON, &pnlGPIO_Interface::OnSave, this);
+    headerSizer->Add(btnSave, 0, wxRIGHT, 5);
+
+    auto refreshButton = new wxButton(this, wxID_REFRESH, wxT("Refresh"));
+    refreshButton->Bind(wxEVT_BUTTON, &pnlGPIO_Interface::OnRefresh, this);
+    headerSizer->AddStretchSpacer(1);
+    headerSizer->Add(refreshButton, 0, wxRIGHT, 5);
+    groupSizer->Add(headerSizer, 0, wxEXPAND | wxALL, 5);
+    groupSizer->Add(gpioSizer, 1, wxEXPAND | wxALIGN_LEFT | wxALIGN_TOP, 5);
 
     auto pins = control->GetPins();
-    for (auto& pin : pins)
+
+    std::vector<GPIO_Group> groups = control->GetGrouping();
+    if (groups.empty())
     {
-        wxCheckBox* inputBox = new wxCheckBox(this, wxNewId(), pin.name);
-        inputBox->Connect(
-            wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(pnlGPIO_Interface::GPIOValueChangeHandler), nullptr, this);
-        gpioSizer->Add(inputBox);
-        checkboxGPIOmap[inputBox] = pin.id;
+        for (auto& pin : pins)
+        {
+            wxCheckBox* inputBox = new wxCheckBox(this, wxNewId(), pin.name);
+            inputBox->Connect(
+                wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(pnlGPIO_Interface::GPIOValueChangeHandler), nullptr, this);
+            gpioSizer->Add(inputBox);
+            checkboxGPIOmap[inputBox] = pin.id;
+        }
+    }
+    else
+    {
+        std::set<uint8_t> grouped_ids;
+        for (const GPIO_Group& g : groups)
+        {
+            wxStaticBoxSizer* box = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, g.title), wxVERTICAL);
+
+            for (const auto id : g.gpio_pins)
+            {
+                for (size_t i = 0; i < pins.size(); ++i)
+                {
+                    if (pins[i].id == id)
+                    {
+                        wxCheckBox* inputBox = new wxCheckBox(this, wxNewId(), pins.at(i).name);
+                        inputBox->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED,
+                            wxCommandEventHandler(pnlGPIO_Interface::GPIOValueChangeHandler),
+                            nullptr,
+                            this);
+                        box->Add(inputBox);
+                        checkboxGPIOmap[inputBox] = id;
+                        grouped_ids.insert(id);
+                        break;
+                    }
+                }
+            }
+            gpioSizer->Add(box);
+        }
+        wxStaticBoxSizer* ungroupedbox = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, "Ungrouped"), wxVERTICAL);
+        auto ungroupedSizer = new wxFlexGridSizer(0, 4, 0, 0);
+        ungroupedbox->Add(ungroupedSizer);
+        for (auto& pin : pins)
+        {
+            if (grouped_ids.find(pin.id) != grouped_ids.end())
+                continue;
+
+            wxCheckBox* inputBox = new wxCheckBox(this, wxNewId(), pin.name);
+            inputBox->Connect(
+                wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(pnlGPIO_Interface::GPIOValueChangeHandler), nullptr, this);
+            ungroupedSizer->Add(inputBox);
+            checkboxGPIOmap[inputBox] = pin.id;
+        }
+        groupSizer->Add(ungroupedbox);
     }
 
-    auto groupSizer = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("GPIO Control")), wxVERTICAL);
-    groupSizer->Add(gpioSizer, 1, wxEXPAND | wxALIGN_LEFT | wxALIGN_TOP, 5);
     SetSizer(groupSizer);
     groupSizer->Fit(this);
     groupSizer->SetSizeHints(this);
     Layout();
 
     UpdateGUI();
+    return true;
 }
 
 pnlGPIO_Interface::~pnlGPIO_Interface()
@@ -70,6 +148,33 @@ void pnlGPIO_Interface::UpdateGUI()
         int value = control->GetValue(element.second);
         element.first->SetValue(value);
     }
+}
+
+void pnlGPIO_Interface::OnRefresh(wxCommandEvent& event)
+{
+    UpdateGUI();
+    event.Skip();
+}
+
+void pnlGPIO_Interface::OnSave(wxCommandEvent& event)
+{
+    wxFileDialog dlg(this, _("Open file"), "", "", "Configuratio (*.ini)|*.ini", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() == wxID_CANCEL)
+        return;
+
+    control->SaveFile(dlg.GetPath().ToStdString());
+    event.Skip();
+}
+
+void pnlGPIO_Interface::OnLoad(wxCommandEvent& event)
+{
+    wxFileDialog dlg(this, _("Open file"), "", "", "Configuratio (*.ini)|*.ini", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (dlg.ShowModal() == wxID_CANCEL)
+        return;
+
+    control->LoadFile(dlg.GetPath().ToStdString());
+    UpdateGUI();
+    event.Skip();
 }
 
 void pnlGPIO_Interface::GPIOValueChangeHandler(wxCommandEvent& event)
