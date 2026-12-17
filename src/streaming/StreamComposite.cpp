@@ -217,4 +217,22 @@ uint32_t StreamComposite::Transmit(const lime::complex12_t* const* samples, uint
     return StreamTx_T(samples, count, meta, chrono::microseconds(100000));
 }
 
+uint32_t StreamComposite::GetTxMTU() const
+{
+    std::vector<uint32_t> mtus;
+    uint32_t minMTU = 0;
+    for (auto& a : mAggregate)
+    {
+        uint32_t mtu = a->GetTxMTU();
+        if (mtu > 0)
+        {
+            if (minMTU == 0)
+                minMTU = mtu;
+            else if (mtu < minMTU)
+                minMTU = mtu;
+        }
+    }
+    return minMTU;
+}
+
 } // namespace lime

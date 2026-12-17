@@ -1569,3 +1569,10 @@ int LimePlugin_Read_complex12(
 {
     return LimePlugin_Read(context, samples, count, port, meta);
 }
+
+int LimePlugin_GetTxSamplesInBatch(LimePluginContext* context, int port)
+{
+    if (!context || port < 0 || static_cast<size_t>(port) >= context->ports.size() || !context->ports[port].stream)
+        return 0;
+    return context->ports[port].stream->GetTxMTU();
+}

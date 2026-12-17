@@ -176,6 +176,8 @@ LIME_API int LimePlugin_Read_complex16(
 LIME_API int LimePlugin_Read_complex12(
     LimePluginContext* context, lime::complex12_t* const* samples, int nsamples, int port, lime::StreamRxMeta& meta);
 
+LIME_API int LimePlugin_GetTxSamplesInBatch(LimePluginContext* context, int port);
+
 template<class T> void CopyCArrayToVector(std::vector<T>& vec, const T* arr, size_t count)
 {
     vec.resize(count);

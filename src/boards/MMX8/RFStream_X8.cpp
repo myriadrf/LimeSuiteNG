@@ -119,4 +119,9 @@ uint32_t RFStream_X8::Transmit(const lime::complex12_t* const* samples, uint32_t
     return stream->Transmit(samples, count, meta);
 }
 
+uint32_t RFStream_X8::GetTxMTU() const
+{
+    return stream->GetTxMTU();
+}
+
 } // namespace lime

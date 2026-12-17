@@ -90,6 +90,10 @@ class LIME_API RFStream
 
     /// @copydoc RFStream::Transmit(const lime::complex32f_t* const*,uint32_t,const lime::StreamTxMeta*)
     virtual uint32_t Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta) = 0;
+
+    /// @brief Gets the amount of samples that the stream transmits in a single data transfer.
+    /// @return The samples count, or 0 if the stream doesn't specify it.
+    virtual uint32_t GetTxMTU() const { return 0; }
 };
 
 } // namespace lime

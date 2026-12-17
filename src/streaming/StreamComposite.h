@@ -51,6 +51,8 @@ class LIME_API StreamComposite : public RFStream
     uint32_t Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
     uint32_t Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
 
+    uint32_t GetTxMTU() const override;
+
     uint64_t GetHardwareTimestamp() const override;
 
   private:

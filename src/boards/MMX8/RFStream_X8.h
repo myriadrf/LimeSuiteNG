@@ -36,6 +36,8 @@ class LIME_API RFStream_X8 : public RFStream
     uint32_t Transmit(const lime::complex16_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
     uint32_t Transmit(const lime::complex12_t* const* samples, uint32_t count, const StreamTxMeta* meta) override;
 
+    uint32_t GetTxMTU() const override;
+
   private:
     LimeSDR_MMX8* parentDevice;
     std::unique_ptr<RFStream> stream;

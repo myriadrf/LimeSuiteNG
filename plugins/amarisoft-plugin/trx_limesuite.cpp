@@ -290,7 +290,10 @@ static int limesuiteng_trx_get_tx_samples_per_packet_func(TRXState* s1)
     // This impacts host processing performance at high sampling rates.
     // The limesuiteng API can accept any number of samples, and splits them into
     // multiple packets internally. So this can be any number.
-    const int txExpectedSamples = 16 * 1024; //8192;
+    LimePluginContext* lime = static_cast<LimePluginContext*>(s1->opaque);
+    int txExpectedSamples = LimePlugin_GetTxSamplesInBatch(lime, 0);
+    if (txExpectedSamples <= 0) // stream doesn't specify its transfer size
+        txExpectedSamples = 16 * 1024;
     Log(LogLevel::Debug, "Hardware expected samples count in Tx packet : %i", txExpectedSamples);
     return txExpectedSamples;
 }
