@@ -212,6 +212,9 @@ TEST(TRXProcessor, RecordsSigMF)
     EXPECT_EQ(meta["captures"][0]["core:sample_start"], 0);
     EXPECT_DOUBLE_EQ(meta["captures"][0]["core:frequency"].get<double>(), 100e6);
 
+    // Windows does not remove files that are open
+    data.close();
+    metaFile.close();
     std::filesystem::remove(dataPath);
     std::filesystem::remove(metaPath);
 }
