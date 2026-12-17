@@ -6,6 +6,7 @@
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/StreamMeta.h"
 #include "limesuiteng/Logger.h"
+#include "limesuiteng/IToneGenerator.h"
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
 #include "protocols/LMSBoards.h"
 #include "threadHelper.h"
@@ -289,7 +290,16 @@ OpStatus LA9310_TRX::Setup(const StreamConfig& cfg)
 
     TxTeardown();
     if (needTx)
+    {
+        // The tone generator keeps running after the program that started it (limeConfig --txtone) and while it runs
+        // the VSPA reads no streamed samples: every Transmit() would wait for DMA buffers that never free. The stream
+        // takes the DAC back. Stopping a tone also aborts the Tx lane, so before TxSetup() arms it; the VSPA ignores the
+        // request when no tone runs.
+        std::shared_ptr<IToneGenerator> tone = iqstreamer->GetTxToneGenerator(0);
+        if (!tone || tone->Enabled(false) != OpStatus::Success)
+            lime::warning("Failed to stop the Tx tone generator, Tx samples might not be transmitted"s);
         status = TxSetup();
+    }
 
     if (status != OpStatus::Success)
     {

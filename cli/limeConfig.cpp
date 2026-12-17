@@ -74,7 +74,7 @@ int main(int argc, char** argv)
     args::ValueFlag<bool>           txtestsignalFlag(parser, "", "Enables transmitter test signal if available", {"txtestsignal"});
     args::ValueFlag<double>         txGainFlag(parser, "", "Tx gain", {"txgain"});
     args::Flag                      txCalibrateFlag(parser, "", "Calibrates Tx DC and IQ imbalance", {"txcalibrate"});
-    args::ValueFlag<std::string>    txToneFlag(parser, "Hz|off", "Transmits a tone from the Tx tone generator at the given frequency offset from the Tx LO in Hz (0 for DC, use --txtone=-1e6 for negative offsets), \"off\" stops it. The tone keeps running after the program exits", {"txtone"});
+    args::ValueFlag<std::string>    txToneFlag(parser, "Hz|off", "Transmits a tone from the Tx tone generator at the given frequency offset from the Tx LO in Hz (0 for DC, use --txtone=-1e6 for negative offsets), \"off\" stops it. The tone keeps running after the program exits, until a Tx stream starts", {"txtone"});
     args::ValueFlag<double>         txToneAmplitudeFlag(parser, "0-1", "Tx tone generator amplitude relative to full scale. Default when starting the tone: 0.9", {"txtoneamplitude"});
 
     args::ValueFlag<std::string>    trimDacFlag(parser, "value|get|stored", "Sets the reference oscillator (VCTCXO) trim DAC to the given value, without storing it to the non-volatile memory. \"get\" prints the current value, \"stored\" prints the value stored in the non-volatile memory", {"trimdac"});
