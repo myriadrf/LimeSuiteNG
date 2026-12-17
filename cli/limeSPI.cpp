@@ -204,6 +204,8 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 
+    device->SetMessageLogCallback(lime::cli::LogCallback);
+
     std::vector<uint32_t> mosi;
     if (write)
         parseWriteInput(hexInput, mosi);

@@ -15,7 +15,7 @@ class ISerialPort;
 class LMS64C_SPI_Bus : public ISPI
 {
   public:
-    LMS64C_SPI(std::shared_ptr<ISerialPort> port, uint32_t busIndex);
+    LMS64C_SPI_Bus(std::shared_ptr<ISerialPort> port, uint32_t busIndex);
     OpStatus Transact(const uint32_t* MOSI, uint32_t* MISO, uint32_t count) override;
 
   private:
