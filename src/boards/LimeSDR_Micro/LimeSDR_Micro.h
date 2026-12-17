@@ -8,6 +8,7 @@
 #include "boards/LMS7002M_SDRDevice.h"
 #include "chips/EEPROM/EEPROM_I2C.h"
 #include "chips/EEPROM/OEMDataStorage_M24xxxD.h"
+#include "chips/ADF4002/ADF4002.h"
 
 #include <cstdint>
 #include <map>
@@ -209,6 +210,8 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     enum class ePathLMS1_Tx : uint8_t { NONE, BAND1, BAND2 };
 
     std::shared_ptr<ISPI> lmsSPI;
+    std::shared_ptr<ISPI> mADFComms; ///< the ADF4002 is on the LA9310 DSPI chip select 3, written by the M4
+    std::unique_ptr<ADF4002> mADF;
     std::shared_ptr<ISerialPort> mSerialPort;
     std::shared_ptr<LA9310_PCIe> mStreamingPort;
     std::shared_ptr<LA9310_I2C> mI2C;

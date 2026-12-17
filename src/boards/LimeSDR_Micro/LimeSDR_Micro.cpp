@@ -35,6 +35,7 @@
 
 #include "protocols/LMS64CProtocol.h"
 #include "protocols/LMS64C/SPI.h"
+#include "protocols/LMS64C/LMS64C_ADF4002_SPI.h"
 #include "streaming/TRXLooper.h"
 
 #ifdef __unix__
@@ -78,6 +79,7 @@ static const char* vspa_firmware_name_default = "limesdr-micro-iqplayer.eld";
 static const char* m4_firmware_name_default = "limesdr-micro-m4.bin";
 // XTRX board specific devices ids and data
 static const uint8_t SPI_LMS7002M = 0;
+static const uint8_t SPI_ADF4002 = 1;
 
 static const CustomParameter cp_vctcxo_dac = { "VCTCXO DAC (volatile)"s, 0, 0, 65535, false };
 static const CustomParameter cp_board_temperature = { "Board Temperature"s, 1, 0, 65535, true };
@@ -208,6 +210,8 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     double refClk)
     : LMS7002M_SDRDevice()
     , lmsSPI(spiRFsoc)
+    , mADFComms(std::make_shared<LMS64C_ADF4002_SPI>(control, 0))
+    , mADF(std::make_unique<ADF4002>())
     , mSerialPort(control)
     , mStreamingPort(streamingPort)
     , mI2C(std::make_shared<LA9310_I2C>(streamingPort))
@@ -291,7 +295,7 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
         LMS64CProtocol::FirmwareToDescriptor(fw, desc);
     }
 
-    desc.spiSlaveIds = { { "LMS7002M"s, limesdrmicro::SPI_LMS7002M } };
+    desc.spiSlaveIds = { { "LMS7002M"s, limesdrmicro::SPI_LMS7002M }, { "ADF4002"s, limesdrmicro::SPI_ADF4002 } };
     desc.i2cBusIds = { { "LA9310"s, 0 } };
 
     desc.customParameters = { limesdrmicro::cp_vctcxo_dac, limesdrmicro::cp_board_temperature };
@@ -341,6 +345,9 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
         std::make_shared<DeviceTreeNode>(iqstreamer->GetTxRFTiming().get(), IRFTiming::DeviceTreeClass, "Tx RF timing"s));
     desc.socTree->children.push_back(la9310Node);
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mLMSChips.at(0).get(), "LMS7002M"s));
+    // The ADF4002 locks the VCTCXO to an external reference, the M4 writes it on its own SPI chip select
+    mADF->Initialize(mADFComms, refClk);
+    desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mADF.get(), "ADF4002"s));
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(gps.get(), "GPS"s));
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(ppsdo.get(), "PPSDO"s));
     mTrimDAC = std::make_shared<CustomParameterTrimDAC>(
@@ -1041,7 +1048,16 @@ ChannelConfig::Direction::TestSignal LimeSDR_Micro::GetTestSignal(uint8_t module
 
 OpStatus LimeSDR_Micro::SPI(uint32_t chipSelect, const uint32_t* MOSI, uint32_t* MISO, uint32_t count)
 {
-    return lmsSPI->Transact(MOSI, MISO, count);
+    // The M4 firmware selects the chip on the LA9310 DSPI: LMS7002M on chip select 0, ADF4002 on chip select 3
+    switch (chipSelect)
+    {
+    case limesdrmicro::SPI_LMS7002M:
+        return lmsSPI->Transact(MOSI, MISO, count);
+    case limesdrmicro::SPI_ADF4002:
+        return mADFComms->Transact(MOSI, MISO, count); // write only
+    default:
+        return OpStatus::InvalidValue;
+    }
 }
 
 void LimeSDR_Micro::SetMessageLogCallback(LogCallbackType callback)
