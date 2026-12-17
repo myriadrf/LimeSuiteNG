@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "limesuiteng/Timespec.h"
+#include "utilities/MDSpan.h"
 
 namespace lime {
 
@@ -12,6 +13,8 @@ class PacketMeta
 {
   public:
     Timespec timestamp;
+    uint32_t samplesCount{ 0 };
+    uint32_t startOffset{ 0 };
     bool useTimestamp{ 0 }; ///< Whether to use the timestamp or not.
     bool flush{ 0 }; ///< Whether to flush the whole packet early or not.
 };
@@ -32,6 +35,7 @@ class PacketData
     {
         assert(channelCount > 0);
         assert(channelCount <= MAX_CHANNEL_COUNT);
+        assert(frameSize > 0);
 
         for (uint32_t i = 0; i < mChannelCount; ++i)
             memset(channel, 0, sizeof(channel));
@@ -138,6 +142,7 @@ class PacketData
      */
     inline void SetSize(uint32_t sampleCount)
     {
+        assert(sampleCount <= mCapacity);
         for (uint8_t i = 0; i < mChannelCount; ++i)
             tail[i] = channel[i] + sampleCount * frameSize;
     }
@@ -194,6 +199,19 @@ class StreamPacket
 
     PacketMeta meta;
     PacketData samples;
+};
+
+struct RawMetaPacketT {
+    PacketMeta meta;
+    MDSpan<uint8_t> dataview;
+
+    void Reset()
+    {
+        meta.samplesCount = 0;
+        meta.startOffset = 0;
+        meta.flush = 0;
+        meta.useTimestamp = 0;
+    }
 };
 
 } // namespace lime

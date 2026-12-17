@@ -54,6 +54,7 @@ Timespec::Timespec(int64_t seconds, int64_t ticks, double ticks_per_second)
     , ticksPerSecond(ticks_per_second)
     , hasTickRate(true)
 {
+    assert(ticksPerSecond > 0);
 }
 
 Timespec::Timespec(int64_t ticks)

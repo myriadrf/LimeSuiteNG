@@ -61,6 +61,7 @@ struct complex12packed_t {
     uint8_t data[3];
 };
 static_assert(std::is_trivially_copyable<complex12packed_t>::value == true, "complex12packed_t is not trivially copyable");
+static_assert(sizeof(complex12packed_t) == 3);
 
 } // namespace lime
 
