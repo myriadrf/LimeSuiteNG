@@ -930,7 +930,7 @@ SDRConfiguration_view::SDRConfiguration_view(wxWindow* parent, wxWindowID id, co
     const wxString modes[] = { "Immediate", "Aggregate" };
     modeSelect = new wxRadioBox(
         this, wxID_ANY, "Configuration mode", wxDefaultPosition, wxDefaultSize, WXSIZEOF(modes), modes, 1, wxRA_SPECIFY_ROWS);
-    modeSelect->SetSelection(0);
+    modeSelect->SetSelection(1);
     modeSelect->SetItemToolTip(0, "Every changed parameter is configured to the device immediately, using that parameter's API");
     modeSelect->SetItemToolTip(1,
         "Parameters are only collected. \"Apply\" initializes the device and configures all of them at once "

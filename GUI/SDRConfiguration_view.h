@@ -129,7 +129,7 @@ class SOCConfig_view : public wxPanel
 
     lime::SDRDevice* device;
     uint8_t socIndex;
-    bool immediateMode{ true };
+    bool immediateMode{ false };
     StatusReporter report;
 
     wxTextCtrl* refClock{};
