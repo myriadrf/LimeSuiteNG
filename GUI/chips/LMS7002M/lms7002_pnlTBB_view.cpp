@@ -1,629 +1,134 @@
 #include "lms7002_pnlTBB_view.h"
-#include "commonWxHeaders.h"
-#include <map>
-#include "lms7002_gui_utilities.h"
-#include "numericSlider.h"
-#include "limesuiteng/SDRDevice.h"
-#include "limesuiteng/LMS7002M.h"
-#include "limesuiteng/LMS7002MCSR.h"
-#include "limesuiteng/Logger.h"
+
 #include <wx/msgdlg.h>
-#include <wx/spinctrl.h>
+#include <wx/sizer.h>
+#include <wx/statbox.h>
+#include <wx/textctrl.h>
+
+#include "numericSlider.h"
+#include "limesuiteng/LMS7002M.h"
 
 using namespace lime;
-
-using namespace std::literals::string_literals;
 
 lms7002_pnlTBB_view::lms7002_pnlTBB_view(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
     : ILMS7002MTab(parent, id, pos, size, style)
 {
-    const int flags = wxALL;
-    wxFlexGridSizer* fgSizer57;
-    fgSizer57 = new wxFlexGridSizer(0, 2, 5, 5);
-    fgSizer57->SetFlexibleDirection(wxBOTH);
-    fgSizer57->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    wxStaticBoxSizer* sbSizerPowerDowns;
-    sbSizerPowerDowns = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("Power down controls")), wxVERTICAL);
-
-    wxFlexGridSizer* fgSizer59;
-    fgSizer59 = new wxFlexGridSizer(0, 1, 0, 0);
-    fgSizer59->SetFlexibleDirection(wxBOTH);
-    fgSizer59->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    chkPD_LPFH_TBB = new wxCheckBox(
-        sbSizerPowerDowns->GetStaticBox(), ID_PD_LPFH_TBB, wxT("LPFH_TBB biquad"), wxDefaultPosition, wxDefaultSize, 0);
-    chkPD_LPFH_TBB->SetToolTip(wxT("This selectively powers down the LPFH_TBB biquad"));
-
-    fgSizer59->Add(chkPD_LPFH_TBB, 0, flags, 0);
-
-    chkPD_LPFIAMP_TBB = new wxCheckBox(sbSizerPowerDowns->GetStaticBox(),
-        ID_PD_LPFIAMP_TBB,
-        wxT("LPFIAMP_TBB front-end current amp"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    chkPD_LPFIAMP_TBB->SetToolTip(wxT("selectively powers down the LPFIAMP_TBB front-end current amp of the transmitter baseband"));
-
-    fgSizer59->Add(chkPD_LPFIAMP_TBB, 0, flags, 0);
-
-    chkPD_LPFLAD_TBB = new wxCheckBox(sbSizerPowerDowns->GetStaticBox(),
-        ID_PD_LPFLAD_TBB,
-        wxT("LPFLAD_TBB low pass ladder filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    chkPD_LPFLAD_TBB->SetToolTip(
-        wxT("This selectively powers down the LPFLAD_TBB low pass ladder filter of the transmitter baseband"));
-
-    fgSizer59->Add(chkPD_LPFLAD_TBB, 0, flags, 0);
-
-    chkPD_LPFS5_TBB = new wxCheckBox(sbSizerPowerDowns->GetStaticBox(),
-        ID_PD_LPFS5_TBB,
-        wxT("LPFS5_TBB low pass real-pole filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    chkPD_LPFS5_TBB->SetToolTip(
-        wxT("This selectively powers down the LPFS5_TBB low pass real-pole filter of the transmitter baseband"));
-
-    fgSizer59->Add(chkPD_LPFS5_TBB, 0, flags, 0);
-
-    chkEN_G_TBB = new wxCheckBox(
-        sbSizerPowerDowns->GetStaticBox(), ID_EN_G_TBB, wxT("Enable TBB module"), wxDefaultPosition, wxDefaultSize, 0);
-    chkEN_G_TBB->SetToolTip(wxT("Enable control for all the TBB_TOP power downs"));
-
-    fgSizer59->Add(chkEN_G_TBB, 0, flags, 0);
-
-    wxStaticBoxSizer* sbSizer39;
-    sbSizer39 =
-        new wxStaticBoxSizer(new wxStaticBox(sbSizerPowerDowns->GetStaticBox(), wxID_ANY, wxT("Direct control")), wxHORIZONTAL);
-
-    chkEN_DIR_TBB = new wxCheckBox(
-        sbSizer39->GetStaticBox(), ID_EN_DIR_TBB, wxT("Direct control of PDs and ENs"), wxDefaultPosition, wxDefaultSize, 0);
-    chkEN_DIR_TBB->SetToolTip(wxT("Enables direct control of PDs and ENs for TBB module"));
-
-    sbSizer39->Add(chkEN_DIR_TBB, 1, wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
-
-    fgSizer59->Add(sbSizer39, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
-
-    sbSizerPowerDowns->Add(fgSizer59, 0, wxEXPAND, 0);
-
-    fgSizer57->Add(sbSizerPowerDowns, 0, wxEXPAND, 0);
-
-    wxFlexGridSizer* fgSizer214;
-    fgSizer214 = new wxFlexGridSizer(0, 1, 5, 5);
-    fgSizer214->AddGrowableCol(0);
-    fgSizer214->SetFlexibleDirection(wxBOTH);
-    fgSizer214->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    wxFlexGridSizer* fgSizer58;
-    fgSizer58 = new wxFlexGridSizer(0, 2, 0, 5);
-    fgSizer58->AddGrowableCol(1);
-    fgSizer58->SetFlexibleDirection(wxBOTH);
-    fgSizer58->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    chkBYPLADDER_TBB = new wxCheckBox(this, ID_BYPLADDER_TBB, wxT("Bypass LPF ladder of TBB"), wxDefaultPosition, wxDefaultSize, 0);
-    chkBYPLADDER_TBB->SetToolTip(wxT("This signal bypasses the LPF ladder of TBB and directly connects the output of current "
-                                     "amplifier to the null port of the real pole stage of TBB low pass filter"));
-
-    fgSizer58->Add(chkBYPLADDER_TBB, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    fgSizer58->Add(0, 0, 1, wxEXPAND, 5);
-
-    chkR5_LPF_BYP_TBB =
-        new wxCheckBox(this, ID_BYPLADDER_TBB, wxT("Bypass LPFS5 filter capacitor banks"), wxDefaultPosition, wxDefaultSize, 0);
-    chkR5_LPF_BYP_TBB->SetToolTip(wxT("This signal bypasses the LPF ladder of TBB and directly connects the output of current "
-                                      "amplifier to the null port of the real pole stage of TBB low pass filter"));
-
-    fgSizer58->Add(chkR5_LPF_BYP_TBB, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT, 0);
-
-    fgSizer58->Add(0, 0, 1, wxEXPAND, 5);
-
-    ID_STATICTEXT1 = new wxStaticText(this, wxID_ANY, wxT("Tx BB loopback"), wxDefaultPosition, wxDefaultSize, 0);
-    ID_STATICTEXT1->Wrap(-1);
-    fgSizer58->Add(ID_STATICTEXT1, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbLOOPB_TBB = new wxComboBox(this, ID_LOOPB_TBB, wxEmptyString, wxDefaultPosition, wxSize(197, -1), 0, nullptr, 0);
-    cmbLOOPB_TBB->SetToolTip(wxT(
-        "This controls which signal is connected to the loopback output pins. Note: when both the low-pass ladder and real pole "
-        "are powered down, the output of the active high-band biquad is routed to the loopb output"));
-
-    fgSizer58->Add(cmbLOOPB_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT5 = new wxStaticText(this, wxID_ANY, wxT("Enable Tx IQ analog input"), wxDefaultPosition, wxDefaultSize, 0);
-    ID_STATICTEXT5->Wrap(-1);
-    fgSizer58->Add(ID_STATICTEXT5, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbTSTIN_TBB = new wxComboBox(this, ID_TSTIN_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbTSTIN_TBB->SetToolTip(
-        wxT("This control selects where the input test signal (vinp/n_aux_bbq/i) is routed to as well as disabling the route."));
-
-    fgSizer58->Add(cmbTSTIN_TBB, 0, wxEXPAND, 0);
-
-    fgSizer214->Add(fgSizer58, 0, wxEXPAND, 5);
-
-    wxFlexGridSizer* fgSizer192;
-    fgSizer192 = new wxFlexGridSizer(0, 2, 0, 5);
-    fgSizer192->AddGrowableCol(1);
-    fgSizer192->SetFlexibleDirection(wxBOTH);
-    fgSizer192->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    ID_STATICTEXT2 = new wxStaticText(this, wxID_ANY, wxT("Frontend gain"), wxDefaultPosition, wxDefaultSize, 0);
-    ID_STATICTEXT2->Wrap(-1);
-    fgSizer192->Add(ID_STATICTEXT2, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbCG_IAMP_TBB =
-        new NumericSlider(this, ID_CG_IAMP_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 63, 0);
-    fgSizer192->Add(cmbCG_IAMP_TBB, 0, wxEXPAND, 5);
-
-    fgSizer214->Add(fgSizer192, 1, wxEXPAND, 5);
-
-    wxStaticBoxSizer* sbSizer141;
-    sbSizer141 = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("Reference bias current")), wxVERTICAL);
-
-    wxFlexGridSizer* fgSizer260;
-    fgSizer260 = new wxFlexGridSizer(0, 2, 0, 5);
-    fgSizer260->AddGrowableCol(1);
-    fgSizer260->SetFlexibleDirection(wxBOTH);
-    fgSizer260->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    ID_STATICTEXT3 = new wxStaticText(
-        sbSizer141->GetStaticBox(), wxID_ANY, wxT("IAMP main bias current sources"), wxDefaultPosition, wxDefaultSize, 0);
-    ID_STATICTEXT3->Wrap(-1);
-    fgSizer260->Add(ID_STATICTEXT3, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_IAMP_FRP_TBB = new NumericSlider(sbSizer141->GetStaticBox(),
-        ID_ICT_IAMP_FRP_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        31,
-        0);
-    fgSizer260->Add(cmbICT_IAMP_FRP_TBB, 0, wxEXPAND, 5);
-
-    ID_STATICTEXT4 = new wxStaticText(
-        sbSizer141->GetStaticBox(), wxID_ANY, wxT("IAMP cascade transistors gate voltage"), wxDefaultPosition, wxDefaultSize, 0);
-    ID_STATICTEXT4->Wrap(-1);
-    fgSizer260->Add(ID_STATICTEXT4, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_IAMP_GG_FRP_TBB = new NumericSlider(sbSizer141->GetStaticBox(),
-        ID_ICT_IAMP_GG_FRP_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        31,
-        0);
-    fgSizer260->Add(cmbICT_IAMP_GG_FRP_TBB, 0, wxEXPAND, 5);
-
-    sbSizer141->Add(fgSizer260, 1, wxEXPAND, 5);
-
-    fgSizer214->Add(sbSizer141, 1, wxEXPAND, 5);
-
-    fgSizer57->Add(fgSizer214, 1, wxEXPAND, 5);
-
-    wxStaticBoxSizer* sbSizerOpamp;
-    sbSizerOpamp = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("Operational amplifier")), wxVERTICAL);
-
-    wxFlexGridSizer* fgSizer60;
-    fgSizer60 = new wxFlexGridSizer(0, 2, 0, 5);
-    fgSizer60->AddGrowableCol(1);
-    fgSizer60->SetFlexibleDirection(wxBOTH);
-    fgSizer60->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    ID_STATICTEXT6 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Output stage bias current low band real pole filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT6->Wrap(-1);
-    fgSizer60->Add(ID_STATICTEXT6, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPFS5_F_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPFS5_F_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPFS5_F_TBB->SetToolTip(wxT("This controls the operational amplifier's output stage bias current of the low band real "
-                                       "pole filter of the transmitter's baseband"));
-
-    fgSizer60->Add(cmbICT_LPFS5_F_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT7 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Input stage bias current of low band real pole filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT7->Wrap(-14);
-    fgSizer60->Add(ID_STATICTEXT7, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPFS5_PT_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPFS5_PT_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPFS5_PT_TBB->SetToolTip(wxT("This controls the operational amplifier's input stage bias current of the low band real "
-                                        "pole filter of the transmitter's baseband"));
-
-    fgSizer60->Add(cmbICT_LPFS5_PT_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT8 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Input stage bias reference current of high band low pass filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT8->Wrap(-1);
-    fgSizer60->Add(ID_STATICTEXT8, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPF_H_PT_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPF_H_PT_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPF_H_PT_TBB->SetToolTip(wxT("This controls the operational amplifiers input stage bias reference current of the high "
-                                        "band low pass filter of the transmitter's baseband "));
-
-    fgSizer60->Add(cmbICT_LPF_H_PT_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT9 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Output stage bias reference current of high band low pass filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT9->Wrap(-1);
-    fgSizer60->Add(ID_STATICTEXT9, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPFH_F_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPFH_F_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPFH_F_TBB->SetToolTip(wxT("controls the operational amplifiers output stage bias reference current of the high band "
-                                      "low pass filter of the transmitter's baseband (LPFH_TBB)"));
-
-    fgSizer60->Add(cmbICT_LPFH_F_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT10 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Output stage bias reference of low band ladder filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT10->Wrap(-1);
-    fgSizer60->Add(ID_STATICTEXT10, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPFLAD_F_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPFLAD_F_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPFLAD_F_TBB->SetToolTip(wxT("This controls the operational amplifiers' output stages bias reference current of the low "
-                                        "band ladder filter of the transmitter's baseband"));
-
-    fgSizer60->Add(cmbICT_LPFLAD_F_TBB, 0, wxEXPAND, 0);
-
-    ID_STATICTEXT11 = new wxStaticText(sbSizerOpamp->GetStaticBox(),
-        wxID_ANY,
-        wxT("Input stage bias reference of low band ladder filter"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT11->Wrap(-1);
-    fgSizer60->Add(ID_STATICTEXT11, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbICT_LPFLAD_PT_TBB = new wxComboBox(
-        sbSizerOpamp->GetStaticBox(), ID_ICT_LPFLAD_PT_TBB, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
-    cmbICT_LPFLAD_PT_TBB->SetToolTip(wxT("This controls the operational amplifiers' input stages bias reference current of the low "
-                                         "band ladder filter of the transmitter's baseband"));
-
-    fgSizer60->Add(cmbICT_LPFLAD_PT_TBB, 0, wxEXPAND, 0);
-
-    sbSizerOpamp->Add(fgSizer60, 0, wxEXPAND, 0);
-
-    fgSizer57->Add(sbSizerOpamp, 0, wxEXPAND, 0);
-
-    wxStaticBoxSizer* sbSizerResistorBanks;
-    sbSizerResistorBanks = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("TxLPF resistor banks")), wxVERTICAL);
-
-    wxFlexGridSizer* fgSizer61;
-    fgSizer61 = new wxFlexGridSizer(0, 2, 0, 5);
-    fgSizer61->AddGrowableCol(1);
-    fgSizer61->SetFlexibleDirection(wxBOTH);
-    fgSizer61->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    ID_STATICTEXT12 = new wxStaticText(sbSizerResistorBanks->GetStaticBox(),
-        wxID_ANY,
-        wxT("LPFH equivalent resistance stage"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT12->Wrap(-1);
-    fgSizer61->Add(ID_STATICTEXT12, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbRCAL_LPFH_TBB = new NumericSlider(sbSizerResistorBanks->GetStaticBox(),
-        ID_RCAL_LPFH_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        255,
-        0);
-    fgSizer61->Add(cmbRCAL_LPFH_TBB, 0, wxEXPAND, 5);
-
-    ID_STATICTEXT13 = new wxStaticText(sbSizerResistorBanks->GetStaticBox(),
-        wxID_ANY,
-        wxT("LPFLAD equivalent resistance stage"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT13->Wrap(-1);
-    fgSizer61->Add(ID_STATICTEXT13, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbRCAL_LPFLAD_TBB = new NumericSlider(sbSizerResistorBanks->GetStaticBox(),
-        ID_RCAL_LPFLAD_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        255,
-        0);
-    fgSizer61->Add(cmbRCAL_LPFLAD_TBB, 0, wxEXPAND, 5);
-
-    ID_STATICTEXT15 = new wxStaticText(sbSizerResistorBanks->GetStaticBox(),
-        wxID_ANY,
-        wxT("LPFS5 equivalent resistance stage"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT15->Wrap(-1);
-    fgSizer61->Add(ID_STATICTEXT15, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbRCAL_LPFS5_TBB = new NumericSlider(sbSizerResistorBanks->GetStaticBox(),
-        ID_RCAL_LPFS5_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        255,
-        0);
-    fgSizer61->Add(cmbRCAL_LPFS5_TBB, 0, wxEXPAND, 5);
-
-    ID_STATICTEXT14 = new wxStaticText(sbSizerResistorBanks->GetStaticBox(),
-        wxID_ANY,
-        wxT("Common control signal for all TBB filters"),
-        wxDefaultPosition,
-        wxDefaultSize,
-        0);
-    ID_STATICTEXT14->Wrap(-1);
-    fgSizer61->Add(ID_STATICTEXT14, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-
-    cmbCCAL_LPFLAD_TBB = new NumericSlider(sbSizerResistorBanks->GetStaticBox(),
-        ID_CCAL_LPFLAD_TBB,
-        wxEmptyString,
-        wxDefaultPosition,
-        wxDefaultSize,
-        wxSP_ARROW_KEYS,
-        0,
-        31,
-        0);
-    fgSizer61->Add(cmbCCAL_LPFLAD_TBB, 0, wxEXPAND, 5);
-
-    sbSizerResistorBanks->Add(fgSizer61, 0, wxEXPAND, 0);
-
-    fgSizer57->Add(sbSizerResistorBanks, 0, flags, 0);
-
-    wxStaticBoxSizer* sbSizerRxFilters;
-    sbSizerRxFilters = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("Tx Filters")), wxVERTICAL);
-
-    wxFlexGridSizer* fgSizer245;
-    fgSizer245 = new wxFlexGridSizer(0, 4, 0, 0);
-    fgSizer245->SetFlexibleDirection(wxBOTH);
-    fgSizer245->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    lblFilterInputName = new wxStaticText(
-        sbSizerRxFilters->GetStaticBox(), wxID_ANY, wxT("RF bandwidth (MHz)"), wxDefaultPosition, wxDefaultSize, 0);
-    lblFilterInputName->Wrap(-1);
-    fgSizer245->Add(lblFilterInputName, 0, wxALIGN_CENTER_VERTICAL, 5);
-
-    txtFilterFrequency = new wxTextCtrl(sbSizerRxFilters->GetStaticBox(), wxID_ANY, wxT("56"), wxDefaultPosition, wxDefaultSize, 0);
-#ifdef __WXGTK__
-    if (!txtFilterFrequency->HasFlag(wxTE_MULTILINE))
-    {
-        txtFilterFrequency->SetMaxLength(10);
-    }
-#else
-    txtFilterFrequency->SetMaxLength(10);
-#endif
-    fgSizer245->Add(txtFilterFrequency, 0, 0, 5);
-
-    btnTuneFilter =
-        new wxButton(sbSizerRxFilters->GetStaticBox(), ID_BTN_TUNE_FILTER, wxT("TUNE"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer245->Add(btnTuneFilter, 0, wxEXPAND, 5);
-
-    btnTuneTxGain = new wxButton(sbSizerRxFilters->GetStaticBox(), wxID_ANY, wxT("Tune Gain"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer245->Add(btnTuneTxGain, 0, 0, 5);
-
-    sbSizerRxFilters->Add(fgSizer245, 1, wxEXPAND, 5);
-
-    fgSizer57->Add(sbSizerRxFilters, 1, wxEXPAND, 5);
-
-    SetSizer(fgSizer57);
-    Layout();
-    fgSizer57->Fit(this);
-
-    // Connect Events
-    chkPD_LPFH_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkPD_LPFIAMP_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkPD_LPFLAD_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkPD_LPFS5_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkEN_G_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkEN_DIR_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkBYPLADDER_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    chkR5_LPF_BYP_TBB->Connect(
-        wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbLOOPB_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbTSTIN_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbCG_IAMP_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_IAMP_FRP_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_IAMP_GG_FRP_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPFS5_F_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPFS5_PT_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPF_H_PT_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPFH_F_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPFLAD_F_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbICT_LPFLAD_PT_TBB->Connect(
-        wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbRCAL_LPFH_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbRCAL_LPFLAD_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbRCAL_LPFS5_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    cmbCCAL_LPFLAD_TBB->Connect(
-        wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(lms7002_pnlTBB_view::ParameterChangeHandler), nullptr, this);
-    btnTuneFilter->Connect(
-        wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::OnbtnTuneFilter), nullptr, this);
-    btnTuneTxGain->Connect(
-        wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms7002_pnlTBB_view::OnbtnTuneTxGain), nullptr, this);
-
-    wndId2Enum[chkBYPLADDER_TBB] = LMS7002MCSR::BYPLADDER_TBB;
-    wndId2Enum[cmbCCAL_LPFLAD_TBB] = LMS7002MCSR::CCAL_LPFLAD_TBB;
-    wndId2Enum[cmbCG_IAMP_TBB] = LMS7002MCSR::CG_IAMP_TBB;
-    wndId2Enum[chkEN_G_TBB] = LMS7002MCSR::EN_G_TBB;
-    wndId2Enum[cmbICT_IAMP_FRP_TBB] = LMS7002MCSR::ICT_IAMP_FRP_TBB;
-    wndId2Enum[cmbICT_IAMP_GG_FRP_TBB] = LMS7002MCSR::ICT_IAMP_GG_FRP_TBB;
-    wndId2Enum[cmbICT_LPFH_F_TBB] = LMS7002MCSR::ICT_LPFH_F_TBB;
-    wndId2Enum[cmbICT_LPFLAD_F_TBB] = LMS7002MCSR::ICT_LPFLAD_F_TBB;
-    wndId2Enum[cmbICT_LPFLAD_PT_TBB] = LMS7002MCSR::ICT_LPFLAD_PT_TBB;
-    wndId2Enum[cmbICT_LPFS5_F_TBB] = LMS7002MCSR::ICT_LPFS5_F_TBB;
-    wndId2Enum[cmbICT_LPFS5_PT_TBB] = LMS7002MCSR::ICT_LPFS5_PT_TBB;
-    wndId2Enum[cmbICT_LPF_H_PT_TBB] = LMS7002MCSR::ICT_LPF_H_PT_TBB;
-    wndId2Enum[cmbLOOPB_TBB] = LMS7002MCSR::LOOPB_TBB;
-    wndId2Enum[chkPD_LPFH_TBB] = LMS7002MCSR::PD_LPFH_TBB;
-    wndId2Enum[chkPD_LPFIAMP_TBB] = LMS7002MCSR::PD_LPFIAMP_TBB;
-    wndId2Enum[chkPD_LPFLAD_TBB] = LMS7002MCSR::PD_LPFLAD_TBB;
-    wndId2Enum[chkPD_LPFS5_TBB] = LMS7002MCSR::PD_LPFS5_TBB;
-    wndId2Enum[cmbRCAL_LPFH_TBB] = LMS7002MCSR::RCAL_LPFH_TBB;
-    wndId2Enum[cmbRCAL_LPFLAD_TBB] = LMS7002MCSR::RCAL_LPFLAD_TBB;
-    wndId2Enum[cmbRCAL_LPFS5_TBB] = LMS7002MCSR::RCAL_LPFS5_TBB;
-    wndId2Enum[cmbTSTIN_TBB] = LMS7002MCSR::TSTIN_TBB;
-    wndId2Enum[chkEN_DIR_TBB] = LMS7002MCSR::EN_DIR_TBB;
-    wndId2Enum[chkR5_LPF_BYP_TBB] = LMS7002MCSR::R5_LPF_BYP_TBB;
-
-    wxArrayString temp;
-    temp.clear();
-    for (int i = 0; i < 32; ++i)
-    {
-        temp.push_back(std::to_string(i));
-    }
-    cmbICT_LPFH_F_TBB->Set(temp);
-    cmbICT_LPFLAD_F_TBB->Set(temp);
-    cmbICT_LPFLAD_PT_TBB->Set(temp);
-    cmbICT_LPFS5_F_TBB->Set(temp);
-    cmbICT_LPFS5_PT_TBB->Set(temp);
-    cmbICT_LPF_H_PT_TBB->Set(temp);
-
-    temp.clear();
-    temp.push_back(_("Disabled"));
-    temp.push_back(_("DAC current output"));
-    temp.push_back(_("LPFLAD ladder output"));
-    temp.push_back(_("TBB output"));
-    temp.push_back(_("DAC current output (IQ swap)"));
-    temp.push_back(_("LPFLAD ladder output (IQ swap)"));
-    temp.push_back(_("TBB output (IQ swap)"));
-    cmbLOOPB_TBB->Set(temp);
-
-    temp.clear();
-    temp.push_back("Disabled");
-    temp.push_back("to High-band filter");
-    temp.push_back("to Low-band filter");
-    temp.push_back("to current amplifier");
-    cmbTSTIN_TBB->Set(temp);
-
-    LMS7002_WXGUI::UpdateTooltips(wndId2Enum, true);
-}
-
-void lms7002_pnlTBB_view::Initialize(LMS7002M* pControl)
-{
-    ILMS7002MTab::Initialize(pControl);
-    if (pControl == nullptr)
-        return;
-
-    uint16_t value = ReadParam(LMS7002MCSR::MASK);
-    chkR5_LPF_BYP_TBB->Enable(value);
-}
-
-void lms7002_pnlTBB_view::ParameterChangeHandler(wxSpinEvent& event)
-{
-    wxCommandEvent evt;
-    evt.SetInt(event.GetInt());
-    evt.SetId(event.GetId());
-    evt.SetEventObject(event.GetEventObject());
-    ParameterChangeHandler(evt);
-}
-
-void lms7002_pnlTBB_view::ParameterChangeHandler(wxCommandEvent& event)
-{
-    assert(lmsControl != nullptr);
-    LMS7002MCSR parameter;
-    try
-    {
-        parameter = wndId2Enum.at(reinterpret_cast<wxWindow*>(event.GetEventObject()));
-    } catch (std::exception& e)
-    {
-        lime::error("Control element(ID = "s + std::to_string(event.GetId()) + ") don't have assigned LMS parameter."s);
-        return;
-    }
-    WriteParam(parameter, event.GetInt());
+    wxFlexGridSizer* mainSizer = new wxFlexGridSizer(0, 2, 5, 5);
+
+    wxStaticBoxSizer* powerSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Power down controls");
+    wxWindow* powerBox = powerSizer->GetStaticBox();
+    AddCheckBox(powerBox, powerSizer, LMS7002MCSR::PD_LPFH_TBB, "LPFH_TBB biquad");
+    AddCheckBox(powerBox, powerSizer, LMS7002MCSR::PD_LPFIAMP_TBB, "LPFIAMP_TBB front-end current amp");
+    AddCheckBox(powerBox, powerSizer, LMS7002MCSR::PD_LPFLAD_TBB, "LPFLAD_TBB low pass ladder filter");
+    AddCheckBox(powerBox, powerSizer, LMS7002MCSR::PD_LPFS5_TBB, "LPFS5_TBB low pass real-pole filter");
+    AddCheckBox(powerBox, powerSizer, LMS7002MCSR::EN_G_TBB, "Enable TBB module");
+    wxStaticBoxSizer* directSizer = new wxStaticBoxSizer(wxHORIZONTAL, powerBox, "Direct control");
+    AddCheckBox(directSizer->GetStaticBox(), directSizer, LMS7002MCSR::EN_DIR_TBB, "Direct control of PDs and ENs");
+    powerSizer->Add(directSizer, 0, wxLEFT, 5);
+    mainSizer->Add(powerSizer, 0, wxEXPAND, 0);
+
+    wxFlexGridSizer* controlsSizer = new wxFlexGridSizer(0, 1, 5, 5);
+    controlsSizer->AddGrowableCol(0);
+    wxFlexGridSizer* controlsGrid = new wxFlexGridSizer(0, 2, 0, 5);
+    controlsGrid->AddGrowableCol(1);
+    AddCheckBox(this, controlsGrid, LMS7002MCSR::BYPLADDER_TBB, "Bypass LPF ladder of TBB");
+    controlsGrid->AddSpacer(0);
+    mMaskRevision1Controls.push_back(
+        AddCheckBox(this, controlsGrid, LMS7002MCSR::R5_LPF_BYP_TBB, "Bypass LPFS5 filter capacitor banks"));
+    controlsGrid->AddSpacer(0);
+    AddComboBox(this,
+        controlsGrid,
+        LMS7002MCSR::LOOPB_TBB,
+        MakeChoices({ "Disabled",
+            "DAC current output",
+            "LPFLAD ladder output",
+            "TBB output",
+            "DAC current output (IQ swap)",
+            "LPFLAD ladder output (IQ swap)",
+            "TBB output (IQ swap)" }),
+        "Tx BB loopback");
+    AddComboBox(this,
+        controlsGrid,
+        LMS7002MCSR::TSTIN_TBB,
+        MakeChoices({ "Disabled", "to High-band filter", "to Low-band filter", "to current amplifier" }),
+        "Enable Tx IQ analog input");
+    mDirectGainControls.push_back(AddSlider(this, controlsGrid, LMS7002MCSR::CG_IAMP_TBB, "Frontend gain"));
+    controlsSizer->Add(controlsGrid, 0, wxEXPAND, 5);
+
+    wxStaticBoxSizer* biasSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Reference bias current");
+    wxFlexGridSizer* biasGrid = new wxFlexGridSizer(0, 2, 0, 5);
+    biasGrid->AddGrowableCol(1);
+    AddSlider(biasSizer->GetStaticBox(), biasGrid, LMS7002MCSR::ICT_IAMP_FRP_TBB, "IAMP main bias current sources");
+    AddSlider(biasSizer->GetStaticBox(), biasGrid, LMS7002MCSR::ICT_IAMP_GG_FRP_TBB, "IAMP cascade transistors gate voltage");
+    biasSizer->Add(biasGrid, 1, wxEXPAND, 5);
+    controlsSizer->Add(biasSizer, 1, wxEXPAND, 5);
+    mainSizer->Add(controlsSizer, 1, wxEXPAND, 5);
+
+    struct {
+        LMS7002MCSR param;
+        const char* label;
+    } const opampControls[] = {
+        { LMS7002MCSR::ICT_LPFS5_F_TBB, "Output stage bias current low band real pole filter" },
+        { LMS7002MCSR::ICT_LPFS5_PT_TBB, "Input stage bias current of low band real pole filter" },
+        { LMS7002MCSR::ICT_LPF_H_PT_TBB, "Input stage bias reference current of high band low pass filter" },
+        { LMS7002MCSR::ICT_LPFH_F_TBB, "Output stage bias reference current of high band low pass filter" },
+        { LMS7002MCSR::ICT_LPFLAD_F_TBB, "Output stage bias reference of low band ladder filter" },
+        { LMS7002MCSR::ICT_LPFLAD_PT_TBB, "Input stage bias reference of low band ladder filter" },
+    };
+    wxStaticBoxSizer* opampSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Operational amplifier");
+    wxFlexGridSizer* opampGrid = new wxFlexGridSizer(0, 2, 0, 5);
+    opampGrid->AddGrowableCol(1);
+    for (const auto& control : opampControls)
+        AddComboBox(opampSizer->GetStaticBox(), opampGrid, control.param, NumberChoices(control.param), control.label);
+    opampSizer->Add(opampGrid, 0, wxEXPAND, 0);
+    mainSizer->Add(opampSizer, 0, wxEXPAND, 0);
+
+    wxStaticBoxSizer* resistorSizer = new wxStaticBoxSizer(wxVERTICAL, this, "TxLPF resistor banks");
+    wxWindow* resistorBox = resistorSizer->GetStaticBox();
+    wxFlexGridSizer* resistorGrid = new wxFlexGridSizer(0, 2, 0, 5);
+    resistorGrid->AddGrowableCol(1);
+    AddSlider(resistorBox, resistorGrid, LMS7002MCSR::RCAL_LPFH_TBB, "LPFH equivalent resistance stage");
+    AddSlider(resistorBox, resistorGrid, LMS7002MCSR::RCAL_LPFLAD_TBB, "LPFLAD equivalent resistance stage");
+    AddSlider(resistorBox, resistorGrid, LMS7002MCSR::RCAL_LPFS5_TBB, "LPFS5 equivalent resistance stage");
+    AddSlider(resistorBox, resistorGrid, LMS7002MCSR::CCAL_LPFLAD_TBB, "Common control signal for all TBB filters");
+    resistorSizer->Add(resistorGrid, 0, wxEXPAND, 0);
+    mainSizer->Add(resistorSizer, 0, wxALL, 0);
+
+    wxStaticBoxSizer* filterSizer = new wxStaticBoxSizer(wxHORIZONTAL, this, "Tx Filters");
+    wxWindow* filterBox = filterSizer->GetStaticBox();
+    AddLabel(filterBox, filterSizer, "RF bandwidth (MHz)");
+    txtBandwidthMHz = new wxTextCtrl(filterBox, wxID_ANY, "56");
+    txtBandwidthMHz->SetMaxLength(10);
+    filterSizer->Add(txtBandwidthMHz, 0, wxALL | wxALIGN_CENTER_VERTICAL, 1);
+    AddButton(filterBox, filterSizer, "TUNE", &lms7002_pnlTBB_view::OnTuneFilter);
+    AddButton(filterBox, filterSizer, "Tune Gain", &lms7002_pnlTBB_view::OnTuneTxGain);
+    mainSizer->Add(filterSizer, 1, wxEXPAND, 5);
+
+    SetSizerAndFit(mainSizer);
+    UpdateTooltips();
 }
 
 void lms7002_pnlTBB_view::UpdateGUI()
 {
-    LMS7002_WXGUI::UpdateControlsByMap(this, lmsControl, wndId2Enum, mChannel);
-    //check if B channel is enabled
-    uint16_t value;
-    if (mChannel & 1)
-    {
-        value = ReadParam(LMS7002MCSR::MIMO_SISO);
-        if (value != 0)
-            // shown after the update, the panel is frozen until then
-            CallAfter([] { wxMessageBox(_("MIMO channel B is disabled"), _("Warning")); });
-    }
-    value = ReadParam(LMS7002MCSR::TRX_GAIN_SRC);
-    cmbCG_IAMP_TBB->Enable(!value);
+    ILMS7002MTab::UpdateGUI();
+    if (chip)
+        WarnIfChannelBDisabled();
 }
 
-void lms7002_pnlTBB_view::OnbtnTuneFilter(wxCommandEvent& event)
+void lms7002_pnlTBB_view::OnTuneFilter(wxCommandEvent& event)
 {
-    double bandwidth_MHz;
-    txtFilterFrequency->GetValue().ToDouble(&bandwidth_MHz);
-    OpStatus status = lmsControl->SetTxLPF(bandwidth_MHz * 1e6, false);
-    if (status != OpStatus::Success)
-        wxMessageBox(wxString(_("Error setting Tx filter")));
+    double bandwidthMHz = 0;
+    txtBandwidthMHz->GetValue().ToDouble(&bandwidthMHz);
+    if (chip->SetTxLPF(bandwidthMHz * 1e6, false) != OpStatus::Success)
+        wxMessageBox(_("Error setting Tx filter"));
     UpdateGUI();
 }
 
-void lms7002_pnlTBB_view::OnbtnTuneTxGain(wxCommandEvent& event)
+void lms7002_pnlTBB_view::OnTuneTxGain(wxCommandEvent& event)
 {
-    double input1;
-    txtFilterFrequency->GetValue().ToDouble(&input1);
-    OpStatus status = lmsControl->CalibrateTxGain();
-    if (status != OpStatus::Success)
+    if (chip->CalibrateTxGain() != OpStatus::Success)
     {
-        wxMessageBox(wxString(_("Tx gain calibration failed")));
+        wxMessageBox(_("Tx gain calibration failed"));
         return;
     }
     UpdateGUI();

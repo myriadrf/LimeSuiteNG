@@ -1,70 +1,47 @@
 #ifndef __lms7002_mainPanel__
 #define __lms7002_mainPanel__
 
-#include <unordered_map>
-#include "ILMS7002MTab.h"
-#include <wx/notebook.h>
+#include <map>
+
 #include "ISOCPanel.h"
 
-namespace lime {
-class MCU_BD;
-class SDRDevice;
-} // namespace lime
-class lms7002_pnlMCU_BD_view;
-class lms7002_pnlR3_view;
-class SDRConfiguration_view;
-
+class ILMS7002MTab;
+class wxNotebook;
+class wxNotebookEvent;
 class wxRadioButton;
+class wxStaticText;
+
+namespace lime {
+class LMS7002M;
+}
 
 class lms7002_mainPanel : public ISOCPanel
 {
   public:
     static ISOCPanel* Create(wxWindow* parent, wxWindowID id);
 
-  protected:
-    // Handlers for mainPanel events.
-    void OnNewProject(wxCommandEvent& event);
-    void OnOpenProject(wxCommandEvent& event);
-    void OnSaveProject(wxCommandEvent& event);
-    void OnUploadAll(wxCommandEvent& event);
-    void OnDownloadAll(wxCommandEvent& event);
-    void OnReset(wxCommandEvent& event);
-    void OnRegistersTest(wxCommandEvent& event);
-    void Onnotebook_modulesPageChanged(wxNotebookEvent& event);
-    void OnResetChip(wxCommandEvent& event);
-    void OnReadTemperature(wxCommandEvent& event);
-    void OnEnableMIMOchecked(wxCommandEvent& event);
-
-    void OnChannelOrSOCChange(wxCommandEvent& event);
-
-    lime::LMS7002M* GetSelectedChip() const;
-
-  public:
     lms7002_mainPanel(wxWindow* parent,
         wxWindowID id = wxID_ANY,
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = wxTAB_TRAVERSAL);
-    ~lms7002_mainPanel();
     void UpdateVisiblePanel();
     void UpdateGUI() override;
     bool Initialize(lime::LMS7002M* socPtr);
     bool Initialize(void* socPtr) override;
 
-    std::unordered_map<wxWindowID, ILMS7002MTab*> mTabs;
-
   protected:
-    //lime::SDRDevice *sdrDevice;
-    lime::LMS7002M* soc;
+    void OnOpenProject(wxCommandEvent& event);
+    void OnSaveProject(wxCommandEvent& event);
+    void OnUploadAll(wxCommandEvent& event);
+    void OnDownloadAll(wxCommandEvent& event);
+    void OnResetChip(wxCommandEvent& event);
+    void OnReadTemperature(wxCommandEvent& event);
+    void OnChannelChange(wxCommandEvent& event);
+    void OnPageChanged(wxNotebookEvent& event);
 
-    enum {
-        ID_G_LNA_RFE = 2048,
-        ID_BTN_CH_A,
-        ID_BTN_CH_B,
-        ID_BTN_CHIP_TO_GUI,
-        ID_BTN_RESET_CHIP,
-        ID_TABS_NOTEBOOK,
-        ID_TAB_CALIBRATIONS,
+    enum TabId {
+        ID_TAB_CALIBRATIONS = 2048,
         ID_TAB_RFE,
         ID_TAB_RBB,
         ID_TAB_TRF,
@@ -86,17 +63,11 @@ class lms7002_mainPanel : public ISOCPanel
         ID_TAB_R3
     };
 
-    wxButton* btnOpen;
-    wxButton* btnSave;
-    wxChoice* cmbLmsDevice;
+    lime::LMS7002M* chip;
+    std::map<wxWindowID, ILMS7002MTab*> mTabs;
     wxRadioButton* rbChannelA;
     wxRadioButton* rbChannelB;
-    wxCheckBox* chkEnableMIMO;
-    wxButton* btnDownloadAll;
-    wxButton* btnUploadAll;
-    wxButton* btnResetChip;
     wxStaticText* txtTemperature;
-    wxButton* btnReadTemperature;
     wxNotebook* tabsNotebook;
 };
 
