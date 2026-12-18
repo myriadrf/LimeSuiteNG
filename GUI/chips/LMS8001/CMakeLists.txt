@@ -9,5 +9,4 @@ target_sources(
         lms8001_pnlHLMIX_view.cpp
         lms8001_pnlPLLConfig_view.cpp
         lms8001_pnlPLLProfiles_view.cpp
-        lms8001_gui_utilities.cpp
         dlgTempCalibrate.cpp)

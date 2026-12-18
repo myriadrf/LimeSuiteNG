@@ -1,37 +1,31 @@
 #ifndef __LMS8dlgTempCalibrate__
 #define __LMS8dlgTempCalibrate__
 
+#include <wx/dialog.h>
+
+class wxStaticText;
+class wxTextCtrl;
+
 namespace lime {
 class LMS8001;
 }
 
+/// @brief Calibrates the LMS8001 temperature sensor offset from a sensor code read at a known temperature
 class lms8_dlgTempCalibrate : public wxDialog
 {
   public:
-    lms8_dlgTempCalibrate(wxWindow* parent,
-        wxWindowID id = wxID_ANY,
-        const wxString& title = wxEmptyString,
-        const wxPoint& pos = wxDefaultPosition,
-        const wxSize& size = wxDefaultSize,
-        long styles = 0);
-    virtual ~lms8_dlgTempCalibrate();
-
-    void Initialize(lime::LMS8001* pControl);
-
-    void OnClick_btnCalibrate(wxCommandEvent& event);
-    void OnClick_btnReset(wxCommandEvent& event);
+    lms8_dlgTempCalibrate(wxWindow* parent, lime::LMS8001* chip);
 
   protected:
-    wxStaticText* m_staticText6;
-    wxTextCtrl* txtValue;
-    wxStaticText* m_staticText8;
-    wxTextCtrl* txtTemperature;
-    wxStaticText* m_staticText10;
-    wxStaticText* sttxtT0;
-    wxButton* btnCalibrate;
-    wxButton* btnReset;
+    void OnCalibrate(wxCommandEvent& event);
+    void OnReset(wxCommandEvent& event);
+    void UpdateOffset();
 
-    lime::LMS8001* lmsControl;
+    wxTextCtrl* txtCode;
+    wxTextCtrl* txtTemperature;
+    wxStaticText* txtOffset;
+
+    lime::LMS8001* chip;
 };
 
-#endif // __dlgTempCalibrate__
+#endif // __LMS8dlgTempCalibrate__

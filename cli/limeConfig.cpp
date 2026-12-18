@@ -394,7 +394,7 @@ int main(int argc, char** argv)
                     throw std::runtime_error("failed to get internal chip "s + std::to_string(moduleId));
                 if (!lms8Filepath.empty() && lms8->LoadConfig(lms8Filepath) != OpStatus::Success)
                     throw std::runtime_error("error loading file: "s + lms8Filepath);
-                if (lms8->SmartTune(args::get(txloFlag), 300e3, 50, 2, 0, 0) != OpStatus::Success)
+                if (lms8->SmartTune(args::get(txloFlag), 300e3, 50, 2, false, 0) != OpStatus::Success)
                     throw std::runtime_error("LMS8001 smart tune failed"s);
             }
             if (!lms8ini || !configFilepath.empty())

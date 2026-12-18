@@ -13,7 +13,7 @@ struct LMS8Parameter {
     uint16_t defaultValue;
     const char* name;
     const char* tooltip;
-    inline bool operator==(const LMS8Parameter& obj)
+    inline bool operator==(const LMS8Parameter& obj) const
     {
         if (address == obj.address && msb == obj.msb && lsb == obj.lsb)
             return true;
@@ -257,10 +257,10 @@ static const struct LMS8Parameter RDIV_DIG_CORE = {
     0x001F, 7, 0, 101, "RDIV_DIG_CORE", "Controls the output voltage - LDO DIG CORE"
 };
 
-static const struct LMS8Parameter CHx_MIXB_ICT = {
+static const struct LMS8Parameter CHx_MIXA_ICT = {
     0x1000, 9, 5, 16, "CHx_MIXA_ICT", "Controls the bias current of polarization circuit for MIXA"
 };
-static const struct LMS8Parameter CHx_MIXA_ICT = {
+static const struct LMS8Parameter CHx_MIXB_ICT = {
     0x1000, 4, 0, 16, "CHx_MIXB_ICT", "Controls the bias current of polarization circuit for MIXB"
 };
 
@@ -392,7 +392,7 @@ static const struct LMS8Parameter CHx_PA_R50_EN_RB = {
     0x101D, 7, 7, 1, "CHx_PA_R50_EN_RB", "Controls the switch in series with 50 Ohm resistor to ground at HFPAD input - Readback"
 };
 static const struct LMS8Parameter CHx_PA_BYPASS_RB = {
-    0x101D, 6, 6, 0, "CHx_PA_BYPASS3_RB", "Controls the HFPAD bypass switches - Readback"
+    0x101D, 6, 6, 0, "CHx_PA_BYPASS_RB", "Controls the HFPAD bypass switches - Readback"
 };
 static const struct LMS8Parameter CHx_PA_PD_RB = { 0x101D, 5, 5, 1, "CHx_PA_PD_RB", "Power down for HFPAD - Readback" };
 static const struct LMS8Parameter CHx_MIXB_LOBUFF_PD_RB = {

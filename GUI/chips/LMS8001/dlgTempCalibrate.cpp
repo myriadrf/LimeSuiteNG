@@ -1,109 +1,68 @@
 #include "dlgTempCalibrate.h"
 
+#include <wx/button.h>
+#include <wx/msgdlg.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+
 #include "chips/LMS8001/LMS8001.h"
 
-lms8_dlgTempCalibrate::lms8_dlgTempCalibrate(
-    wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
-    : wxDialog(parent, id, title, pos, size, style)
+lms8_dlgTempCalibrate::lms8_dlgTempCalibrate(wxWindow* parent, lime::LMS8001* chip)
+    : wxDialog(parent, wxID_ANY, "Temp. Calibrate")
+    , chip(chip)
 {
-    this->SetSizeHints(wxDefaultSize, wxDefaultSize);
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-    wxFlexGridSizer* fgSizer12;
-    fgSizer12 = new wxFlexGridSizer(0, 1, 0, 0);
-    fgSizer12->SetFlexibleDirection(wxBOTH);
-    fgSizer12->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
+    wxFlexGridSizer* valuesSizer = new wxFlexGridSizer(0, 2, 0, 0);
+    valuesSizer->AddGrowableCol(1);
+    auto addLabel = [&](const wxString& text) { valuesSizer->Add(new wxStaticText(this, wxID_ANY, text), 0, wxALL, 4); };
 
-    wxFlexGridSizer* fgSizer8;
-    fgSizer8 = new wxFlexGridSizer(0, 2, 0, 0);
-    fgSizer8->AddGrowableCol(1);
-    fgSizer8->SetFlexibleDirection(wxBOTH);
-    fgSizer8->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
+    addLabel("Value:");
+    txtCode = new wxTextCtrl(this, wxID_ANY, "113");
+    valuesSizer->Add(txtCode, 0, wxALL, 0);
+    addLabel(wxT("Temperature  [°C]:"));
+    txtTemperature = new wxTextCtrl(this, wxID_ANY, "25.5");
+    valuesSizer->Add(txtTemperature, 0, wxALL, 0);
+    addLabel("Coeff. T0:");
+    txtOffset = new wxStaticText(this, wxID_ANY, "?");
+    valuesSizer->Add(txtOffset, 0, wxALL, 4);
+    mainSizer->Add(valuesSizer, 1, wxEXPAND);
 
-    m_staticText6 = new wxStaticText(this, wxID_ANY, wxT("Value:"), wxDefaultPosition, wxDefaultSize, 0);
-    m_staticText6->Wrap(-1);
-    fgSizer8->Add(m_staticText6, 0, wxALL, 4);
+    wxBoxSizer* buttonSizer = new wxBoxSizer(wxHORIZONTAL);
+    wxButton* btnCalibrate = new wxButton(this, wxID_ANY, "Calibrate");
+    btnCalibrate->Bind(wxEVT_BUTTON, &lms8_dlgTempCalibrate::OnCalibrate, this);
+    buttonSizer->Add(btnCalibrate, 0, wxALL, 5);
+    wxButton* btnReset = new wxButton(this, wxID_ANY, "Reset");
+    btnReset->Bind(wxEVT_BUTTON, &lms8_dlgTempCalibrate::OnReset, this);
+    buttonSizer->Add(btnReset, 0, wxALL, 5);
+    mainSizer->Add(buttonSizer, 0, wxALIGN_CENTER_HORIZONTAL);
 
-    txtValue = new wxTextCtrl(this, wxID_ANY, wxT("113"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer8->Add(txtValue, 0, wxALL, 0);
-
-    m_staticText8 = new wxStaticText(this, wxID_ANY, wxT("Temperature  [°C]:"), wxDefaultPosition, wxDefaultSize, 0);
-    m_staticText8->Wrap(-1);
-    fgSizer8->Add(m_staticText8, 0, wxALL, 4);
-
-    txtTemperature = new wxTextCtrl(this, wxID_ANY, wxT("25.5"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer8->Add(txtTemperature, 0, wxALL, 0);
-
-    m_staticText10 = new wxStaticText(this, wxID_ANY, wxT("Coeff. T0:"), wxDefaultPosition, wxDefaultSize, 0);
-    m_staticText10->Wrap(-1);
-    fgSizer8->Add(m_staticText10, 0, wxALL, 5);
-
-    sttxtT0 = new wxStaticText(this, wxID_ANY, wxT("?"), wxDefaultPosition, wxDefaultSize, 0);
-    sttxtT0->Wrap(-1);
-    fgSizer8->Add(sttxtT0, 0, wxALL, 5);
-
-    fgSizer12->Add(fgSizer8, 1, wxEXPAND, 5);
-
-    wxFlexGridSizer* fgSizer38;
-    fgSizer38 = new wxFlexGridSizer(0, 3, 0, 0);
-    fgSizer38->SetFlexibleDirection(wxBOTH);
-    fgSizer38->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
-
-    btnCalibrate = new wxButton(this, wxID_ANY, wxT("Calibrate"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer38->Add(btnCalibrate, 0, wxALL, 5);
-
-    btnReset = new wxButton(this, wxID_ANY, wxT("Reset"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer38->Add(btnReset, 0, wxALL, 5);
-
-    fgSizer12->Add(fgSizer38, 1, wxALIGN_CENTER_HORIZONTAL, 5);
-
-    this->SetSizer(fgSizer12);
-    this->Layout();
-    fgSizer12->Fit(this);
-
-    this->Centre(wxBOTH);
-
-    // Connect Events
-    btnCalibrate->Connect(
-        wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms8_dlgTempCalibrate::OnClick_btnCalibrate), NULL, this);
-    btnReset->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms8_dlgTempCalibrate::OnClick_btnReset), NULL, this);
+    SetSizerAndFit(mainSizer);
+    Centre(wxBOTH);
+    UpdateOffset();
 }
 
-lms8_dlgTempCalibrate::~lms8_dlgTempCalibrate()
+void lms8_dlgTempCalibrate::UpdateOffset()
 {
-    // Disconnect Events
-    btnCalibrate->Disconnect(
-        wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms8_dlgTempCalibrate::OnClick_btnCalibrate), NULL, this);
-    btnReset->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(lms8_dlgTempCalibrate::OnClick_btnReset), NULL, this);
+    txtOffset->SetLabel(wxString::Format("%.2f", chip->GetTemperatureSensorOffset()));
 }
 
-void lms8_dlgTempCalibrate::Initialize(lime::LMS8001* pControl)
-{
-    lmsControl = pControl;
-
-    double tempSens_T0 = lmsControl->tempSens_T0;
-    sttxtT0->SetLabel(wxString::Format(_("%.2f"), tempSens_T0));
-}
-
-void lms8_dlgTempCalibrate::OnClick_btnCalibrate(wxCommandEvent& event)
+void lms8_dlgTempCalibrate::OnCalibrate(wxCommandEvent& event)
 {
     double code;
-    txtValue->GetValue().ToDouble(&code);
     double temperature;
-    txtTemperature->GetValue().ToDouble(&temperature);
-
-    double tempSens_T1 = TEMPSENS_T1;
-    double tempSens_T2 = TEMPSENS_T2;
-    double tempSens_T0;
-
-    tempSens_T0 = temperature - tempSens_T1 * code - tempSens_T2 * pow(code, 2);
-
-    lmsControl->tempSens_T0 = tempSens_T0;
-    sttxtT0->SetLabel(wxString::Format(_("%.2f"), tempSens_T0));
+    if (!txtCode->GetValue().ToDouble(&code) || !txtTemperature->GetValue().ToDouble(&temperature))
+    {
+        wxMessageBox("Value and temperature should be numbers", "Error");
+        return;
+    }
+    chip->CalibrateTemperatureSensor(code, temperature);
+    UpdateOffset();
 }
 
-void lms8_dlgTempCalibrate::OnClick_btnReset(wxCommandEvent& event)
+void lms8_dlgTempCalibrate::OnReset(wxCommandEvent& event)
 {
-    double tempSens_T0 = TEMPSENS_T0;
-    lmsControl->tempSens_T0 = tempSens_T0;
-    sttxtT0->SetLabel(wxString::Format(_("%.2f"), tempSens_T0));
+    chip->ResetTemperatureSensorCalibration();
+    UpdateOffset();
 }

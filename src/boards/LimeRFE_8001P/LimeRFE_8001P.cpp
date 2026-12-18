@@ -343,7 +343,7 @@ LimeRFE_8001P::LimeRFE_8001P(std::shared_ptr<ILimeRFE_Comms> comms, double lms80
     {
         mLMS8001_SPI.at(ch) = std::make_shared<LimeRFE_8001P_LMS8001_SPI>(*this, mComms, ch);
         mLMS8001.at(ch) = std::make_unique<LMS8001>(mLMS8001_SPI.at(ch));
-        mLMS8001.at(ch)->mRefClk_MHz = lms8001RefClk_MHz;
+        mLMS8001.at(ch)->SetReferenceClock_MHz(lms8001RefClk_MHz);
     }
     mADF4002_SPI = std::make_shared<LimeRFE_8001P_ADF4002_SPI>(mComms);
     mADF4002 = std::make_unique<ADF4002>();
