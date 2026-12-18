@@ -17,6 +17,9 @@ void __loadLimeSDR_Micro();
 void __loadDeviceFactoryLitePCIe();
 void __loadDeviceFactoryLA9310();
 void __loadDeviceFactoryPCIe_shiva();
+void __loadLimeRFE();
+void __loadLimeRFE_8001P();
+void __loadDeviceFactoryLimeRFESerial();
 
 void __loadBoardSupport()
 {
@@ -37,4 +40,9 @@ void __loadBoardSupport()
     __loadDeviceFactoryLitePCIe();
     __loadDeviceFactoryLA9310();
 #endif
+
+    // LimeRFE family boards on USB serial ports, by their USB IDs, and other serial ports by probing
+    __loadLimeRFE();
+    __loadLimeRFE_8001P();
+    __loadDeviceFactoryLimeRFESerial();
 }

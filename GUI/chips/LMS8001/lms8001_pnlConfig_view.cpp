@@ -199,7 +199,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
 
     sbSizer21->Add(fgSizer24, 0, wxEXPAND, 0);
 
-    sbSizer20->Add(sbSizer21, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    sbSizer20->Add(sbSizer21, 0, wxALL | wxEXPAND, 0);
 
     wxStaticBoxSizer* sbSizer2111;
     sbSizer2111 = new wxStaticBoxSizer(new wxStaticBox(ID_PANEL_CONFIG, wxID_ANY, wxT("Value IN")), wxVERTICAL);
@@ -409,7 +409,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
         1,
         wxRA_SPECIFY_COLS);
     rgrSPI_SDIO_DS->SetSelection(0);
-    fgSizer69->Add(rgrSPI_SDIO_DS, 1, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    fgSizer69->Add(rgrSPI_SDIO_DS, 1, wxALL | wxEXPAND, 0);
 
     wxString rgrSPI_SDO_DSChoices[] = { wxT("4 mA"), wxT("8 mA") };
     int rgrSPI_SDO_DSNChoices = sizeof(rgrSPI_SDO_DSChoices) / sizeof(wxString);
@@ -423,7 +423,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
         1,
         wxRA_SPECIFY_COLS);
     rgrSPI_SDO_DS->SetSelection(0);
-    fgSizer69->Add(rgrSPI_SDO_DS, 1, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    fgSizer69->Add(rgrSPI_SDO_DS, 1, wxALL | wxEXPAND, 0);
 
     sbSizer7->Add(fgSizer69, 1, wxEXPAND, 5);
 
@@ -444,23 +444,23 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
 
     chkSPI_SDIO_PE = new wxCheckBox(ID_PANEL_CONFIG, ID_SPI_SDIO_PE, wxT("SDIO pad"), wxDefaultPosition, wxDefaultSize, 0);
     chkSPI_SDIO_PE->SetValue(true);
-    fgSizer691->Add(chkSPI_SDIO_PE, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    fgSizer691->Add(chkSPI_SDIO_PE, 0, wxALL | wxEXPAND, 0);
 
     chkSPI_SDO_PE = new wxCheckBox(ID_PANEL_CONFIG, ID_SPI_SDO_PE, wxT("SDO pad"), wxDefaultPosition, wxDefaultSize, 0);
     chkSPI_SDO_PE->SetValue(true);
-    fgSizer691->Add(chkSPI_SDO_PE, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    fgSizer691->Add(chkSPI_SDO_PE, 0, wxALL | wxEXPAND, 0);
 
     chkSPI_SCLK_PE = new wxCheckBox(ID_PANEL_CONFIG, ID_SPI_SDO_PE, wxT("SCLK pad"), wxDefaultPosition, wxDefaultSize, 0);
     chkSPI_SCLK_PE->SetValue(true);
-    fgSizer691->Add(chkSPI_SCLK_PE, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    fgSizer691->Add(chkSPI_SCLK_PE, 0, wxALL | wxEXPAND, 0);
 
     chkSPI_SEN_PE = new wxCheckBox(ID_PANEL_CONFIG, ID_SPI_SEN_PE, wxT("SEN pad"), wxDefaultPosition, wxDefaultSize, 0);
     chkSPI_SEN_PE->SetValue(true);
     fgSizer691->Add(chkSPI_SEN_PE, 0, wxALL, 0);
 
-    sbSizerEngagePullUp->Add(fgSizer691, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL | wxEXPAND, 0);
+    sbSizerEngagePullUp->Add(fgSizer691, 0, wxALL | wxEXPAND, 0);
 
-    fgSizer144->Add(sbSizerEngagePullUp, 0, wxALIGN_LEFT | wxALIGN_TOP | wxEXPAND, 5);
+    fgSizer144->Add(sbSizerEngagePullUp, 0, wxEXPAND, 5);
 
     wxFlexGridSizer* fgSizer692;
     fgSizer692 = new wxFlexGridSizer(0, 0, 0, 0);
@@ -480,7 +480,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
         2,
         wxRA_SPECIFY_COLS);
     rgrSPIMODE->SetSelection(1);
-    fgSizer692->Add(rgrSPIMODE, 0, wxALIGN_LEFT | wxEXPAND, 0);
+    fgSizer692->Add(rgrSPIMODE, 0, wxEXPAND, 0);
 
     fgSizer144->Add(fgSizer692, 0, wxEXPAND, 0);
 
@@ -511,7 +511,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
     chkTEMP_START_CONV = new wxCheckBox(ID_PANEL_CONFIG, ID_TEMP_START_CONV, wxT("Start"), wxDefaultPosition, wxDefaultSize, 0);
     fgSizer26->Add(chkTEMP_START_CONV, 0, wxALL, 0);
 
-    sbSizer29->Add(fgSizer26, 1, wxALIGN_TOP | wxEXPAND, 5);
+    sbSizer29->Add(fgSizer26, 1, wxEXPAND, 5);
 
     sbSizer28->Add(sbSizer29, 0, wxEXPAND, 5);
 
@@ -604,7 +604,7 @@ lms8001_pnlConfig_view::lms8001_pnlConfig_view(wxWindow* parent, wxWindowID id, 
     fgSizer22->Fit(ID_PANEL_CONFIG);
     ID_NOTEBOOK_CONFIG->AddPage(ID_PANEL_CONFIG, wxT("Config"), false);
 
-    fgSizer68->Add(ID_NOTEBOOK_CONFIG, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
+    fgSizer68->Add(ID_NOTEBOOK_CONFIG, 1, wxEXPAND, 5);
 
     this->SetSizer(fgSizer68);
     this->Layout();

@@ -47,7 +47,7 @@ lms8001_pnlLDO_view::lms8001_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
     sbSizer481 = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("LOBUF")), wxVERTICAL);
 
     chkEN_LDO_LOBUFA = new wxCheckBox(this, ID_EN_LDO_LOBUFA, wxT("EN_LDO_LOBUFA"), wxDefaultPosition, wxDefaultSize, 0);
-    sbSizer481->Add(chkEN_LDO_LOBUFA, 0, wxALL | wxEXPAND | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
+    sbSizer481->Add(chkEN_LDO_LOBUFA, 0, wxALL | wxEXPAND, 0);
 
     chkEN_LDO_LOBUFB = new wxCheckBox(this, ID_EN_LDO_LOBUFB, wxT("EN_LDO_LOBUFB"), wxDefaultPosition, wxDefaultSize, 0);
     sbSizer481->Add(chkEN_LDO_LOBUFB, 0, wxALL, 0);
@@ -64,7 +64,7 @@ lms8001_pnlLDO_view::lms8001_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
     sbSizer4811 = new wxStaticBoxSizer(new wxStaticBox(this, wxID_ANY, wxT("LNA")), wxVERTICAL);
 
     chkEN_LDO_HFLNAA = new wxCheckBox(this, ID_EN_LDO_HFLNAA, wxT("EN_LDO_HFLNAA"), wxDefaultPosition, wxDefaultSize, 0);
-    sbSizer4811->Add(chkEN_LDO_HFLNAA, 0, wxALL | wxEXPAND | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
+    sbSizer4811->Add(chkEN_LDO_HFLNAA, 0, wxALL | wxEXPAND, 0);
 
     chkEN_LDO_HFLNAB = new wxCheckBox(this, ID_EN_LDO_HFLNAB, wxT("EN_LDO_HFLNAB"), wxDefaultPosition, wxDefaultSize, 0);
     sbSizer4811->Add(chkEN_LDO_HFLNAB, 0, wxALL, 0);
@@ -320,7 +320,7 @@ lms8001_pnlLDO_view::lms8001_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
 
     chkPD_CALIB_COMP = new wxCheckBox(this, ID_PD_CALIB_COMP, wxT("PD_CALIB_COMP"), wxDefaultPosition, wxDefaultSize, 0);
     chkPD_CALIB_COMP->SetValue(true);
-    sbSizer48->Add(chkPD_CALIB_COMP, 0, wxALL | wxEXPAND | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
+    sbSizer48->Add(chkPD_CALIB_COMP, 0, wxALL | wxEXPAND, 0);
 
     chkRP_CALIB_COMP = new wxCheckBox(this, ID_PD_CALIB_COMP, wxT("RP_CALIB_COMP"), wxDefaultPosition, wxDefaultSize, 0);
     sbSizer48->Add(chkRP_CALIB_COMP, 0, wxALL, 0);
@@ -333,7 +333,7 @@ lms8001_pnlLDO_view::lms8001_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
         new wxSpinCtrl(this, ID_RP_CALIB_BIAS, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 31, 16);
     sbSizer48->Add(cmbRP_CALIB_BIAS, 0, wxALL, 0);
 
-    fgSizer34->Add(sbSizer48, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
+    fgSizer34->Add(sbSizer48, 1, wxEXPAND, 5);
 
     fgSizer69->Add(fgSizer34, 1, wxEXPAND, 5);
 

@@ -53,11 +53,11 @@ lms8001_mainPanel::lms8001_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
 
     btnOpen = new wxButton(this, wxID_ANY, wxT("Open"), wxDefaultPosition, wxSize(-1, -1), 0);
     btnOpen->SetDefault();
-    fgSizer299->Add(btnOpen, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 0);
+    fgSizer299->Add(btnOpen, 1, wxEXPAND, 0);
 
     btnSave = new wxButton(this, wxID_ANY, wxT("Save"), wxDefaultPosition, wxSize(-1, -1), 0);
     btnSave->SetDefault();
-    fgSizer299->Add(btnSave, 1, wxEXPAND | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 0);
+    fgSizer299->Add(btnSave, 1, wxEXPAND, 0);
 
     wxString rgrChannelChoices[] = { wxT("A"), wxT("B"), wxT("C"), wxT("D") };
     int rgrChannelNChoices = sizeof(rgrChannelChoices) / sizeof(wxString);
@@ -76,18 +76,18 @@ lms8001_mainPanel::lms8001_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
     fgSizer299->Add(rgrChannel, 0, wxALIGN_CENTER | wxALL, 0);
 
     btnResetChip = new wxButton(this, ID_BTN_RESET_CHIP, wxT("Reset"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer299->Add(btnResetChip, 0, wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL | wxEXPAND, 0);
+    fgSizer299->Add(btnResetChip, 0, wxEXPAND, 0);
 
     btnDownloadAll = new wxButton(this, ID_BTN_CHIP_TO_GUI, wxT("Chip-->GUI"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer299->Add(btnDownloadAll, 0, wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL | wxEXPAND, 0);
+    fgSizer299->Add(btnDownloadAll, 0, wxEXPAND, 0);
 
     btnUploadAll = new wxButton(this, wxID_ANY, wxT("GUI-->Chip"), wxDefaultPosition, wxDefaultSize, 0);
-    fgSizer299->Add(btnUploadAll, 0, wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL | wxEXPAND, 0);
+    fgSizer299->Add(btnUploadAll, 0, wxEXPAND, 0);
 
     btnUploadPanel = new wxButton(this, ID_BTN_UPLOAD_PANEL, wxT("Reload Panel"), wxDefaultPosition, wxDefaultSize, 0);
     fgSizer299->Add(btnUploadPanel, 0, wxALL | wxEXPAND, 0);
 
-    fgSizer298->Add(fgSizer299, 1, wxEXPAND | wxALIGN_LEFT | wxALIGN_TOP | wxBOTTOM, 5);
+    fgSizer298->Add(fgSizer299, 1, wxEXPAND | wxBOTTOM, 5);
 
     tabsNotebook = new wxNotebook(this, ID_TABS_NOTEBOOK, wxDefaultPosition, wxDefaultSize, 0);
     mTabChipConfig =
@@ -106,7 +106,7 @@ lms8001_mainPanel::lms8001_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
         new lms8001_pnlPLLProfiles_view(tabsNotebook, ID_TAB_PLLPROFILES, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     tabsNotebook->AddPage(mTabPLLProfiles, wxT("PLL Profiles"), false);
 
-    fgSizer298->Add(tabsNotebook, 1, wxALIGN_LEFT | wxALIGN_TOP | wxEXPAND, 0);
+    fgSizer298->Add(tabsNotebook, 1, wxEXPAND, 0);
 
     this->SetSizer(fgSizer298);
     this->Layout();

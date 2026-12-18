@@ -9,7 +9,9 @@ target_sources(
         pnluLimeSDR.cpp
         pnlLimeSDR.cpp
         pnlGPIO_Interface.cpp
-        pnlsSDR.cpp)
+        pnlsSDR.cpp
+        LimeRFE_8001P_wxgui.cpp
+        LimeRFE_wxgui.cpp)
 
 if(UNIX)
     target_sources(

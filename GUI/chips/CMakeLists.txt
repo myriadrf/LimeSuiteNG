@@ -6,6 +6,7 @@ add_subdirectory(Si5351C)
 add_subdirectory(TrimDAC)
 add_subdirectory(LMS7002M)
 add_subdirectory(LMS8001)
+add_subdirectory(SC1905)
 
 if(UNIX AND NOT APPLE)
     add_subdirectory(LA9310)

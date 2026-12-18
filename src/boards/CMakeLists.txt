@@ -14,6 +14,9 @@ target_sources(
         OEMData.cpp
         CustomParameterTrimDAC.cpp)
 
+add_subdirectory(LimeRFE)
+add_subdirectory(LimeRFE_8001P)
+
 if(LIMESUITENG_PCIE)
     target_sources(
         limesuiteng

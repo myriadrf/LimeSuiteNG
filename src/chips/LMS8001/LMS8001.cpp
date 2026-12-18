@@ -220,6 +220,24 @@ OpStatus LMS8001::SetDefaults(MemorySection module)
     return status;
 }
 
+OpStatus LMS8001::SPI_write(uint16_t address, uint16_t data)
+{
+    return SPI_write_batch(&address, &data, 1);
+}
+
+uint16_t LMS8001::SPI_read(uint16_t address, bool fromChip, OpStatus* status)
+{
+    uint16_t data = 0;
+    OpStatus result = OpStatus::Success;
+    if (fromChip)
+        result = SPI_read_batch(&address, &data, 1);
+    else
+        data = mRegistersMap->GetValue(address);
+    if (status)
+        *status = result;
+    return data;
+}
+
 OpStatus LMS8001::SPI_write_batch(const uint16_t* spiAddr, const uint16_t* spiData, uint16_t cnt)
 {
     std::vector<uint32_t> data;
