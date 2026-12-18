@@ -55,7 +55,7 @@ static const char* const get_lna_name(uint16_t value)
 static const char* rssi_to_string(uint32_t rssi)
 {
     static char rssi_string[64];
-    snprintf(rssi_string, sizeof(rssi_string), "(RSSI: 0x%05X)", rssi);
+    snprintf(rssi_string, sizeof(rssi_string), "(RSSI: 0x%05X)", (unsigned int)rssi);
     return rssi_string;
 }
 

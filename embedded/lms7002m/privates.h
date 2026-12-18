@@ -30,7 +30,22 @@ void FORMAT_ATTR(printf, 3, 4) lms7002m_log(struct lms7002m_context* context, li
         } while (0)
 
 #else
-    #define LMS7002M_LOG(context, lime_LogLevel, format, ...)
+// Logging compiled out: the call stays in dead code, so its arguments count as used (and FORMAT_ATTR checks the format),
+// but they are never evaluated.
+static inline void FORMAT_ATTR(printf, 3, 4)
+    lms7002m_log_disabled(struct lms7002m_context* context, lime_LogLevel level, const char* format, ...)
+{
+    (void)context;
+    (void)level;
+    (void)format;
+}
+
+    #define LMS7002M_LOG(context, lime_LogLevel, format, ...) \
+        do \
+        { \
+            if (0) \
+                lms7002m_log_disabled(context, lime_LogLevel, format, __VA_ARGS__); \
+        } while (0)
 #endif // LMS7002M_LOG_ENABLE
 
 void lms7002m_sleep(long timeInMicroseconds);
