@@ -1,6 +1,7 @@
 #ifndef __lms7002_mainPanel__
 #define __lms7002_mainPanel__
 
+#include <functional>
 #include <map>
 
 #include "ISOCPanel.h"
@@ -40,6 +41,11 @@ class lms7002_mainPanel : public ISOCPanel
     void OnChannelChange(wxCommandEvent& event);
     void OnPageChanged(wxNotebookEvent& event);
 
+    using TabFactory = std::function<ILMS7002MTab*(wxWindow* parent)>;
+    void AddTab(wxWindowID id, const wxString& title, TabFactory factory);
+    ILMS7002MTab* GetTab(wxWindowID id);
+    int ChannelOfTab(wxWindowID id) const;
+
     enum TabId {
         ID_TAB_CALIBRATIONS = 2048,
         ID_TAB_RFE,
@@ -64,7 +70,10 @@ class lms7002_mainPanel : public ISOCPanel
     };
 
     lime::LMS7002M* chip;
+    /// The tabs built so far: a tab is built when its page is first shown, building all of them takes most of a second
     std::map<wxWindowID, ILMS7002MTab*> mTabs;
+    /// Builds the tab of a page that has not been shown yet
+    std::map<wxWindowID, TabFactory> mTabFactories;
     wxRadioButton* rbChannelA;
     wxRadioButton* rbChannelB;
     wxStaticText* txtTemperature;

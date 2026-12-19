@@ -3,7 +3,9 @@
 #include <wx/combobox.h>
 #include <wx/notebook.h>
 #include <wx/sizer.h>
+#include <wx/spinctrl.h>
 #include <wx/statbox.h>
+#include <wx/stattext.h>
 
 #include "chips/LMS7002M/LMS7002MCSR_Data.h"
 
@@ -82,6 +84,12 @@ wxString ParamName(LMS7002MCSR param)
     return GetRegister(param).name;
 }
 
+/// @brief The output voltage an LDO's RDIV register value sets
+wxString OutputVoltage(uint16_t rdiv)
+{
+    return wxString::Format("%.3f V", (860.0 + 3.92 * rdiv) / 1000.0);
+}
+
 } // namespace
 
 lms7002_pnlLDO_view::lms7002_pnlLDO_view(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
@@ -138,12 +146,17 @@ lms7002_pnlLDO_view::lms7002_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
     biasPage->SetSizerAndFit(biasPageSizer);
     notebook->AddPage(biasPage, "Bias && Noise filter", true);
 
-    // Output Voltage page
+    // Output Voltage page: a spin control sets the RDIV value, the text next to it shows the voltage.
+    // (Combo boxes listing all 256 voltages took most of the time building the panel.)
     wxPanel* voltagePage = new wxPanel(notebook, wxID_ANY);
-    wxFlexGridSizer* voltageGrid = new wxFlexGridSizer(0, 4, 0, 5);
-    const wxArrayString voltages = MakeChoices(256, [](int i) { return wxString::Format("%.3f V", (860.0 + 3.92 * i) / 1000.0); });
+    wxFlexGridSizer* voltageGrid = new wxFlexGridSizer(0, 6, 0, 5);
     for (const LDOControls& ldo : ldos)
-        AddComboBox(voltagePage, voltageGrid, ldo.outputVoltage, voltages, ParamName(ldo.outputVoltage));
+    {
+        AddSpinCtrl(voltagePage, voltageGrid, ldo.outputVoltage, ParamName(ldo.outputVoltage));
+        wxStaticText* voltage = new wxStaticText(voltagePage, wxID_ANY, OutputVoltage(GetRegister(ldo.outputVoltage).defaultValue));
+        voltageGrid->Add(voltage, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, 15);
+        mVoltageTexts[ldo.outputVoltage] = voltage;
+    }
     voltagePage->SetSizerAndFit(voltageGrid);
     notebook->AddPage(voltagePage, "Output Voltage", false);
 
@@ -151,4 +164,24 @@ lms7002_pnlLDO_view::lms7002_pnlLDO_view(wxWindow* parent, wxWindowID id, const 
     mainSizer->Add(notebook, 1, wxEXPAND, 5);
     SetSizerAndFit(mainSizer);
     UpdateTooltips();
+}
+
+void lms7002_pnlLDO_view::UpdateGUI()
+{
+    ILMS7002MTab::UpdateGUI();
+    if (chip == nullptr)
+        return;
+    for (const auto& [param, text] : mVoltageTexts)
+        UpdateVoltageText(param, text);
+}
+
+void lms7002_pnlLDO_view::OnParameterWritten(LMS7002MCSR param)
+{
+    if (auto text = mVoltageTexts.find(param); text != mVoltageTexts.end())
+        UpdateVoltageText(param, text->second);
+}
+
+void lms7002_pnlLDO_view::UpdateVoltageText(LMS7002MCSR param, wxStaticText* text)
+{
+    text->SetLabel(OutputVoltage(ReadParam(param)));
 }

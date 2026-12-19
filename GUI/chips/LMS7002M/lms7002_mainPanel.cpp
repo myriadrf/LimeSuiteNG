@@ -29,6 +29,7 @@
 #include "lms7002_pnlTSP_view.h"
 #include "lms7002_pnlXBUF_view.h"
 #include "SOC_GUIFactory.h"
+#include "events.h"
 
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/Logger.h"
@@ -76,39 +77,75 @@ lms7002_mainPanel::lms7002_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
     mainSizer->Add(toolbarSizer, 0, wxEXPAND, 0);
 
     tabsNotebook = new wxNotebook(this, wxID_ANY);
-    const auto addTab = [this](ILMS7002MTab* tab, const wxString& title) {
-        tabsNotebook->AddPage(tab, title, false);
-        mTabs[tab->GetId()] = tab;
-    };
-    addTab(new lms7002_pnlCalibrations_view(tabsNotebook, ID_TAB_CALIBRATIONS), "Calibration");
-    addTab(new lms7002_pnlRFE_view(tabsNotebook, ID_TAB_RFE), "RFE");
-    addTab(new lms7002_pnlRBB_view(tabsNotebook, ID_TAB_RBB), "RBB");
-    addTab(new lms7002_pnlTRF_view(tabsNotebook, ID_TAB_TRF), "TRF");
-    addTab(new lms7002_pnlTBB_view(tabsNotebook, ID_TAB_TBB), "TBB");
-    addTab(new lms7002_pnlAFE_view(tabsNotebook, ID_TAB_AFE), "AFE");
-    addTab(new lms7002_pnlBIAS_view(tabsNotebook, ID_TAB_BIAS), "BIAS");
-    addTab(new lms7002_pnlLDO_view(tabsNotebook, ID_TAB_LDO), "LDO");
-    addTab(new lms7002_pnlXBUF_view(tabsNotebook, ID_TAB_XBUF), "XBUF");
-    addTab(new lms7002_pnlCLKGEN_view(tabsNotebook, ID_TAB_CLKGEN), "CLKGEN");
-    // the SXR registers are in channel A, the SXT registers in channel B
-    ILMS7002MTab* sxrTab = new lms7002_pnlSX_view(tabsNotebook, ID_TAB_SXR, TRXDir::Rx);
-    sxrTab->SetChannel(0);
-    addTab(sxrTab, "SXR");
-    ILMS7002MTab* sxtTab = new lms7002_pnlSX_view(tabsNotebook, ID_TAB_SXT, TRXDir::Tx);
-    sxtTab->SetChannel(1);
-    addTab(sxtTab, "SXT");
-    addTab(new lms7002_pnlLimeLightPAD_view(tabsNotebook, ID_TAB_LIMELIGHT), "LimeLight && PAD");
-    addTab(new lms7002_pnlTSP_view(tabsNotebook, ID_TAB_TXTSP, TRXDir::Tx), "TXTSP");
-    addTab(new lms7002_pnlTSP_view(tabsNotebook, ID_TAB_RXTSP, TRXDir::Rx), "RXTSP");
-    addTab(new lms7002_pnlCDS_view(tabsNotebook, ID_TAB_CDS), "CDS");
-    addTab(new lms7002_pnlBIST_view(tabsNotebook, ID_TAB_BIST), "BIST");
-    addTab(new lms7002_pnlGains_view(tabsNotebook, ID_TAB_GAINS), "TRX Gain");
-    addTab(new lms7002_pnlMCU_BD_view(tabsNotebook, ID_TAB_MCU), "MCU");
-    addTab(new lms7002_pnlR3_view(tabsNotebook, ID_TAB_R3), "R3 Controls");
+    AddTab(ID_TAB_CALIBRATIONS, "Calibration", [](wxWindow* p) { return new lms7002_pnlCalibrations_view(p); });
+    AddTab(ID_TAB_RFE, "RFE", [](wxWindow* p) { return new lms7002_pnlRFE_view(p); });
+    AddTab(ID_TAB_RBB, "RBB", [](wxWindow* p) { return new lms7002_pnlRBB_view(p); });
+    AddTab(ID_TAB_TRF, "TRF", [](wxWindow* p) { return new lms7002_pnlTRF_view(p); });
+    AddTab(ID_TAB_TBB, "TBB", [](wxWindow* p) { return new lms7002_pnlTBB_view(p); });
+    AddTab(ID_TAB_AFE, "AFE", [](wxWindow* p) { return new lms7002_pnlAFE_view(p); });
+    AddTab(ID_TAB_BIAS, "BIAS", [](wxWindow* p) { return new lms7002_pnlBIAS_view(p); });
+    AddTab(ID_TAB_LDO, "LDO", [](wxWindow* p) { return new lms7002_pnlLDO_view(p); });
+    AddTab(ID_TAB_XBUF, "XBUF", [](wxWindow* p) { return new lms7002_pnlXBUF_view(p); });
+    AddTab(ID_TAB_CLKGEN, "CLKGEN", [](wxWindow* p) { return new lms7002_pnlCLKGEN_view(p); });
+    AddTab(ID_TAB_SXR, "SXR", [](wxWindow* p) { return new lms7002_pnlSX_view(p, wxID_ANY, TRXDir::Rx); });
+    AddTab(ID_TAB_SXT, "SXT", [](wxWindow* p) { return new lms7002_pnlSX_view(p, wxID_ANY, TRXDir::Tx); });
+    AddTab(ID_TAB_LIMELIGHT, "LimeLight && PAD", [](wxWindow* p) { return new lms7002_pnlLimeLightPAD_view(p); });
+    AddTab(ID_TAB_TXTSP, "TXTSP", [](wxWindow* p) { return new lms7002_pnlTSP_view(p, wxID_ANY, TRXDir::Tx); });
+    AddTab(ID_TAB_RXTSP, "RXTSP", [](wxWindow* p) { return new lms7002_pnlTSP_view(p, wxID_ANY, TRXDir::Rx); });
+    AddTab(ID_TAB_CDS, "CDS", [](wxWindow* p) { return new lms7002_pnlCDS_view(p); });
+    AddTab(ID_TAB_BIST, "BIST", [](wxWindow* p) { return new lms7002_pnlBIST_view(p); });
+    AddTab(ID_TAB_GAINS, "TRX Gain", [](wxWindow* p) { return new lms7002_pnlGains_view(p); });
+    AddTab(ID_TAB_MCU, "MCU", [](wxWindow* p) { return new lms7002_pnlMCU_BD_view(p, wxID_ANY); });
+    AddTab(ID_TAB_R3, "R3 Controls", [](wxWindow* p) { return new lms7002_pnlR3_view(p); });
+    GetTab(tabsNotebook->GetCurrentPage()->GetId());
     tabsNotebook->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, &lms7002_mainPanel::OnPageChanged, this);
     mainSizer->Add(tabsNotebook, 0, wxEXPAND, 5);
 
     SetSizerAndFit(mainSizer);
+}
+
+/** @brief Adds a notebook page whose tab is built by @p factory when the page is first shown
+
+    The page is a container that carries the tab's ID, so the page ID identifies the tab before the tab exists.
+*/
+void lms7002_mainPanel::AddTab(wxWindowID id, const wxString& title, TabFactory factory)
+{
+    wxPanel* page = new wxPanel(tabsNotebook, id);
+    page->SetSizer(new wxBoxSizer(wxVERTICAL));
+    tabsNotebook->AddPage(page, title, false);
+    mTabFactories[id] = std::move(factory);
+}
+
+/// @brief Returns the tab of the page @p id, builds it if its page has not been shown yet
+ILMS7002MTab* lms7002_mainPanel::GetTab(wxWindowID id)
+{
+    if (auto built = mTabs.find(id); built != mTabs.end())
+        return built->second;
+    auto factory = mTabFactories.find(id);
+    if (factory == mTabFactories.end())
+        return nullptr;
+
+    wxWindow* page = tabsNotebook->FindWindow(id);
+    ILMS7002MTab* tab = factory->second(page);
+    mTabFactories.erase(factory);
+    page->GetSizer()->Add(tab, 1, wxEXPAND, 0);
+    mTabs[id] = tab;
+    tab->Initialize(chip);
+    tab->SetChannel(ChannelOfTab(id));
+    // the notebook is as large as its largest page, InvalidateBestSize() lets the panel grow with it
+    page->InvalidateBestSize();
+    page->Layout();
+    return tab;
+}
+
+/// @brief The channel the registers of tab @p id are in: the SXR registers are in channel A, the SXT registers in channel B
+int lms7002_mainPanel::ChannelOfTab(wxWindowID id) const
+{
+    if (id == ID_TAB_SXR)
+        return 0;
+    if (id == ID_TAB_SXT)
+        return 1;
+    return rbChannelA->GetValue() ? 0 : 1;
 }
 
 void lms7002_mainPanel::UpdateVisiblePanel()
@@ -137,9 +174,8 @@ void lms7002_mainPanel::UpdateVisiblePanel()
     currentPage->Enable();
 
     const wxLongLong startTime = wxGetUTCTimeMillis();
-    auto currentTab = mTabs.find(pageId);
-    if (currentTab != mTabs.end())
-        currentTab->second->UpdateGUI();
+    if (ILMS7002MTab* currentTab = GetTab(pageId))
+        currentTab->UpdateGUI();
     lime::debug("Visible GUI update time: %li", (wxGetUTCTimeMillis() - startTime).ToLong());
 }
 
@@ -155,8 +191,7 @@ bool lms7002_mainPanel::Initialize(lime::LMS7002M* socPtr)
     rbChannelA->SetValue(channel == 0);
     rbChannelB->SetValue(channel == 1);
     for (auto& [id, tab] : mTabs)
-        if (id != ID_TAB_SXR && id != ID_TAB_SXT)
-            tab->SetChannel(channel);
+        tab->SetChannel(ChannelOfTab(id));
     UpdateGUI();
     Layout();
     return true;
@@ -227,17 +262,28 @@ void lms7002_mainPanel::OnSaveProject(wxCommandEvent& event)
 
 void lms7002_mainPanel::OnChannelChange(wxCommandEvent& event)
 {
-    const int channel = rbChannelA->GetValue() ? 0 : 1;
     for (auto& [id, tab] : mTabs)
-        if (id != ID_TAB_SXR && id != ID_TAB_SXT) // the SX tabs keep their channel
-            tab->SetChannel(channel);
+        tab->SetChannel(ChannelOfTab(id));
     UpdateVisiblePanel();
 }
 
 void lms7002_mainPanel::OnPageChanged(wxNotebookEvent& event)
 {
+    const wxWindowID pageId = tabsNotebook->GetCurrentPage()->GetId();
+    if (mTabs.find(pageId) == mTabs.end())
+    {
+        GetTab(pageId);
+        // a new tab can be larger than the ones built before: renew the minimum size (SetSizerAndFit() fixed it)
+        // and let the window holding the panel grow
+        GetSizer()->SetSizeHints(this);
+        Layout();
+        wxCommandEvent sizeEvent(limeEVT_CONTENT_SIZE_CHANGED, GetId());
+        sizeEvent.SetEventObject(this);
+        ProcessWindowEvent(sizeEvent);
+    }
+
     // the channel selection does not apply to the registers of these tabs
-    switch (tabsNotebook->GetCurrentPage()->GetId())
+    switch (pageId)
     {
     case ID_TAB_AFE:
     case ID_TAB_BIAS:

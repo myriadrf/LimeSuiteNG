@@ -272,6 +272,7 @@ limeGUIFrame::limeGUIFrame(wxWindow* parent, const AppArgs& appArgs)
 
     deviceTree->Bind(
         wxEVT_TREE_SEL_CHANGED, wxTreeEventHandler(limeGUIFrame::DeviceTreeSelectionChanged), this, deviceTree->GetId());
+    Bind(limeEVT_CONTENT_SIZE_CHANGED, [this](wxCommandEvent&) { GrowToFitContent(); });
 
     DeviceHandle handle;
     uint32_t initialIndex{ 0 };
