@@ -118,7 +118,6 @@ static std::vector<std::string> SplitString(const std::string& s, const char del
 
 static bool GetTreeNode(const wxTreeCtrl* treeControl,
     const wxTreeItemId current,
-    wxTreeItemIdValue& cookie,
     const std::vector<std::string>& path,
     const uint32_t currentDepth,
     wxTreeItemId& result)
@@ -132,27 +131,32 @@ static bool GetTreeNode(const wxTreeCtrl* treeControl,
         return true;
     }
 
+    wxTreeItemIdValue cookie;
     wxTreeItemId child = treeControl->GetFirstChild(current, cookie);
     while (child.IsOk())
     {
-        if (GetTreeNode(treeControl, child, cookie, path, currentDepth + 1, result))
+        if (GetTreeNode(treeControl, child, path, currentDepth + 1, result))
             return true;
         child = treeControl->GetNextSibling(child);
     }
     return false;
 }
 
+/// @brief Finds the item at @p branch, a '/' separated path of item names below the device (root) item
 static bool GetTreeNode(wxTreeCtrl* treeControl, const wxString& branch, wxTreeItemId& result)
 {
     if (branch.IsEmpty())
         return false;
     const std::vector<std::string> nodes = SplitString(branch.ToStdString(), '/');
 
-    wxTreeItemId root = treeControl->GetRootItem();
+    const wxTreeItemId root = treeControl->GetRootItem();
+    if (!root.IsOk())
+        return false;
     wxTreeItemIdValue cookie;
-    wxTreeItemId deviceLevelNode = treeControl->GetFirstChild(root, cookie);
-
-    return GetTreeNode(treeControl, deviceLevelNode, cookie, nodes, 0, result);
+    for (wxTreeItemId child = treeControl->GetFirstChild(root, cookie); child.IsOk(); child = treeControl->GetNextSibling(child))
+        if (GetTreeNode(treeControl, child, nodes, 0, result))
+            return true;
+    return false;
 }
 
 limeGUIFrame::limeGUIFrame(wxWindow* parent, const AppArgs& appArgs)
@@ -280,9 +284,7 @@ limeGUIFrame::limeGUIFrame(wxWindow* parent, const AppArgs& appArgs)
 
         wxTreeItemId searchTreeID;
         if (GetTreeNode(deviceTree, appArgs.searchTree, searchTreeID))
-        {
-            deviceTree->SetFocusedItem(searchTreeID);
-        }
+            deviceTree->SelectItem(searchTreeID); // shows the item's panel
     }
 }
 
