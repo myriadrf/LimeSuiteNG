@@ -10,7 +10,6 @@
 #include <map>
 #include <vector>
 #include <deque>
-#include <optional>
 
 /// Interface for providing parameters from configuration file
 class LIME_API LimeSettingsProvider
@@ -43,10 +42,11 @@ struct LIME_API DirectionalSettings {
     bool powerAvailable{ false }; ///< Whether the maximum power level value #power_dBm is available
     bool gfir_enable{ false }; ///< Whether the General Finite Impulse Response filter is enabled.
     double samplerate{ 0 };
-    std::optional<uint32_t> samplesInPacket;
-    std::optional<uint32_t> packetsInBatch;
-    std::optional<uint32_t> latency;
-    std::optional<uint32_t> workers;
+    // Stream transfer overrides, 0 = not set (use the device's default)
+    uint32_t samplesInPacket{ 0 }; ///< Samples in a single packet.
+    uint32_t packetsInBatch{ 0 }; ///< Packets in a single transfer.
+    uint32_t latency{ 0 }; ///< Desired transfer latency (in microseconds).
+    uint32_t workers{ 0 }; ///< Worker thread count.
 };
 
 /// @brief Configuration settings for a device

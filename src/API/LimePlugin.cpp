@@ -1214,24 +1214,24 @@ OpStatus ConfigureStreaming(LimePluginContext* context, const LimeRuntimeParamet
             streamCfg.extraConfig.tx.samplesInPacket = 0;
 
             if (dev->configInputs.rx.samplesInPacket)
-                streamCfg.extraConfig.rx.samplesInPacket = dev->configInputs.rx.samplesInPacket.value();
+                streamCfg.extraConfig.rx.samplesInPacket = dev->configInputs.rx.samplesInPacket;
             if (dev->configInputs.rx.packetsInBatch)
-                streamCfg.extraConfig.rx.packetsInBatch = dev->configInputs.rx.packetsInBatch.value();
+                streamCfg.extraConfig.rx.packetsInBatch = dev->configInputs.rx.packetsInBatch;
 
             if (dev->configInputs.tx.samplesInPacket)
-                streamCfg.extraConfig.tx.samplesInPacket = dev->configInputs.tx.samplesInPacket.value();
+                streamCfg.extraConfig.tx.samplesInPacket = dev->configInputs.tx.samplesInPacket;
             if (dev->configInputs.tx.packetsInBatch)
-                streamCfg.extraConfig.tx.packetsInBatch = dev->configInputs.tx.packetsInBatch.value();
+                streamCfg.extraConfig.tx.packetsInBatch = dev->configInputs.tx.packetsInBatch;
 
             if (dev->configInputs.tx.latency)
-                streamCfg.extraConfig.tx.latency = std::chrono::microseconds(dev->configInputs.tx.latency.value());
+                streamCfg.extraConfig.tx.latency = std::chrono::microseconds(dev->configInputs.tx.latency);
             if (dev->configInputs.rx.latency)
-                streamCfg.extraConfig.rx.latency = std::chrono::microseconds(dev->configInputs.rx.latency.value());
+                streamCfg.extraConfig.rx.latency = std::chrono::microseconds(dev->configInputs.rx.latency);
 
             if (dev->configInputs.tx.workers)
-                streamCfg.extraConfig.tx.workerCount = dev->configInputs.tx.workers.value();
+                streamCfg.extraConfig.tx.workerCount = dev->configInputs.tx.workers;
             if (dev->configInputs.rx.workers)
-                streamCfg.extraConfig.rx.workerCount = dev->configInputs.rx.workers.value();
+                streamCfg.extraConfig.rx.workerCount = dev->configInputs.rx.workers;
 
             streamCfg.channels[TRXDir::Rx].clear();
             for (int i = 0; i < dev->configInputs.maxChannelsToUse && rx_channel_remaining > 0; ++i)
