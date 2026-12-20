@@ -415,8 +415,36 @@ static OpStatus InitLMS7002M(LMS7002M& lms, bool skipTune = false)
     addrs.push_back(0x0020);
     values.push_back(0xFFFD); // back to A channel only
 
+    // Analog DC correction DACs (Tx 0x05C3-0x05C6, Rx 0x05C7-0x05CA) to 0: like lms7002m_write_analog_dc(), the
+    // value is latched by the rising edge of bit 15.
+    for (uint16_t addr = 0x05C3; addr <= 0x05CA; ++addr)
+    {
+        addrs.push_back(addr);
+        values.push_back(0x0000);
+        addrs.push_back(addr);
+        values.push_back(0x8000);
+    }
+
     OpStatus status = lms.SPI_write_batch(addrs.data(), values.data(), addrs.size(), true);
     return status;
+}
+
+/// @brief Resets the VSPA IQ imbalance and DC offset correction of every VSPA channel to none. No-op if the VSPA
+/// firmware is not loaded or does not have them.
+static void ResetVSPACorrectors(LA9310_IQStreamer* iqstreamer)
+{
+    if (!iqstreamer)
+        return;
+    for (TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+    {
+        for (uint32_t ch = 0; ch < iqstreamer->GetChannelCount(dir); ++ch)
+        {
+            auto qec = dir == TRXDir::Rx ? iqstreamer->GetRxQEC(ch) : iqstreamer->GetTxQEC(ch);
+            qec->SetImbalance(0, 0);
+            auto dc = dir == TRXDir::Rx ? iqstreamer->GetRxDCCorrector(ch) : iqstreamer->GetTxDCCorrector(ch);
+            dc->SetDCOffset(complex16_t(0, 0));
+        }
+    }
 }
 
 static double CalculateCommonSampleRate(const SDRConfig& cfg)
@@ -591,6 +619,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
     {
         const bool skipTune = true;
         InitLMS7002M(*rfsoc, skipTune);
+        ResetVSPACorrectors(iqstreamer.get());
     }
 
     status = LMS7002LOConfigure(*rfsoc, cfg);
@@ -642,7 +671,9 @@ OpStatus LimeSDR_Micro::Init()
 {
     LoadVCOCSWModels();
     const bool skipTune = true;
-    return InitLMS7002M(*mLMSChips.at(0), skipTune);
+    OpStatus status = InitLMS7002M(*mLMSChips.at(0), skipTune);
+    ResetVSPACorrectors(iqstreamer.get());
+    return status;
 }
 
 OpStatus LimeSDR_Micro::Reset()
