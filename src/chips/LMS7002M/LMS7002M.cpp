@@ -1021,6 +1021,9 @@ OpStatus LMS7002M::SetGenericRxGain_dB(const float_type gvalue, const Channel ch
 
     unsigned int lna = rxGainTable.at(std::lround(value)).lna;
     unsigned int pga = rxGainTable.at(std::lround(value)).pga;
+    // The loopback LNA replaces the LNA in the Rx loopback path and uses the same gain codes, so it follows the LNA.
+    // Gains up to 0 dB set its minimum, code 0, which the LNA does not have (the table never goes below its code 1).
+    unsigned int rxloopb = gvalue > 0 ? lna : 0;
 
     if (gvalue >= 0)
     {
@@ -1032,6 +1035,7 @@ OpStatus LMS7002M::SetGenericRxGain_dB(const float_type gvalue, const Channel ch
 
     // TODO: optimize into single write batch
     if ((Modify_SPI_Reg_bits(LMS7002MCSR::G_LNA_RFE, lna) != OpStatus::Success) ||
+        (Modify_SPI_Reg_bits(LMS7002MCSR::G_RXLOOPB_RFE, rxloopb) != OpStatus::Success) ||
         (Modify_SPI_Reg_bits(LMS7002MCSR::G_PGA_RBB, pga) != OpStatus::Success) ||
         (Modify_SPI_Reg_bits(LMS7002MCSR::RCC_CTL_PGA_RBB, rcc_ctl_pga_rbb) != OpStatus::Success))
     {
