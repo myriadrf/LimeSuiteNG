@@ -1,6 +1,8 @@
 #pragma once
 
 #include <iostream>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "ISOCPanel.h"
@@ -10,6 +12,7 @@ class LA9310_IQStreamer;
 } // namespace lime
 
 class DCCorrectorsPanel;
+class wxFlexGridSizer;
 class QECPanel;
 class ToneGeneratorPanel;
 
@@ -28,8 +31,13 @@ class LA9310_wxgui : public ISOCPanel
     void UpdateGUI() override;
 
   private:
-    std::unique_ptr<QECPanel> rxqecpanel;
-    std::unique_ptr<QECPanel> txqecpanel;
+    /// Builds a QEC panel for every VSPA channel the firmware has
+    void BuildQECPanels();
+    /// Reads the corrections of all QEC panels back from the device
+    void ReadQEC();
+    wxFlexGridSizer* qecSizer;
+    std::vector<std::unique_ptr<QECPanel>> rxqecpanels;
+    std::vector<std::unique_ptr<QECPanel>> txqecpanels;
 
     wxSpinCtrl* spinTxToneBin;
     wxCheckBox* chkTxToneGenerator;

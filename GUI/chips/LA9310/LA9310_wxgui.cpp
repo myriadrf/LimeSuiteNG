@@ -12,6 +12,11 @@
 #include "widgets/QECPanel.h"
 #include "widgets/ToneGeneratorPanel.h"
 
+#include <wx/button.h>
+#include <wx/sizer.h>
+
+#include <algorithm>
+#include <iterator>
 #include <vector>
 using namespace lime;
 
@@ -30,11 +35,14 @@ LA9310_wxgui::LA9310_wxgui(wxWindow* parent, wxWindowID id, const wxPoint& pos, 
     fgSizer246->SetFlexibleDirection(wxVERTICAL);
     fgSizer246->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
 
-    rxqecpanel = std::make_unique<QECPanel>(this, wxID_ANY, "Rx QEC");
-    fgSizer246->Add(rxqecpanel.get());
+    // QEC panels are added in Initialize(), the channel count comes from the VSPA firmware
+    qecSizer = new wxFlexGridSizer(0, 4, 0, 0);
+    fgSizer246->Add(qecSizer);
 
-    txqecpanel = std::make_unique<QECPanel>(this, wxID_ANY, "Tx QEC");
-    fgSizer246->Add(txqecpanel.get());
+    wxButton* btnReadQEC = new wxButton(this, wxID_ANY, "Read QEC");
+    btnReadQEC->SetToolTip("Read the QEC corrections of all channels back from the VSPA");
+    btnReadQEC->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ReadQEC(); });
+    fgSizer246->Add(btnReadQEC);
 
     txtonepanel = std::make_unique<ToneGeneratorPanel>(this, wxID_ANY, "Tx Tone");
     fgSizer246->Add(txtonepanel.get());
@@ -97,10 +105,39 @@ bool LA9310_wxgui::Initialize(lime::LA9310_IQStreamer* soc)
         ctrl.first->SetValue(iqstreamer->fw->phytimer.GetTimerControl(ctrl.second).GetTriggerValue());
     }
 
-    rxqecpanel->Initialize(soc->GetRxQEC(0));
-    txqecpanel->Initialize(soc->GetTxQEC(0));
+    BuildQECPanels();
     txtonepanel->Initialize(soc->GetTxToneGenerator(0));
     return true;
+}
+
+void LA9310_wxgui::BuildQECPanels()
+{
+    qecSizer->Clear(false);
+    rxqecpanels.clear();
+    txqecpanels.clear();
+
+    // e_rx_channel/e_tx_channel order. Older firmware reports no channels and has only the first of each direction,
+    // whose QEC reports NotSupported.
+    static const char* const rxNames[] = { "RO0", "RO1", "RX0", "RX1" };
+    static const char* const txNames[] = { "TX0" };
+    const auto build = [this](TRXDir dir, const auto& names, std::vector<std::unique_ptr<QECPanel>>& panels) {
+        const uint32_t count = std::clamp<uint32_t>(iqstreamer->GetChannelCount(dir), 1, std::size(names));
+        for (uint32_t ch = 0; ch < count; ++ch)
+        {
+            const wxString title = wxString::Format("%s QEC %s", dir == TRXDir::Rx ? "Rx" : "Tx", names[ch]);
+            auto panel = std::make_unique<QECPanel>(this, wxID_ANY, title);
+            panel->Initialize(dir == TRXDir::Rx ? iqstreamer->GetRxQEC(ch) : iqstreamer->GetTxQEC(ch));
+            qecSizer->Add(panel.get());
+            panels.push_back(std::move(panel));
+        }
+    };
+    build(TRXDir::Rx, rxNames, rxqecpanels);
+    build(TRXDir::Tx, txNames, txqecpanels);
+
+    Layout();
+    GetSizer()->Fit(this);
+    if (GetParent())
+        GetParent()->Layout();
 }
 
 bool LA9310_wxgui::Initialize(void* soc)
@@ -108,8 +145,17 @@ bool LA9310_wxgui::Initialize(void* soc)
     return Initialize(reinterpret_cast<lime::LA9310_IQStreamer*>(soc));
 }
 
+void LA9310_wxgui::ReadQEC()
+{
+    for (auto& panel : rxqecpanels)
+        panel->UpdateGUI();
+    for (auto& panel : txqecpanels)
+        panel->UpdateGUI();
+}
+
 void LA9310_wxgui::UpdateGUI()
 {
+    ReadQEC();
 }
 
 void LA9310_wxgui::onPhytimer(wxCommandEvent& event)

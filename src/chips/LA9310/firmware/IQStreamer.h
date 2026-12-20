@@ -93,6 +93,9 @@ class LIME_API LA9310_IQStreamer
     /// @return How many DMA channels the firmware can read Tx samples on (SetTxDDRChannels()). Only its high rate build
     /// (limesdr-micro-iqplayer-hr, no oversampling) has more than one.
     uint8_t GetTxDDRMaxChannels() const { return txDDRMaxChannels; }
+    /// @return How many VSPA channels the firmware has in the direction (e_rx_channel/e_tx_channel values below it),
+    /// 0 for firmware older than per channel configs and QEC.
+    uint8_t GetChannelCount(TRXDir dir) const { return dir == TRXDir::Rx ? rxChannelCount : txChannelCount; }
     /// @brief How the firmware reads Tx samples from host memory: on how many DMA channels, in turn, and which of them
     /// use multi-burst reads (vspa_channel_config_t::tx_ddr_extra_channels, tx_ddr_multi_burst(_extra)). Applies to all
     /// Tx channels from the next stream start.
