@@ -93,7 +93,12 @@ OpStatus VSPA_mailbox::Message(uint32_t core_id, uint32_t mbox_id, uint64_t mess
     const std::lock_guard<std::recursive_mutex> lock(mailbox_mutex);
     if (ResponsePending(core_id, mbox_id))
     {
-        printf("Unread VSPA response message. Clearing it.\n");
+        // Read the stale message out, clearing the status bit alone leaves it in the outbox: the next Receive would
+        // return it at once instead of the response to this message, and every later message would be one behind.
+        const uint64_t addr = GetMailboxOffset(mbox_id, VSPA_MBox_direction::Receive, core_id);
+        const uint32_t msb = vspa_ccsr_base->ioread32(addr);
+        const uint32_t lsb = vspa_ccsr_base->ioread32(addr + 4);
+        printf("Unread VSPA response message 0x%08X_%08X. Clearing it.\n", msb, lsb);
         Clear(core_id, mbox_id);
     }
     Send(core_id, mbox_id, message);
