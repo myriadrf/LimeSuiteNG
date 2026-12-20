@@ -632,6 +632,22 @@ static int8_t txpad_loss_from_db(float loss_db)
     return static_cast<int8_t>(std::clamp(static_cast<int>(std::ceil(loss)), 0, 31));
 }
 
+// Rx loopback gain in dB relative to its maximum for a G_RXLOOPB_RFE value (LMS7002M datasheet)
+static float rxloopb_to_db(uint8_t g_rxloopb_rfe)
+{
+    static constexpr float gain_db[16] = { -40, -24, -17, -14, -11, -9, -7.5, -6.2, -5, -4, -3, -2.4, -1.6, -1, -0.5, 0 };
+    return gain_db[std::min<uint8_t>(g_rxloopb_rfe, 15)];
+}
+
+// Lowest G_RXLOOPB_RFE value (above 0, which does not follow the table) with at least the given gain
+static uint8_t rxloopb_from_db(float gain_db)
+{
+    uint8_t g = 1;
+    while (g < 15 && rxloopb_to_db(g) < gain_db)
+        ++g;
+    return g;
+}
+
 // Sets the TXPAD loss like lms7002m_set_trfpad_db() does: LOSS_LIN and LOSS_MAIN together. Changing only
 // LOSS_MAIN gives smaller steps above 10 that flatten out above ~20.
 static void set_txpad_loss(lms7002m_context* rfsoc, int8_t loss)
@@ -675,10 +691,12 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
         return status;
     }
 
-    float rssi = 0;
-    uint8_t g_rxloopb_rfe = 2;
+    // Measure at the highest Rx loopback gain, where the test tone is furthest above the noise. If that is above
+    // the target, lower the gain by what the G_RXLOOPB_RFE table says (it matches the measured steps to ~0.5 dB),
+    // keeping the RSSI at or above the target. Otherwise the Tx gains below raise the level further.
+    uint8_t g_rxloopb_rfe = 15;
     lms7002m_spi_modify_csr(rfsoc, LMS7002M_G_RXLOOPB_RFE, g_rxloopb_rfe);
-    rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
+    float rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
     LMS7002M_LOG(rfsoc,
         lime_LogLevel_Debug,
         "Initial Rx gains:\tG_RXLOOPB: %2i, CG_IAMP: %2i LOSS_TXPAD: %2i| %s",
@@ -686,23 +704,17 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
         cg_iamp,
         g_lossmain,
         rssi_to_string(rssi));
-    while (rssi < target_rssi)
+    while (rssi > target_rssi)
     {
-        g_rxloopb_rfe += 2;
-        if (g_rxloopb_rfe > 15)
+        const uint8_t next_rxloopb = rxloopb_from_db(rxloopb_to_db(g_rxloopb_rfe) - (rssi - target_rssi));
+        if (next_rxloopb >= g_rxloopb_rfe)
             break;
+        g_rxloopb_rfe = next_rxloopb;
         lms7002m_spi_modify_csr(rfsoc, LMS7002M_G_RXLOOPB_RFE, g_rxloopb_rfe);
         rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
         LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "G_RXLOOPB: %2i, | %s", g_rxloopb_rfe, rssi_to_string(rssi));
     }
 
-    rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
-    LMS7002M_LOG(rfsoc,
-        lime_LogLevel_Debug,
-        "Initial Tx gains:\tLOSS_TXPAD: %2i, CG_IAMP: %2i | %s",
-        g_lossmain,
-        cg_iamp,
-        rssi_to_string(rssi));
     // Calculate the TXPAD loss from the missing gain instead of stepping it down one by one. The TXPAD loss is
     // 1 dB per step for 0..10 and 2 dB per step above 10 (see lms7002m_set_trfpad_db()). The steps measure a little
     // less near 0, so the value is recalculated from each new measurement; every pass lowers it by at least one.
