@@ -619,6 +619,27 @@ static OpStatus lms7002m_calibrate_rx_setup(CalibrationContext* ctx, uint32_t ca
     return OpStatus::Success;
 }
 
+// TXPAD loss in dB for a LOSS_MAIN_TXPAD_TRF value: 1 dB steps for 0..10, 2 dB steps above
+static float txpad_loss_to_db(int loss)
+{
+    return loss <= 10 ? loss : 10 + 2 * (loss - 10);
+}
+
+// LOSS_MAIN_TXPAD_TRF value for a TXPAD loss in dB, rounded up (more loss)
+static int8_t txpad_loss_from_db(float loss_db)
+{
+    const float loss = loss_db <= 10 ? loss_db : 10 + (loss_db - 10) / 2;
+    return static_cast<int8_t>(std::clamp(static_cast<int>(std::ceil(loss)), 0, 31));
+}
+
+// Sets the TXPAD loss like lms7002m_set_trfpad_db() does: LOSS_LIN and LOSS_MAIN together. Changing only
+// LOSS_MAIN gives smaller steps above 10 that flatten out above ~20.
+static void set_txpad_loss(lms7002m_context* rfsoc, int8_t loss)
+{
+    lms7002m_spi_modify_csr(rfsoc, LMS7002M_LOSS_LIN_TXPAD_TRF, loss);
+    lms7002m_spi_modify_csr(rfsoc, LMS7002M_LOSS_MAIN_TXPAD_TRF, loss);
+}
+
 static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t bandwidth_Hz)
 {
     lms7002m_context* rfsoc = ctx->rfsoc;
@@ -637,7 +658,7 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
 
     uint8_t cg_iamp = lms7002m_spi_read_csr(rfsoc, LMS7002M_CG_IAMP_TBB);
     int8_t g_lossmain = 15;
-    lms7002m_spi_modify_csr(rfsoc, LMS7002M_LOSS_MAIN_TXPAD_TRF, g_lossmain);
+    set_txpad_loss(rfsoc, g_lossmain);
 
     auto tone_generator = ctx->vspa->GetTxToneGenerator(0);
     if (!tone_generator)
@@ -660,7 +681,7 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
     rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
     LMS7002M_LOG(rfsoc,
         lime_LogLevel_Debug,
-        "Initial Rx gains:\tG_RXLOOPB: %2i, CG_IAMP: %2i LOSS_MAIN: %2i| %s",
+        "Initial Rx gains:\tG_RXLOOPB: %2i, CG_IAMP: %2i LOSS_TXPAD: %2i| %s",
         g_rxloopb_rfe,
         cg_iamp,
         g_lossmain,
@@ -678,31 +699,56 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
     rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
     LMS7002M_LOG(rfsoc,
         lime_LogLevel_Debug,
-        "Initial Tx gains:\tLOSS_MAIN_TXPAD: %2i, CG_IAMP: %2i | %s",
+        "Initial Tx gains:\tLOSS_TXPAD: %2i, CG_IAMP: %2i | %s",
         g_lossmain,
         cg_iamp,
         rssi_to_string(rssi));
-    while (rssi < target_rssi)
+    // Calculate the TXPAD loss from the missing gain instead of stepping it down one by one. The TXPAD loss is
+    // 1 dB per step for 0..10 and 2 dB per step above 10 (see lms7002m_set_trfpad_db()). The steps measure a little
+    // less near 0, so the value is recalculated from each new measurement; every pass lowers it by at least one.
+    // It is rounded towards more loss so the RSSI does not overshoot the target.
+    while (rssi < target_rssi && g_lossmain > 0)
     {
-        g_lossmain -= 1;
-        if (g_lossmain < 0)
-            break;
-        lms7002m_spi_modify_csr(rfsoc, LMS7002M_LOSS_MAIN_TXPAD_TRF, g_lossmain);
+        const float loss_db = txpad_loss_to_db(g_lossmain) - (target_rssi - rssi);
+        int8_t next_lossmain = txpad_loss_from_db(loss_db);
+        if (next_lossmain >= g_lossmain)
+            next_lossmain = g_lossmain - 1; // the model is off by less than a step, go on by one
+        g_lossmain = next_lossmain;
+        set_txpad_loss(rfsoc, g_lossmain);
         rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
-        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "LOSS_MAIN_TXPAD: %2i, | %s", g_lossmain, rssi_to_string(rssi));
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "LOSS_TXPAD: %2i, | %s", g_lossmain, rssi_to_string(rssi));
     }
 
+    // The TBB output current scales linearly with CG_IAMP, so a step from a to b should raise the RSSI by
+    // 20*log10(b/a) dB. The target might not be reachable, then raising CG_IAMP up to its maximum only drives the
+    // Tx into compression. Stop as soon as a step gains less than half of what it should, and go back to the
+    // previous value, which was still in the linear range.
     target_rssi = -17.0; // dBFS
     while (rssi < target_rssi)
     {
         const int step = cg_iamp > 57 ? 1 : 2;
-        cg_iamp += step;
-
-        if (cg_iamp > 63)
+        const uint8_t next_cg_iamp = cg_iamp + step;
+        if (next_cg_iamp > 63)
             break;
-        lms7002m_spi_modify_csr(rfsoc, LMS7002M_CG_IAMP_TBB, cg_iamp);
-        rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
-        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "CG_IAMP_TBB: %2i, | %s", cg_iamp, rssi_to_string(rssi));
+        lms7002m_spi_modify_csr(rfsoc, LMS7002M_CG_IAMP_TBB, next_cg_iamp);
+        const float next_rssi = la9310_get_rssi_dbfs(ctx, rxMeasureOffset);
+        const float gain = next_rssi - rssi;
+        const float expected_gain = cg_iamp > 0 ? 20 * std::log10(static_cast<float>(next_cg_iamp) / cg_iamp) : 6.0f;
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Debug,
+            "CG_IAMP_TBB: %2i, | %s (%+.2f dB, expected %+.2f dB)",
+            next_cg_iamp,
+            rssi_to_string(next_rssi),
+            gain,
+            expected_gain);
+        if (gain < expected_gain / 2)
+        {
+            lms7002m_spi_modify_csr(rfsoc, LMS7002M_CG_IAMP_TBB, cg_iamp);
+            LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "CG_IAMP_TBB: diminishing returns, staying at %2i", cg_iamp);
+            break;
+        }
+        cg_iamp = next_cg_iamp;
+        rssi = next_rssi;
     }
 
     LMS7002M_LOG(rfsoc,
