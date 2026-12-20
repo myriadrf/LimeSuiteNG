@@ -132,6 +132,12 @@ static float la9310_get_rssi_dbfs(CalibrationContext* ctx, float freq_offset)
     // Scale while signed: negative frequencies wrap to the upper half of the 32bit range
     const int32_t nco_fcw = static_cast<int64_t>(normalizedFreq * 4294967296.0);
     const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, nco_fcw);
+    if (!dft_complex_bin)
+    {
+        // Full scale: searches for a minimum avoid the point, raising the gain stops at it
+        LMS7002M_LOG(ctx->rfsoc, lime_LogLevel_Error, "%s", "VSPA DFT measurement failed");
+        return 0;
+    }
 
     float dft_bin = std::norm(*dft_complex_bin) / (double(samplesToRead) * samplesToRead);
     float dft_bin_dbfs = dft_bin > 0 ? 10 * log10(dft_bin) : -150;

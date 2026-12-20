@@ -937,7 +937,10 @@ const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
     if (status != OpStatus::Success)
         return nullptr;
 
+    // An error reply has no address, its status is in the low word. Older firmware returns the address in both words.
     const uint32_t data_addr = (response >> 32);
+    if (data_addr == 0)
+        return nullptr;
     uint8_t* vspa_base_addr = reinterpret_cast<uint8_t*>(fw->pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000;
     return reinterpret_cast<complex32f_t*>(vspa_base_addr + data_addr);
 }
