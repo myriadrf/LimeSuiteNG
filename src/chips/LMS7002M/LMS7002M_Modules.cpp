@@ -717,7 +717,7 @@ LMS7002M_RFChannel::LMS7002M_RFChannel(
         addStage(eGainTypes::LoopbackLNA, "LoopbackLNA", Units::dB, Range<double>(0, 40, 0));
         addStage(eGainTypes::TIA, "TIA", Units::dB, Range<double>(0, 12, 0));
         addStage(eGainTypes::PGA, "PGA", Units::dB, Range<double>(-12, 19, 1));
-        // Overall gain, distributed between LNA (and loopback LNA), TIA and PGA by LMS7002M::SetGenericRxGain_dB()
+        // Overall gain, distributed between LNA, TIA and PGA by LMS7002M::SetGenericRxGain_dB()
         addStage(eGainTypes::GENERIC, "Generic", Units::dB, Range<double>(-12, 50, 1));
     }
     else

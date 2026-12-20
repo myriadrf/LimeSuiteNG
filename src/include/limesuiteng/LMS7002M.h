@@ -449,7 +449,6 @@ class LIME_API LMS7002M : public IRFSOC
 
     /*!
      * @brief Sets the overall Rx gain, distributing it between the LNA and PGA (and the TIA for gain >= 0 dB).
-     * The Rx loopback LNA gets the same gain code as the LNA, or its minimum for gain <= 0 dB.
      * @param gain In dB range -12.0, 50.0 dB
      * @param channel The channel to set the gain for.
      * @return The status of the operation
