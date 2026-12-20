@@ -649,7 +649,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
 
     if ((cfg.channel[0].rx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].rx.enabled)
     {
-        status = CalibrateRx();
+        status = CalibrateRx(0);
         if (status != OpStatus::Success && status != OpStatus::NotImplemented)
             return status;
     }
@@ -1019,7 +1019,7 @@ OpStatus LimeSDR_Micro::WriteRegister(uint8_t moduleIndex, unsigned int address,
 OpStatus LimeSDR_Micro::Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth)
 {
     mLMSChips.at(0)->SetActiveChannel(static_cast<LMS7002M::Channel>((channel % 2) + 1));
-    return trx == TRXDir::Rx ? CalibrateRx() : CalibrateTx();
+    return trx == TRXDir::Rx ? CalibrateRx(channel) : CalibrateTx();
 }
 
 OpStatus LimeSDR_Micro::ConfigureGFIR(

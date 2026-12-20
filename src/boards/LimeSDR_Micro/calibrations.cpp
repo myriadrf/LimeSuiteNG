@@ -856,7 +856,7 @@ static void SetupInternalLoopbackForRx(lms7002m_context* rfsoc)
     lms7002m_spi_batch_flush(&batch, rfsoc);
 }
 
-OpStatus LimeSDR_Micro::CalibrateRx()
+OpStatus LimeSDR_Micro::CalibrateRx(uint8_t channel)
 {
     CalibrationContext context;
     context.vspa = iqstreamer.get();
@@ -866,7 +866,7 @@ OpStatus LimeSDR_Micro::CalibrateRx()
     context.rfsoc = mLMSChips[0]->mC_impl;
     lms7002m_context* rfsoc = context.rfsoc;
     const uint16_t x0020val = lms7002m_spi_read(rfsoc, 0x0020); //remember used channel
-    const uint16_t channel = (x0020val & 0x3) == 1 ? 0 : 1;
+    // const uint16_t channel = (x0020val & 0x3) == 1 ? 0 : 1;
     context.vspa_rx = ApiToVSPARxChannel(channel);
     context.vspa_tx = ApiToVSPATxChannel(channel);
 

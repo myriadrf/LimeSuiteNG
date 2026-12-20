@@ -188,7 +188,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
         int txPath,
         double expectedPeakval_dBFS);
     OpStatus RFTest(OEMTestReporter& reporter, TestData& results);
-    OpStatus CalibrateRx();
+    OpStatus CalibrateRx(uint8_t channel);
     OpStatus CalibrateTx();
     // SDRDescriptor mDeviceDescriptor;
     // LogCallbackType mCallback_logMessage;
