@@ -20,7 +20,7 @@ void __loadFTDI(void) // TODO: fixme replace with LoadLibrary/dlopen
 }
 
 // The FTDI FT601 vendor ID and product ID, which the LimeSDR Mini (v1, v2) and the LimeNET Micro share.
-static const std::set<IUSB::VendorProductId> ftdiIds{ { 0x0403, 0x601F } };
+static const std::set<IUSB::VendorProductId> ftdiIds{ { 0x0403, 0x601F }, { 0x374D, 0x0011 }, { 0x374D, 0x0019 } };
 
 DeviceFactoryFTDI::DeviceFactoryFTDI()
     : USBDeviceFactory("FTDI"s, ftdiIds, [] { return std::make_unique<FT601>(); })

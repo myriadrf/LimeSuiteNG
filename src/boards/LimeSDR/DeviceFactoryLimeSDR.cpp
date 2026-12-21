@@ -18,7 +18,7 @@ class DeviceFactoryLimeSDR : public USBDeviceFactory
 {
   public:
     DeviceFactoryLimeSDR()
-        : USBDeviceFactory("LimeSDR-USB"s, { { 0x04B4, 0x00F1 }, { 0x04B4, 0x00F3 }, { 0x1D50, 0x6108 } }, [] {
+        : USBDeviceFactory("LimeSDR-USB"s, { { 0x04B4, 0x00F1 }, { 0x04B4, 0x00F3 }, { 0x1D50, 0x6108 }, { 0x374D, 0x000E } }, [] {
             return std::make_unique<FX3>();
         })
     {
