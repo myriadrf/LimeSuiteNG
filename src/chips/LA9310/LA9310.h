@@ -94,6 +94,19 @@ class LIME_API LA9310
 
     OpStatus ResetVCPU();
 
+    /// @brief LA9310 Thermal Monitoring Unit sensor sites.
+    enum class TemperatureSite : uint8_t {
+        VSPA = 0, ///< next to the VSPA
+        DCS = 1, ///< near the ADC/DAC (DCS)
+    };
+    /// @brief Reads the last measurement of an on-chip temperature sensor (1 °C steps, 0-125 °C range).
+    /// The M4 firmware calibrates the TMU and keeps both sites monitored (tmuInit()).
+    /// @param site The sensor to read.
+    /// @param celsius Receives the temperature.
+    /// @return Error if the TMU is not monitoring (no M4 firmware has run) or the reading is not valid
+    /// (out of the sensor's range, or the first measurement is still pending).
+    OpStatus GetTemperature(TemperatureSite site, double& celsius) const;
+
   private:
     bool IsClockEnabled() const;
 };

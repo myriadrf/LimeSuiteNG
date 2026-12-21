@@ -82,7 +82,10 @@ static const uint8_t SPI_LMS7002M = 0;
 static const uint8_t SPI_ADF4002 = 1;
 
 static const CustomParameter cp_vctcxo_dac = { "VCTCXO DAC (volatile)"s, 0, 0, 65535, false };
-static const CustomParameter cp_board_temperature = { "Board Temperature"s, 1, 0, 65535, true };
+static const CustomParameter cp_board_temperature = { "Temperature on-board "s, 1, 0, 65535, true };
+// Read from the LA9310's Thermal Monitoring Unit by the host, not through the M4 firmware
+static const CustomParameter cp_soc_temperature_vspa = { "Temperature LA9310 (VSPA)"s, 2, 0, 125, true };
+static const CustomParameter cp_soc_temperature_dcs = { "Temperature LA9310 (ADC/DAC)"s, 3, 0, 125, true };
 
 // Can't use hardware reset of LMS7002M as that would affect CGEN output, which is necessary for device to function.
 // Just do sofware writes of all necessary defaults
@@ -298,7 +301,10 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     desc.spiSlaveIds = { { "LMS7002M"s, limesdrmicro::SPI_LMS7002M }, { "ADF4002"s, limesdrmicro::SPI_ADF4002 } };
     desc.i2cBusIds = { { "LA9310"s, 0 } };
 
-    desc.customParameters = { limesdrmicro::cp_vctcxo_dac, limesdrmicro::cp_board_temperature };
+    desc.customParameters = { limesdrmicro::cp_vctcxo_dac,
+        limesdrmicro::cp_board_temperature,
+        limesdrmicro::cp_soc_temperature_vspa,
+        limesdrmicro::cp_soc_temperature_dcs };
 
     {
         RFSOCDescriptor soc = GetDefaultLMS7002MDescriptor();
@@ -1096,14 +1102,51 @@ void LimeSDR_Micro::SetMessageLogCallback(LogCallbackType callback)
     mCallback_logMessage = callback;
 }
 
+static bool IsHostCustomParameter(int32_t id)
+{
+    return id == limesdrmicro::cp_soc_temperature_vspa.id || id == limesdrmicro::cp_soc_temperature_dcs.id;
+}
+
 OpStatus LimeSDR_Micro::CustomParameterWrite(const std::vector<CustomParameterIO>& parameters)
 {
+    for (const CustomParameterIO& param : parameters)
+        if (IsHostCustomParameter(param.id))
+            return ReportError(OpStatus::NotSupported, "Custom parameter %i is read only", param.id);
     return LMS64CProtocol::CustomParameterWrite(*mSerialPort, parameters, 0);
 }
 
 OpStatus LimeSDR_Micro::CustomParameterRead(std::vector<CustomParameterIO>& parameters)
 {
-    return LMS64CProtocol::CustomParameterRead(*mSerialPort, parameters, 0);
+    // The LA9310 temperatures are read here, the rest by the M4 firmware
+    std::vector<CustomParameterIO> m4Parameters;
+    for (const CustomParameterIO& param : parameters)
+        if (!IsHostCustomParameter(param.id))
+            m4Parameters.push_back(param);
+
+    if (!m4Parameters.empty())
+    {
+        OpStatus status = LMS64CProtocol::CustomParameterRead(*mSerialPort, m4Parameters, 0);
+        if (status != OpStatus::Success)
+            return status;
+    }
+
+    auto m4Result = m4Parameters.begin();
+    for (CustomParameterIO& param : parameters)
+    {
+        if (!IsHostCustomParameter(param.id))
+        {
+            param = *m4Result++;
+            continue;
+        }
+
+        const LA9310::TemperatureSite site =
+            param.id == limesdrmicro::cp_soc_temperature_vspa.id ? LA9310::TemperatureSite::VSPA : LA9310::TemperatureSite::DCS;
+        OpStatus status = la9310->GetTemperature(site, param.value);
+        if (status != OpStatus::Success)
+            return status;
+        param.units = "C"s;
+    }
+    return OpStatus::Success;
 }
 
 OpStatus LimeSDR_Micro::LMSSetPath(TRXDir dir, uint8_t chan, uint8_t pathId)

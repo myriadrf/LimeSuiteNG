@@ -208,6 +208,38 @@ OpStatus LA9310::ResetVCPU()
     return status;
 }
 
+OpStatus LA9310::GetTemperature(TemperatureSite site, double& celsius) const
+{
+    // Thermal Monitoring Unit, LA9310 RM chapter 22
+    static constexpr size_t TMU_offset = 0x1F80000;
+    static constexpr size_t TMR = 0x000; // mode
+    static constexpr uint32_t TMR_ME = 1u << 31; // monitoring enable
+    static constexpr uint32_t TMR_MSITE_MASK = 0xC000; // monitored sites: bit 15 site 0, bit 14 site 1
+    static constexpr size_t TRITSR0 = 0x100; // immediate temperature of site 0, 0x10 per site
+    static constexpr uint32_t TRITSR_V = 1u << 31; // valid
+    static constexpr uint32_t TRITSR_TEMP_MASK = 0xFF; // °C
+
+    const uint8_t siteIndex = static_cast<uint8_t>(site);
+    if (siteIndex > 1)
+        return OpStatus::InvalidValue;
+
+    const volatile uint8_t* TMU = reinterpret_cast<const uint8_t*>(pcie->GetBar(LA9310_BAR0).vaddr) + TMU_offset;
+    const uint32_t tmr = *reinterpret_cast<const volatile uint32_t*>(TMU + TMR);
+    // With no site selected the TMU monitors site 0 only
+    const uint32_t siteBit = 0x8000u >> siteIndex;
+    const bool monitored = (tmr & TMR_MSITE_MASK) ? (tmr & siteBit) : siteIndex == 0;
+    if (!(tmr & TMR_ME) || !monitored)
+        return ReportError(
+            OpStatus::Error, "LA9310 TMU does not monitor temperature site %u (TMR 0x%08X)", static_cast<unsigned>(siteIndex), tmr);
+
+    const uint32_t tritsr = *reinterpret_cast<const volatile uint32_t*>(TMU + TRITSR0 + 0x10 * siteIndex);
+    if (!(tritsr & TRITSR_V))
+        return ReportError(OpStatus::Error, "LA9310 temperature site %u has no valid reading", static_cast<unsigned>(siteIndex));
+
+    celsius = tritsr & TRITSR_TEMP_MASK;
+    return OpStatus::Success;
+}
+
 bool LA9310::IsClockEnabled() const
 {
     // Check RCW Completion bit, without it accessing VSPA registers will fail and reboot host
