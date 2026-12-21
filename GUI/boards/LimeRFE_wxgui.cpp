@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 using namespace lime;
 
@@ -41,6 +42,15 @@ wxChoice* NewChoice(wxWindow* parent, const wxArrayString& items, int selection 
     wxChoice* choice = new wxChoice(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, items);
     choice->SetSelection(selection);
     return choice;
+}
+
+// wxWidgets 3.0's wxArrayString has no std::initializer_list constructor
+wxChoice* NewChoice(wxWindow* parent, std::initializer_list<const char*> names, int selection = 0)
+{
+    wxArrayString items;
+    for (const char* name : names)
+        items.Add(name);
+    return NewChoice(parent, items, selection);
 }
 
 wxTextCtrl* AddReadOnly(wxWindow* parent, wxSizer* sizer, const wxString& label, int width = 90)
