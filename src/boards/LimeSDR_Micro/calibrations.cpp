@@ -438,7 +438,7 @@ struct DCResult {
 /// @param quantum the controls' resolution: 1 for integer codes, 0 for continuous controls
 /// @param measure function(int averages) returning DCLevel
 /// @return false if the DFTs do not keep the phase, if the model could not be solved, or if the result is worse than one
-/// quantum from the zero (continuous controls: not 20 dB below the start) and the noise does not explain it
+/// quantum from the zero and the noise does not explain it (continuous controls: if it is not below the start)
 template<typename SetIQ, typename Measure>
 static bool dc_solve_zero(lms7002m_context* rfsoc,
     const char* name,
@@ -581,9 +581,12 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
     }
     setIQ(result.i, result.q);
 
-    // Rounding to the grid leaves at most ~0.7 of a quantum; worse means the model does not hold
-    const float limit = std::max(quantum > 0 ? model.StepAmplitude() * quantum : 0.1f * std::abs(d0.mean), 3 * result.dc.sigma);
-    return std::abs(result.dc.mean) <= limit;
+    // Rounding to the grid leaves at most ~0.7 of a quantum; worse means the model does not hold. Continuous controls
+    // have no such floor: the signal itself can wander between measurements (the Tx and Rx images at 122.88 MS/s, by
+    // ~-75 dBFS), so any result below the start is kept, the phase check above has already excluded a model of noise.
+    if (quantum > 0)
+        return std::abs(result.dc.mean) <= std::max(model.StepAmplitude() * quantum, 3 * result.dc.sigma);
+    return std::abs(result.dc.mean) < std::abs(d0.mean);
 }
 
 // Trims the DC that the analog corrector's step leaves with the VSPA's digital DC correction.
@@ -956,11 +959,12 @@ static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx
         return status;
     }
 
-    if (isTx)
     {
         // The image keeps its phase from one DFT to the next (CalcFFT() references them to the PHY timer), and for small
         // imbalances it is close to linear in the gain and phase corrections: solve them from its complex value, as the
         // DC is. Steps of 0.5 dB and 2 deg move it ~-43 and ~-47 dBFS against the -12 dBFS tone, well above the noise.
+        // The Rx QEC applies before the DFT, as on the streamed samples.
+        const char* const qecName = isTx ? "TxQEC" : "RxQEC";
         auto measure = [ctx, rxMeasureOffset](int averages) { return la9310_measure_complex(ctx, rxMeasureOffset, averages); };
         auto setImbalance = [&iqcorr](float gain, float phase) { iqcorr->SetImbalance(gain, phase); };
         const lime::Range<float> gainRange = iqcorr->GetGainRange();
@@ -968,7 +972,7 @@ static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx
         DCResult best{};
         DCLinearModel model{};
         if (dc_solve_zero(rfsoc,
-                "TxQEC",
+                qecName,
                 lime::Range<float>(gainRange.min, gainRange.max, 0.5f),
                 lime::Range<float>(phaseRange.min, phaseRange.max, 2.0f),
                 0,
@@ -991,9 +995,9 @@ static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx
         }
         LMS7002M_LOG(rfsoc,
             lime_LogLevel_Warning,
-            "%s",
-            "TxQEC: the image's complex value does not solve (firmware whose DFTs do not keep the phase?), searching "
-            "the lowest power");
+            "%s: the image's complex value does not solve (firmware whose DFTs do not keep the phase?), searching the "
+            "lowest power",
+            qecName);
         iqcorr->SetImbalance(0, 0);
     }
 
