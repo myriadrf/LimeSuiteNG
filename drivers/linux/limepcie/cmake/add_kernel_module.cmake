@@ -33,6 +33,20 @@ function(add_kernel_module)
     # where Kbuild file will be placed
     set(KBUILD_FILE_DIR "${CMAKE_CURRENT_BINARY_DIR}/${KMOD_NAME}-${PROJECT_VERSION}")
 
+    # Kbuild takes M= as a make word list and pastes it unquoted into shell commands, so a module directory with
+    # whitespace, ':' or shell metacharacters fails late with a cryptic error ("building multiple external modules is
+    # not supported", "Syntax error: "(" unexpected"). Only the build directory matters, the sources are copied there.
+    string(REGEX MATCH "[ \t\r\n:;()|&<>$%\"'`\\]" KBUILD_BAD_CHAR "${KBUILD_FILE_DIR}")
+    if(KBUILD_BAD_CHAR)
+        message(
+            FATAL_ERROR
+                "The kernel module (${KMOD_NAME}) can't be built in\n  ${CMAKE_BINARY_DIR}\n"
+                "because the path contains '${KBUILD_BAD_CHAR}': Linux kbuild doesn't support whitespace or any of "
+                ":;()|&<>$%\"'`\\ in the module path.\n"
+                "Rename the directory, use a build directory with a plain path (cmake -B /path/without/spaces ...), "
+                "or configure with -DBUILD_DRIVERS=OFF to skip the kernel drivers.")
+    endif()
+
     # Generate the Kbuild file through cmake. Include paths are relative to the module's source directory, $(src), so
     # that the Kbuild file also works when the sources are copied elsewhere (DKMS).
     set(KBUILD_INCLUDE_DIR_FLAGS "-I$(src)")
