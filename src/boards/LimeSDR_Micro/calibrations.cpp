@@ -132,20 +132,44 @@ static uint32_t la9310_dft_fcw(CalibrationContext* ctx, double freq_offset)
     return static_cast<int32_t>(static_cast<int64_t>(normalizedFreq * 4294967296.0));
 }
 
+static float to_dbfs(float amplitude)
+{
+    return amplitude > 0 ? 20 * log10(amplitude) : -150;
+}
+
+/// @brief One VSPA DFT bin, normalized to full scale = 1: 512 point Hann windowed DFT of the Rx channel's samples.
+/// A capture now and then fails or comes back empty (seen at ~-118 dBFS, ~0.3% of the DFTs with the -hr firmware at
+/// 50 MS/s, ~4% at 30.72 MS/s): a search would take it for a perfect null, so it is measured again. A real bin never
+/// gets that low: the 12-bit ADC's quantization noise alone keeps it above ~-100 dBFS.
+/// @return false if no capture succeeded
+static bool la9310_dft(CalibrationContext* ctx, uint32_t fcw, complex32f_t& value)
+{
+    constexpr float dftSize = 512;
+    constexpr float emptyPower = 1e-11f; // -110 dBFS
+    constexpr int maxAttempts = 4;
+    for (int attempt = 0; attempt < maxAttempts; ++attempt)
+    {
+        const complex32f_t* bin = ctx->vspa->CalcFFT(ctx->vspa_rx, fcw);
+        if (!bin)
+        {
+            LMS7002M_LOG(ctx->rfsoc, lime_LogLevel_Debug, "%s", "VSPA DFT failed, measuring again");
+            continue;
+        }
+        value = *bin / dftSize;
+        if (std::norm(value) >= emptyPower)
+            return true;
+        LMS7002M_LOG(ctx->rfsoc, lime_LogLevel_Debug, "VSPA DFT empty (%.2f dBFS), measuring again", to_dbfs(std::abs(value)));
+    }
+    LMS7002M_LOG(ctx->rfsoc, lime_LogLevel_Error, "%s", "VSPA DFT measurement failed");
+    return false;
+}
+
 static float la9310_get_rssi_dbfs(CalibrationContext* ctx, double freq_offset)
 {
-    const int samplesToRead = 512;
-    const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, la9310_dft_fcw(ctx, freq_offset));
-    if (!dft_complex_bin)
-    {
-        // Full scale: searches for a minimum avoid the point, raising the gain stops at it
-        LMS7002M_LOG(ctx->rfsoc, lime_LogLevel_Error, "%s", "VSPA DFT measurement failed");
-        return 0;
-    }
-
-    float dft_bin = std::norm(*dft_complex_bin) / (double(samplesToRead) * samplesToRead);
-    float dft_bin_dbfs = dft_bin > 0 ? 10 * log10(dft_bin) : -150;
-    return dft_bin_dbfs;
+    complex32f_t value;
+    if (!la9310_dft(ctx, la9310_dft_fcw(ctx, freq_offset), value))
+        return 0; // Full scale: searches for a minimum avoid the point, raising the gain stops at it
+    return to_dbfs(std::abs(value));
 }
 
 template<typename Ctrl, typename M, typename controlT>
@@ -301,48 +325,87 @@ static void lms7002m_enable_channel_power_controls(lms7002m_context* rfsoc)
     lms7002m_spi_write(rfsoc, 0x0082, afe);
 }
 
-/// @brief An averaged complex DC measurement.
+/// @brief An averaged complex DFT measurement.
 struct DCLevel {
-    complex32f_t mean; ///< DC, normalized so that its power matches la9310_get_rssi_dbfs(ctx, 0)
+    complex32f_t mean; ///< full scale = 1, its power matches la9310_get_rssi_dbfs()
     float sigma; ///< standard error of the mean, same units
+    float spread; ///< standard deviation of one DFT, same units
 };
 
-static float to_dbfs(float amplitude)
+static float median_of(std::vector<float> values)
 {
-    return amplitude > 0 ? 20 * log10(amplitude) : -150;
+    auto middle = values.begin() + values.size() / 2;
+    std::nth_element(values.begin(), middle, values.end());
+    return *middle;
 }
 
-/// @brief Measures the complex DC level at the Rx DFT, averaging several DFTs.
-/// DC keeps its phase from one DFT to the next, so the complex average lowers the noise power by the count of DFTs,
-/// unlike averaging their powers.
-static DCLevel la9310_measure_dc(CalibrationContext* ctx, int averages)
+/// @brief Measures the complex value of one frequency, averaging several DFTs. Needs a signal that keeps its phase
+/// from one DFT to the next: the DC, or a tone coherent with the sample clock (CalcFFT() references every DFT to the
+/// PHY timer's origin). The complex average then lowers the noise power by the count of DFTs, unlike averaging powers.
+/// DFTs far from the median are left out: a capture that started off its time (seen with the -hr firmware, ~1% at
+/// 50 MS/s) has the right power but the wrong phase.
+static DCLevel la9310_measure_complex(CalibrationContext* ctx, double freq_offset, int averages)
 {
-    constexpr float dftSize = 512; // as in la9310_get_rssi_dbfs()
-    complex32f_t sum(0, 0);
-    float sumNorm = 0;
-    int count = 0;
+    const uint32_t fcw = la9310_dft_fcw(ctx, freq_offset);
+    std::vector<complex32f_t> values;
+    values.reserve(averages);
     for (int n = 0; n < averages; ++n)
     {
-        const complex32f_t* bin = ctx->vspa->CalcFFT(ctx->vspa_rx, 0);
-        if (!bin)
-            continue;
-        const complex32f_t value = *bin / dftSize;
-        sum += value;
-        sumNorm += std::norm(value);
-        ++count;
+        complex32f_t value;
+        if (la9310_dft(ctx, fcw, value))
+            values.push_back(value);
     }
-    if (count == 0)
-        return { complex32f_t(0, 0), std::numeric_limits<float>::infinity() };
-    const complex32f_t mean = sum / static_cast<float>(count);
+    if (values.empty())
+        return { complex32f_t(0, 0), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity() };
+
+    if (values.size() >= 3)
+    {
+        std::vector<float> re, im;
+        for (const complex32f_t& v : values)
+        {
+            re.push_back(v.real());
+            im.push_back(v.imag());
+        }
+        const complex32f_t center(median_of(re), median_of(im));
+        std::vector<float> distances;
+        for (const complex32f_t& v : values)
+            distances.push_back(std::abs(v - center));
+        // Noise alone puts a DFT further than 4 times the median distance once in ~70000
+        const float limit = 4 * median_of(distances);
+        const size_t count = values.size();
+        if (limit > 0)
+            values.erase(
+                std::remove_if(
+                    values.begin(), values.end(), [&center, limit](const complex32f_t& v) { return std::abs(v - center) > limit; }),
+                values.end());
+        if (values.size() != count)
+            LMS7002M_LOG(ctx->rfsoc,
+                lime_LogLevel_Debug,
+                "%zu of %zu DFTs left out, further than %.2f dBFS from the median",
+                count - values.size(),
+                count,
+                to_dbfs(limit));
+    }
+
+    complex32f_t sum(0, 0);
+    float sumNorm = 0;
+    for (const complex32f_t& v : values)
+    {
+        sum += v;
+        sumNorm += std::norm(v);
+    }
+    const float count = static_cast<float>(values.size());
+    const complex32f_t mean = sum / count;
     const float variance = count > 1 ? std::max(0.0f, sumNorm / count - std::norm(mean)) * count / (count - 1) : 0;
-    return { mean, std::sqrt(variance / count) };
+    return { mean, std::sqrt(variance / count), std::sqrt(variance) };
 }
 
-/// @brief Linear model of a two-control DC corrector: dc(i, q) = dc(0, 0) + gi * i + gq * q.
-/// gi and gq are complex, as the I and Q controls are not exactly orthogonal nor equal.
+/// @brief Linear model of a two-control corrector: dc(i, q) = dc(0, 0) + gi * i + gq * q, for a DC corrector's I and
+/// Q or the gain and phase of an IQ imbalance corrector against the image.
+/// gi and gq are complex, as the controls are not exactly orthogonal nor equal.
 struct DCLinearModel {
-    complex32f_t gi; ///< DC change per I control step
-    complex32f_t gq; ///< DC change per Q control step
+    complex32f_t gi; ///< change per unit of the I control
+    complex32f_t gq; ///< change per unit of the Q control
 
     /// @brief The control change (di, dq) that would move the DC from dc to zero.
     /// @return false if the controls are too close to parallel to separate I and Q
@@ -356,28 +419,32 @@ struct DCLinearModel {
         return true;
     }
     complex32f_t Predict(complex32f_t dc, float di, float dq) const { return dc + gi * di + gq * dq; }
-    /// @brief The DC change of the smaller control step
+    /// @brief The change of the smaller control's unit
     float StepAmplitude() const { return std::min(std::abs(gi), std::abs(gq)); }
 };
 
 struct DCResult {
-    int16_t i;
-    int16_t q;
+    float i;
+    float q;
     DCLevel dc; ///< measured at (i, q)
 };
 
-/// @brief Finds the corrector values (I, Q) that cancel the DC, from the DC's complex value instead of searching
-/// for the lowest power. Measures at (0,0), (step,0) and (0,step), solves the linear model for the zero, then refines
-/// with Newton steps measured with more averaging: each step picks the integer neighbour of the solution the model
-/// predicts lowest. Every measurement is printed to the debug log.
+/// @brief Finds the corrector values (I, Q) that cancel a signal, from its complex value instead of searching for the
+/// lowest power. Measures at (0,0), (rangeI.step,0) and (0,rangeQ.step), solves the linear model for the zero, then refines with
+/// Newton steps measured with more averaging. With quantized controls each step picks the neighbour of the solution on
+/// the quantum's grid that the model predicts lowest. A step is kept only if its measurement is lower. Every
+/// measurement is printed to the debug log.
+/// @param rangeI, rangeQ the controls' limits, and their steps for the model
+/// @param quantum the controls' resolution: 1 for integer codes, 0 for continuous controls
 /// @param measure function(int averages) returning DCLevel
-/// @return false if the model could not be solved or the result is worse than one control step from the zero
+/// @return false if the DFTs do not keep the phase, if the model could not be solved, or if the result is worse than one
+/// quantum from the zero (continuous controls: not 20 dB below the start) and the noise does not explain it
 template<typename SetIQ, typename Measure>
 static bool dc_solve_zero(lms7002m_context* rfsoc,
     const char* name,
-    int lo,
-    int hi,
-    int step,
+    const lime::Range<float>& rangeI,
+    const lime::Range<float>& rangeQ,
+    float quantum,
     int averages,
     int finalAverages,
     SetIQ&& setIQ,
@@ -385,12 +452,12 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
     DCResult& result,
     DCLinearModel& model)
 {
-    auto measureAt = [&](int i, int q, int count) {
-        setIQ(static_cast<int16_t>(i), static_cast<int16_t>(q));
+    auto measureAt = [&](float i, float q, int count) {
+        setIQ(i, q);
         const DCLevel dc = measure(count);
         LMS7002M_LOG(rfsoc,
             lime_LogLevel_Debug,
-            "%s (%i,%i): DC %+.6f%+.6fj (%.2f dBFS, sigma %.2f dBFS, %i avg)",
+            "%s (%g,%g): %+.6f%+.6fj (%.2f dBFS, sigma %.2f dBFS, %i avg)",
             name,
             i,
             q,
@@ -401,15 +468,18 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
             count);
         return dc;
     };
+    auto onGrid = [quantum](float value, const lime::Range<float>& range) {
+        return std::clamp(quantum > 0 ? std::round(value / quantum) * quantum : value, range.min, range.max);
+    };
 
     const DCLevel d0 = measureAt(0, 0, averages);
-    const DCLevel di = measureAt(step, 0, averages);
-    const DCLevel dq = measureAt(0, step, averages);
-    model.gi = (di.mean - d0.mean) / static_cast<float>(step);
-    model.gq = (dq.mean - d0.mean) / static_cast<float>(step);
+    const DCLevel di = measureAt(rangeI.step, 0, averages);
+    const DCLevel dq = measureAt(0, rangeQ.step, averages);
+    model.gi = (di.mean - d0.mean) / rangeI.step;
+    model.gq = (dq.mean - d0.mean) / rangeQ.step;
     LMS7002M_LOG(rfsoc,
         lime_LogLevel_Debug,
-        "%s model: per I step %+.3e%+.3ej, per Q step %+.3e%+.3ej (%.2f/%.2f dBFS, %.1f deg apart)",
+        "%s model: per I unit %+.3e%+.3ej, per Q unit %+.3e%+.3ej (%.2f/%.2f dBFS, %.1f deg apart)",
         name,
         model.gi.real(),
         model.gi.imag(),
@@ -427,11 +497,40 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
         result = { 0, 0, d0 };
         return false;
     }
+    // At the model's points the signal is well above the noise of one DFT. If the DFTs spread as far as their mean, they
+    // do not keep the signal's phase (older firmware) and the model is noise.
+    for (const DCLevel* d : { &d0, &di, &dq })
+        if (!(d->spread < 0.3f * std::abs(d->mean)))
+        {
+            LMS7002M_LOG(rfsoc,
+                lime_LogLevel_Debug,
+                "%s: one DFT spreads %.2f dBFS around %.2f dBFS, the phase is not stable",
+                name,
+                to_dbfs(d->spread),
+                to_dbfs(std::abs(d->mean)));
+            setIQ(0, 0);
+            result = { 0, 0, d0 };
+            return false;
+        }
 
-    int ci = std::clamp(static_cast<int>(std::lround(si)), lo, hi);
-    int cq = std::clamp(static_cast<int>(std::lround(sq)), lo, hi);
-    LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s solution (%.2f,%.2f) -> (%i,%i)", name, si, sq, ci, cq);
-    result = { static_cast<int16_t>(ci), static_cast<int16_t>(cq), measureAt(ci, cq, finalAverages) };
+    float ci = onGrid(si, rangeI);
+    float cq = onGrid(sq, rangeQ);
+    LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s solution (%.4g,%.4g) -> (%g,%g)", name, si, sq, ci, cq);
+    result = { ci, cq, measureAt(ci, cq, finalAverages) };
+
+    // With quantized controls the steps have to tell neighbours apart: average until the noise is a third of a quantum,
+    // up to 8 times finalAverages (the noise of one DFT grows with the sample rate: at 122.88 MS/s 32 DFTs leave
+    // ~-79 dBFS, more than one Tx DC code)
+    if (quantum > 0)
+    {
+        const float target = model.StepAmplitude() * quantum / 3;
+        if (result.dc.sigma > target)
+        {
+            const float needed = std::ceil(finalAverages * std::pow(result.dc.sigma / target, 2.0f));
+            finalAverages = static_cast<int>(std::min(needed, 8.0f * finalAverages));
+            result.dc = measureAt(ci, cq, finalAverages);
+        }
+    }
 
     // Newton steps from the measured point: the model's slopes are kept, its offset is replaced by the measurement
     constexpr int maxNewtonSteps = 3;
@@ -442,26 +541,30 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
             break;
         const float ti = result.i + ddi;
         const float tq = result.q + ddq;
-        int bestI = result.i;
-        int bestQ = result.q;
+        float bestI = result.i;
+        float bestQ = result.q;
         float bestPredicted = std::abs(result.dc.mean);
-        for (int i : { static_cast<int>(std::floor(ti)), static_cast<int>(std::ceil(ti)) })
-            for (int q : { static_cast<int>(std::floor(tq)), static_cast<int>(std::ceil(tq)) })
+        auto consider = [&](float i, float q) {
+            const float predicted = std::abs(model.Predict(result.dc.mean, i - result.i, q - result.q));
+            if (predicted < bestPredicted)
             {
-                if (i < lo || i > hi || q < lo || q > hi)
-                    continue;
-                const float predicted =
-                    std::abs(model.Predict(result.dc.mean, static_cast<float>(i - result.i), static_cast<float>(q - result.q)));
-                if (predicted < bestPredicted)
-                {
-                    bestPredicted = predicted;
-                    bestI = i;
-                    bestQ = q;
-                }
+                bestPredicted = predicted;
+                bestI = i;
+                bestQ = q;
             }
+        };
+        if (quantum > 0)
+        {
+            for (float i : { std::floor(ti / quantum) * quantum, std::ceil(ti / quantum) * quantum })
+                for (float q : { std::floor(tq / quantum) * quantum, std::ceil(tq / quantum) * quantum })
+                    if (i >= rangeI.min && i <= rangeI.max && q >= rangeQ.min && q <= rangeQ.max)
+                        consider(i, q);
+        }
+        else
+            consider(onGrid(ti, rangeI), onGrid(tq, rangeQ));
         LMS7002M_LOG(rfsoc,
             lime_LogLevel_Debug,
-            "%s Newton #%i: target (%.2f,%.2f), best integer (%i,%i) predicted %.2f dBFS",
+            "%s Newton #%i: target (%.4g,%.4g), best (%g,%g) predicted %.2f dBFS",
             name,
             n,
             ti,
@@ -474,12 +577,12 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
         const DCLevel d = measureAt(bestI, bestQ, finalAverages);
         if (std::abs(d.mean) >= std::abs(result.dc.mean))
             break; // the measurement does not confirm the model's prediction, keep the measured best
-        result = { static_cast<int16_t>(bestI), static_cast<int16_t>(bestQ), d };
+        result = { bestI, bestQ, d };
     }
     setIQ(result.i, result.q);
 
-    // Rounding to integers leaves at most ~0.7 of a step; worse means the model does not hold
-    const float limit = std::max(model.StepAmplitude(), 3 * result.dc.sigma);
+    // Rounding to the grid leaves at most ~0.7 of a quantum; worse means the model does not hold
+    const float limit = std::max(quantum > 0 ? model.StepAmplitude() * quantum : 0.1f * std::abs(d0.mean), 3 * result.dc.sigma);
     return std::abs(result.dc.mean) <= limit;
 }
 
@@ -505,25 +608,26 @@ static void limesdrmicro_calibrate_rx_dc(CalibrationContext* ctx, uint8_t channe
     analogDC->Enabled(true);
     analogDC->SetDCOffset(complex16_t(0, 0));
 
-    auto measure = [ctx](int averages) { return la9310_measure_dc(ctx, averages); };
-    auto setAnalog = [&analogDC](int16_t i, int16_t q) { analogDC->SetDCOffset(complex16_t(i, q)); };
+    auto measure = [ctx](int averages) { return la9310_measure_complex(ctx, 0, averages); };
+    auto setAnalog = [&analogDC](float i, float q) {
+        analogDC->SetDCOffset(complex16_t(static_cast<int16_t>(i), static_cast<int16_t>(q)));
+    };
 
     // Steps of 32 move the DC ~40 dB above the noise, so the model's slopes need little averaging
     const lime::Range<float> range = analogDC->GetRange();
-    const int lo = static_cast<int>(range.min);
-    const int hi = static_cast<int>(range.max);
+    const lime::Range<float> steps(range.min, range.max, 32);
     constexpr int modelAverages = 4;
     constexpr int finalAverages = 16;
     DCResult best{};
     DCLinearModel model{};
-    if (!dc_solve_zero(rfsoc, "RxDC", lo, hi, 32, modelAverages, finalAverages, setAnalog, measure, best, model))
+    if (!dc_solve_zero(rfsoc, "RxDC", steps, steps, 1, modelAverages, finalAverages, setAnalog, measure, best, model))
         LMS7002M_LOG(rfsoc, lime_LogLevel_Warning, "%s", "RxDC residual is larger than one corrector step");
 
     LMS7002M_LOG(rfsoc,
         lime_LogLevel_Verbose,
         "RxDC offset (analog) I:%3i, Q:%3i, residual %.2f dBFS (sigma %.2f dBFS), one step %.2f dBFS",
-        best.i,
-        best.q,
+        static_cast<int>(best.i),
+        static_cast<int>(best.q),
         to_dbfs(std::abs(best.dc.mean)),
         to_dbfs(best.dc.sigma),
         to_dbfs(model.StepAmplitude()));
@@ -531,17 +635,28 @@ static void limesdrmicro_calibrate_rx_dc(CalibrationContext* ctx, uint8_t channe
     if (rxDigitalDCTrim)
     {
         // VSPA DC offset in 1/32768 of full scale; 256 is ~-42 dBFS, well above the noise
-        auto setDigital = [&digitalDC](int16_t i, int16_t q) { digitalDC->SetDCOffset(complex16_t(i, q)); };
+        auto setDigital = [&digitalDC](float i, float q) {
+            digitalDC->SetDCOffset(complex16_t(static_cast<int16_t>(i), static_cast<int16_t>(q)));
+        };
         DCResult trim{};
         DCLinearModel digitalModel{};
-        if (dc_solve_zero(
-                rfsoc, "RxDC digital", -2048, 2048, 256, finalAverages, finalAverages, setDigital, measure, trim, digitalModel))
+        if (dc_solve_zero(rfsoc,
+                "RxDC digital",
+                lime::Range<float>(-2048, 2048, 256),
+                lime::Range<float>(-2048, 2048, 256),
+                1,
+                finalAverages,
+                finalAverages,
+                setDigital,
+                measure,
+                trim,
+                digitalModel))
         {
             LMS7002M_LOG(rfsoc,
                 lime_LogLevel_Verbose,
                 "RxDC offset (digital) I:%5i, Q:%5i, residual %.2f dBFS (sigma %.2f dBFS)",
-                trim.i,
-                trim.q,
+                static_cast<int>(trim.i),
+                static_cast<int>(trim.q),
                 to_dbfs(std::abs(trim.dc.mean)),
                 to_dbfs(trim.dc.sigma));
         }
@@ -839,6 +954,47 @@ static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx
     {
         printf("Failed to generate tone\n");
         return status;
+    }
+
+    if (isTx)
+    {
+        // The image keeps its phase from one DFT to the next (CalcFFT() references them to the PHY timer), and for small
+        // imbalances it is close to linear in the gain and phase corrections: solve them from its complex value, as the
+        // DC is. Steps of 0.5 dB and 2 deg move it ~-43 and ~-47 dBFS against the -12 dBFS tone, well above the noise.
+        auto measure = [ctx, rxMeasureOffset](int averages) { return la9310_measure_complex(ctx, rxMeasureOffset, averages); };
+        auto setImbalance = [&iqcorr](float gain, float phase) { iqcorr->SetImbalance(gain, phase); };
+        const lime::Range<float> gainRange = iqcorr->GetGainRange();
+        const lime::Range<float> phaseRange = iqcorr->GetPhaseRange();
+        DCResult best{};
+        DCLinearModel model{};
+        if (dc_solve_zero(rfsoc,
+                "TxQEC",
+                lime::Range<float>(gainRange.min, gainRange.max, 0.5f),
+                lime::Range<float>(phaseRange.min, phaseRange.max, 2.0f),
+                0,
+                4,
+                32,
+                setImbalance,
+                measure,
+                best,
+                model))
+        {
+            LMS7002M_LOG(rfsoc,
+                lime_LogLevel_Verbose,
+                "QEC gain: %g db, phase: %g deg, image %.2f dBFS (sigma %.2f dBFS)",
+                best.i,
+                best.q,
+                to_dbfs(std::abs(best.dc.mean)),
+                to_dbfs(best.dc.sigma));
+            lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_LNA_RFE, 0);
+            return tone_generator->Enabled(false);
+        }
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Warning,
+            "%s",
+            "TxQEC: the image's complex value does not solve (firmware whose DFTs do not keep the phase?), searching "
+            "the lowest power");
+        iqcorr->SetImbalance(0, 0);
     }
 
     float lastPhase = 0;
@@ -1149,20 +1305,19 @@ static float power_to_dbfs(float power)
 }
 
 /// @brief Measures the power at freq_offset from the Rx LO, averaging several DFTs.
-/// For a tone whose phase changes from one DFT to the next, unlike the Rx DC in la9310_measure_dc().
+/// Does not need the phase, unlike la9310_measure_complex(): also for firmware whose DFTs do not keep it.
 static PowerLevel la9310_measure_power(CalibrationContext* ctx, double freq_offset, int averages)
 {
-    constexpr float dftSize = 512; // as in la9310_get_rssi_dbfs()
     const uint32_t fcw = la9310_dft_fcw(ctx, freq_offset);
     float sum = 0;
     float sumSquares = 0;
     int count = 0;
     for (int n = 0; n < averages; ++n)
     {
-        const complex32f_t* bin = ctx->vspa->CalcFFT(ctx->vspa_rx, fcw);
-        if (!bin)
+        complex32f_t value;
+        if (!la9310_dft(ctx, fcw, value))
             continue;
-        const float power = std::norm(*bin / dftSize);
+        const float power = std::norm(value);
         sum += power;
         sumSquares += power * power;
         ++count;
@@ -1361,12 +1516,42 @@ static OpStatus limesdrmicro_calibrate_tx_dc(CalibrationContext* ctx, uint16_t c
         return status;
     }
 
-    // The leakage's phase changes from one DFT to the next (the Tx and Rx LOs are offset by a fraction of the sample
-    // rate), so it is minimized by its power instead of solving its complex value, as the Rx DC is.
+    const lime::Range<float> range = analogDC->GetRange();
+
+    // The leakage keeps its phase from one DFT to the next (CalcFFT() references them to the PHY timer), so its complex
+    // value is solved as the Rx DC's is. The corrector moves it by ~-83 dBFS per code: steps of 128 lift it ~40 dB
+    // above the noise of one DFT, and 32 complex averages bring the noise down to ~-90 dBFS.
+    auto measureComplex = [ctx, rxMeasureOffset](int averages) { return la9310_measure_complex(ctx, rxMeasureOffset, averages); };
+    auto setAnalogF = [&analogDC](float i, float q) {
+        analogDC->SetDCOffset(complex16_t(static_cast<int16_t>(i), static_cast<int16_t>(q)));
+    };
+    DCResult best{};
+    DCLinearModel model{};
+    const lime::Range<float> steps(range.min, range.max, 128);
+    if (dc_solve_zero(rfsoc, "TxDC", steps, steps, 1, 4, 32, setAnalogF, measureComplex, best, model))
+    {
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Verbose,
+            "TxDC offset (analog) I:%5i, Q:%5i, residual %.2f dBFS (sigma %.2f dBFS), one step %.2f dBFS",
+            static_cast<int>(best.i),
+            static_cast<int>(best.q),
+            to_dbfs(std::abs(best.dc.mean)),
+            to_dbfs(best.dc.sigma),
+            to_dbfs(model.StepAmplitude()));
+        tone_generator->Enabled(false);
+        lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_LNA_RFE, 0);
+        return OpStatus::Success;
+    }
+    LMS7002M_LOG(rfsoc,
+        lime_LogLevel_Warning,
+        "%s",
+        "TxDC: the leakage's complex value does not solve (firmware whose DFTs do not keep the phase?), minimizing its power");
+    analogDC->SetDCOffset(complex16_t(0, 0));
+
+    // Without the phase: minimize the power instead
     auto measure = [ctx, rxMeasureOffset](int averages) { return la9310_measure_power(ctx, rxMeasureOffset, averages); };
     auto setAnalog = [&analogDC](int16_t i, int16_t q) { analogDC->SetDCOffset(complex16_t(i, q)); };
 
-    const lime::Range<float> range = analogDC->GetRange();
     const int lo = static_cast<int>(range.min);
     const int hi = static_cast<int>(range.max);
     constexpr int gridStep = 256;
