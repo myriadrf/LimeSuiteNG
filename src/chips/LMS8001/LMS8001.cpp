@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -742,8 +743,8 @@ OpStatus LMS8001::optim_PLL_LoopBW(double PM_deg, double fc, bool fitKVCO, uint8
 {
     // Calculate Phase Margin in radians
     // Calculate angle frequency for fc
-    const double PM_rad = PM_deg * M_PI / 180.0;
-    const double wc = 2.0 * M_PI * fc;
+    const double PM_rad = PM_deg * std::numbers::pi / 180.0;
+    const double wc = 2.0 * std::numbers::pi * fc;
 
     // Get initial CP current settings
     const int PULSE_INIT = ReadPLL(PULSE_n, profile);
@@ -777,7 +778,7 @@ OpStatus LMS8001::optim_PLL_LoopBW(double PM_deg, double fc, bool fitKVCO, uint8
 
     // Read Feedback-Divider Modulus
     const double N = getNDIV(profile);
-    const double Kvco = 2 * M_PI * KVCO_avg;
+    const double Kvco = 2 * std::numbers::pi * KVCO_avg;
 
     constexpr double LMS8001_C1_STEP = 1.2e-12;
     constexpr double LMS8001_C2_STEP = 10.0e-12;
@@ -792,7 +793,7 @@ OpStatus LMS8001::optim_PLL_LoopBW(double PM_deg, double fc, bool fitKVCO, uint8
     for (int cp_pulse = 63; cp_pulse >= 4; --cp_pulse)
     {
         const double Icp = ICT_CP_INIT * 25.0e-6 / 16.0 * cp_pulse;
-        const double Kphase = Icp / (2 * M_PI);
+        const double Kphase = Icp / (2 * std::numbers::pi);
 
         const double gamma = 1.045;
         const double T31 = 0.1;

@@ -14,12 +14,23 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 
+#include <initializer_list>
+
 using namespace lime;
 
 static bool limerfe_8001p_gui_isRegistered =
     RegisterToFactory<SOC_GUIFactory, &LimeRFE_8001P_wxgui::Create>(LimeRFE_8001P::DeviceTreeClass);
 
 namespace {
+
+// wxArrayString has no initializer_list constructor before wxWidgets 3.1
+wxArrayString ItemList(std::initializer_list<const char*> items)
+{
+    wxArrayString list;
+    for (const char* item : items)
+        list.Add(item);
+    return list;
+}
 
 wxChoice* NewChoice(wxWindow* parent, const wxArrayString& items, int selection = 0)
 {
@@ -80,7 +91,7 @@ wxWindow* LimeRFE_8001P_wxgui::CreateBoardPage(wxWindow* parent)
     wxStaticBoxSizer* boardBox = new wxStaticBoxSizer(wxHORIZONTAL, page, "Board");
     wxWindow* bp = boardBox->GetStaticBox();
     boardBox->Add(new wxStaticText(bp, wxID_ANY, "SPI routed to:"), 0, wxALIGN_CENTER_VERTICAL | wxALL, 2);
-    cmbActiveChannel = NewChoice(bp, { "Channel 1", "Channel 2" });
+    cmbActiveChannel = NewChoice(bp, ItemList({ "Channel 1", "Channel 2" }));
     cmbActiveChannel->SetToolTip("The channel whose LMS8001 and SC1905 the board's SPI goes to. "
                                  "The LMS8001 and SC1905 panels select their channel on their own.");
     cmbActiveChannel->Bind(wxEVT_CHOICE, &LimeRFE_8001P_wxgui::OnBoardControlChanged, this);
@@ -125,14 +136,14 @@ wxWindow* LimeRFE_8001P_wxgui::CreateBoardPage(wxWindow* parent)
         };
 
         const wxString n = wxString::Format("%i", ch + 1);
-        c.txrx = addChoice("TX/RX switch", { "RX", "TX" }, "TXRX_" + n);
+        c.txrx = addChoice("TX/RX switch", ItemList({ "RX", "TX" }), "TXRX_" + n);
         c.txAttenuation = addChoice("TX attenuation [dB]", attenuations, "TX" + n + "_ATT");
         c.orxAttenuation = addChoice("ORX attenuation [dB]", attenuations, "ORX" + n + "_ATT");
         c.lnaEnable = addCheck("LNA enable", "LNA" + n + "_EN");
         c.bypassAmp = addCheck("Bypass AMP", "BP_AMP" + n);
         c.disableAmp = addCheck("Disable AMP", "SD_AMP" + n);
         c.pdaEnable = addCheck("PDA enable", "PDA" + n + "_EN");
-        c.daA_B_CTRL = addChoice("DA select", { "B", "A" }, "DA" + n + "_A_B_CTRL");
+        c.daA_B_CTRL = addChoice("DA select", ItemList({ "B", "A" }), "DA" + n + "_A_B_CTRL");
         c.daA_EN = addCheck("DA A enable", "DA" + n + "_A_EN");
         c.daB_EN = addCheck("DA B enable", "DA" + n + "_B_EN");
         c.lms8001_RESETn = addCheck("LMS8001 enable", "LMS8001_#" + n + "_RESETn: the LMS8001 is out of reset when checked");
