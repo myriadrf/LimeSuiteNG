@@ -15,22 +15,13 @@ template<class T> class fixed_size_queue
         storage.resize(mCapacity);
     }
 
-    T& front()
-    {
-        return storage[head];
-    }
+    T& front() { return storage[head]; }
 
     T& back() { return storage[(head + count) % mCapacity]; }
 
-    bool empty() const
-    {
-        return count == 0;
-    }
+    bool empty() const { return count == 0; }
 
-    size_t size() const
-    {
-        return count;
-    }
+    size_t size() const { return count; }
 
     size_t capacity() const { return mCapacity; }
 

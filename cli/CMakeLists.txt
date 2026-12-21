@@ -74,7 +74,9 @@ set_target_properties(limeOEM PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINAR
 target_link_libraries(limeOEM PRIVATE cli-shared)
 target_precompile_headers(limeOEM REUSE_FROM cli-shared)
 
-add_executable(limeGPIO limeGPIO.cpp)
+add_executable(
+    limeGPIO
+    limeGPIO.cpp)
 set_target_properties(limeGPIO PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 target_link_libraries(limeGPIO PRIVATE cli-shared)
 
@@ -82,6 +84,9 @@ if(UNIX AND NOT APPLE)
     add_subdirectory(limeVSPA)
 endif()
 
-install(TARGETS limeDevice limeSPI limeFLASH limeTRX limeConfig limeOEM limeCSR limePPSDO limeI2C limeGPIO COMPONENT cli DESTINATION bin)
+install(
+    TARGETS limeDevice limeSPI limeFLASH limeTRX limeConfig limeOEM limeCSR limePPSDO limeI2C limeGPIO
+    COMPONENT cli
+    DESTINATION bin)
 
 add_subdirectory(utilities)

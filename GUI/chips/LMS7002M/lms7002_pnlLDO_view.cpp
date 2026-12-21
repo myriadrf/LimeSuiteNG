@@ -21,10 +21,7 @@ struct LDOControls {
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define LDO(name) \
-    { \
-        LMS7002MCSR::SPDUP_LDO_##name, LMS7002MCSR::EN_LOADIMP_LDO_##name, LMS7002MCSR::RDIV_##name \
-    }
+#define LDO(name) { LMS7002MCSR::SPDUP_LDO_##name, LMS7002MCSR::EN_LOADIMP_LDO_##name, LMS7002MCSR::RDIV_##name }
 const LDOControls ldos[] = {
     LDO(TBB),
     LDO(TIA12),
