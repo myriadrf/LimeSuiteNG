@@ -124,14 +124,18 @@ static void PlotSamples(const complex16_t* samples, size_t count)
 //     }
 // }
 
+/// @brief The VSPA DFT NCO frequency control word that moves freq_offset to the measured bin.
+static uint32_t la9310_dft_fcw(CalibrationContext* ctx, float freq_offset)
+{
+    const double normalizedFreq = double(freq_offset) / (double(ctx->adc_rate));
+    // Scale while signed: negative frequencies wrap to the upper half of the 32bit range
+    return static_cast<int32_t>(static_cast<int64_t>(normalizedFreq * 4294967296.0));
+}
+
 static float la9310_get_rssi_dbfs(CalibrationContext* ctx, float freq_offset)
 {
     const int samplesToRead = 512;
-    const double normalizedFreq = double(freq_offset) / (double(ctx->adc_rate));
-
-    // Scale while signed: negative frequencies wrap to the upper half of the 32bit range
-    const int32_t nco_fcw = static_cast<int64_t>(normalizedFreq * 4294967296.0);
-    const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, nco_fcw);
+    const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, la9310_dft_fcw(ctx, freq_offset));
     if (!dft_complex_bin)
     {
         // Full scale: searches for a minimum avoid the point, raising the gain stops at it
@@ -1133,6 +1137,200 @@ static OpStatus RaiseRxGainToOptimalLevel(CalibrationContext* ctx, double txTone
     return OpStatus::Success;
 }
 
+/// @brief An averaged power measurement of one DFT bin.
+struct PowerLevel {
+    float mean; ///< power, full scale = 1, as la9310_get_rssi_dbfs() in linear units
+    float sigma; ///< standard error of the mean, same units
+};
+
+static float power_to_dbfs(float power)
+{
+    return power > 0 ? 10 * log10(power) : -150;
+}
+
+/// @brief Measures the power at freq_offset from the Rx LO, averaging several DFTs.
+/// For a tone whose phase changes from one DFT to the next, unlike the Rx DC in la9310_measure_dc().
+static PowerLevel la9310_measure_power(CalibrationContext* ctx, float freq_offset, int averages)
+{
+    constexpr float dftSize = 512; // as in la9310_get_rssi_dbfs()
+    const uint32_t fcw = la9310_dft_fcw(ctx, freq_offset);
+    float sum = 0;
+    float sumSquares = 0;
+    int count = 0;
+    for (int n = 0; n < averages; ++n)
+    {
+        const complex32f_t* bin = ctx->vspa->CalcFFT(ctx->vspa_rx, fcw);
+        if (!bin)
+            continue;
+        const float power = std::norm(*bin / dftSize);
+        sum += power;
+        sumSquares += power * power;
+        ++count;
+    }
+    if (count == 0)
+        return { std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity() };
+    const float mean = sum / count;
+    const float variance = count > 1 ? std::max(0.0f, sumSquares / count - mean * mean) * count / (count - 1) : 0;
+    return { mean, std::sqrt(variance / count) };
+}
+
+/// @brief Quadratic model of the power left by a two-control DC corrector, around a center (ci, cq):
+/// p(ci + x, cq + y) = p(ci, cq) + bi * x + bq * y + hii * x^2 + 2 * hiq * x * y + hqq * y^2.
+/// It is exact for a linear corrector, |dc + gi * i + gq * q|^2 plus the noise floor, and does not need the DC's phase.
+struct DCPowerModel {
+    float bi, bq; ///< gradient at the center
+    float hii, hiq, hqq; ///< curvature, does not depend on the center: |gi|^2, Re(gi * conj(gq)), |gq|^2
+
+    /// @brief The offset (x, y) from the center to the minimum.
+    /// @return false if the curvature is not positive definite, so there is no minimum
+    bool Solve(float& x, float& y) const
+    {
+        const float det = hii * hqq - hiq * hiq;
+        if (!(hii > 0 && hqq > 0 && det > 0.1f * hii * hqq)) // controls more than ~18 deg from parallel
+            return false;
+        x = (hiq * bq - hqq * bi) / (2 * det);
+        y = (hiq * bi - hii * bq) / (2 * det);
+        return true;
+    }
+    /// @brief The power of the DC (I, Q) away from the minimum, where the corrector cancels it: without the noise floor
+    float Leakage(float x, float y) const { return hii * x * x + 2 * hiq * x * y + hqq * y * y; }
+};
+
+struct DCPowerResult {
+    int16_t i;
+    int16_t q;
+    PowerLevel measured; ///< at (i, q): the leakage and the noise floor, which hides the leakage close to the minimum
+    float minI, minQ; ///< the minimum estimated from the last gradient
+    float leakage; ///< leakage power at (i, q) estimated by the model, from its distance to the minimum
+};
+
+/// @brief Finds the corrector values (I, Q) that minimize the power of a tone whose phase is not stable between
+/// measurements, such as the Tx LO leakage seen through a receiver tuned to another LO. Fits the quadratic power model
+/// on a 3x3 grid around (0,0), then refines its minimum with Newton steps: gradients from central differences of
+/// smaller steps around the solution, curvature kept from the grid fit. Every measurement is printed to the debug log.
+/// The noise floor adds the same power at both sides of a central difference, so the gradients locate the minimum
+/// even where the measured power around it is no lower than the floor.
+/// @param steps central difference steps of the Newton refinements, the last one repeats until the solution holds
+/// @param averages DFTs averaged per measurement of the Newton steps but the last one
+/// @param finalAverages DFTs averaged per measurement of the last Newton step, whose gradient gives the result
+/// @return false if the model could not be solved
+template<typename SetIQ, typename Measure>
+static bool dc_solve_min_power(lms7002m_context* rfsoc,
+    const char* name,
+    int lo,
+    int hi,
+    int gridStep,
+    int gridAverages,
+    const std::vector<int>& steps,
+    int averages,
+    int finalAverages,
+    SetIQ&& setIQ,
+    Measure&& measure,
+    DCPowerResult& result)
+{
+    auto measureAt = [&](int i, int q, int count) {
+        i = std::clamp(i, lo, hi);
+        q = std::clamp(q, lo, hi);
+        setIQ(static_cast<int16_t>(i), static_cast<int16_t>(q));
+        const PowerLevel p = measure(count);
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Debug,
+            "%s (%i,%i): %.2f dBFS (sigma %.2f dBFS, %i avg)",
+            name,
+            i,
+            q,
+            power_to_dbfs(p.mean),
+            power_to_dbfs(p.sigma),
+            count);
+        return p;
+    };
+
+    // 3x3 grid: least squares fit of the six model terms, in closed form for the symmetric grid
+    DCPowerModel model{};
+    {
+        float p[3][3];
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                p[x + 1][y + 1] = measureAt(x * gridStep, y * gridStep, gridAverages).mean;
+        const float s = static_cast<float>(gridStep);
+        float sumX = 0, sumY = 0, sumXY = 0;
+        float colEdges = 0, colCenter = 0, rowEdges = 0, rowCenter = 0;
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+            {
+                const float v = p[x + 1][y + 1];
+                sumX += x * v;
+                sumY += y * v;
+                sumXY += x * y * v;
+                (x == 0 ? colCenter : colEdges) += v;
+                (y == 0 ? rowCenter : rowEdges) += v;
+            }
+        model.bi = sumX / (6 * s);
+        model.bq = sumY / (6 * s);
+        model.hiq = sumXY / (4 * 2 * s * s);
+        model.hii = (colEdges / 6 - colCenter / 3) / (s * s);
+        model.hqq = (rowEdges / 6 - rowCenter / 3) / (s * s);
+    }
+    LMS7002M_LOG(rfsoc,
+        lime_LogLevel_Debug,
+        "%s model: per I step %.2f dBFS, per Q step %.2f dBFS, %.1f deg apart",
+        name,
+        power_to_dbfs(model.hii),
+        power_to_dbfs(model.hqq),
+        std::acos(std::clamp(model.hiq / std::sqrt(std::max(model.hii * model.hqq, 1e-30f)), -1.0f, 1.0f)) * 180 / M_PI);
+
+    float x, y;
+    if (!model.Solve(x, y))
+    {
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s model has no minimum", name);
+        setIQ(0, 0);
+        result = { 0, 0, measure(finalAverages), 0, 0, std::numeric_limits<float>::quiet_NaN() };
+        return false;
+    }
+    int ci = std::clamp(static_cast<int>(std::lround(x)), lo, hi);
+    int cq = std::clamp(static_cast<int>(std::lround(y)), lo, hi);
+    LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s solution (%.2f,%.2f) -> (%i,%i)", name, x, y, ci, cq);
+    float minI = x;
+    float minQ = y;
+
+    // Newton steps: only the gradient changes with the center
+    constexpr int maxRepeats = 3;
+    for (size_t n = 0, repeats = 0; n < steps.size() && repeats < maxRepeats; n = std::min(n + 1, steps.size() - 1))
+    {
+        const int step = steps[n];
+        const bool last = n + 1 == steps.size();
+        const int count = last ? finalAverages : averages;
+        const float s = static_cast<float>(step);
+        const PowerLevel pi1 = measureAt(ci + step, cq, count);
+        const PowerLevel pi0 = measureAt(ci - step, cq, count);
+        const PowerLevel pq1 = measureAt(ci, cq + step, count);
+        const PowerLevel pq0 = measureAt(ci, cq - step, count);
+        model.bi = (pi1.mean - pi0.mean) / (2 * s);
+        model.bq = (pq1.mean - pq0.mean) / (2 * s);
+        if (!model.Solve(x, y))
+            break;
+        minI = ci + x;
+        minQ = cq + y;
+        const int ni = std::clamp(ci + static_cast<int>(std::lround(x)), lo, hi);
+        const int nq = std::clamp(cq + static_cast<int>(std::lround(y)), lo, hi);
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s Newton step %i: move (%.2f,%.2f) -> (%i,%i)", name, step, x, y, ni, nq);
+        if (last && ni == ci && nq == cq)
+            break;
+        ci = ni;
+        cq = nq;
+        if (last)
+            ++repeats;
+    }
+
+    result.i = static_cast<int16_t>(ci);
+    result.q = static_cast<int16_t>(cq);
+    result.measured = measureAt(ci, cq, finalAverages);
+    result.minI = minI;
+    result.minQ = minQ;
+    result.leakage = model.Leakage(ci - minI, cq - minQ);
+    return true;
+}
+
 static OpStatus limesdrmicro_calibrate_tx_dc(CalibrationContext* ctx, uint16_t channel, double txToneFreq)
 {
     lms7002m_context* rfsoc = ctx->rfsoc;
@@ -1147,9 +1345,9 @@ static OpStatus limesdrmicro_calibrate_tx_dc(CalibrationContext* ctx, uint16_t c
 
     std::unique_ptr<IDCCorrector> analogDC = std::make_unique<LMS7002M_DC>(rfsoc, TRXDir::Tx, channel);
     analogDC->Enabled(true);
-    int16_t dci = 0, dcq = 0;
-    analogDC->SetDCOffset(complex16_t(dci, dcq));
+    analogDC->SetDCOffset(complex16_t(0, 0));
 
+    // The Tx LO leakage, at the Tx LO, seen by the receiver tuned to another LO
     const float rxMeasureOffset = ctx->tx_lo - ctx->rx_lo;
 
     auto tone_generator = ctx->vspa->GetTxToneGenerator(0);
@@ -1159,33 +1357,62 @@ static OpStatus limesdrmicro_calibrate_tx_dc(CalibrationContext* ctx, uint16_t c
     status = tone_generator->Enabled(true);
     if (status != OpStatus::Success)
     {
-        printf("Failed to generate tone\n");
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Error, "%s", "TxDC: failed to generate tone");
         return status;
     }
 
-    // analog
-    for (int i = 0; i < 1; ++i)
-    {
-        dci = bisection_find_min_rssi2(
-            analogDC->GetRange(),
-            [&analogDC](float value) { analogDC->SetDCI(value); },
-            [&ctx, rxMeasureOffset]() { return la9310_get_rssi_dbfs(ctx, rxMeasureOffset); });
+    // The leakage's phase changes from one DFT to the next (the Tx and Rx LOs are offset by a fraction of the sample
+    // rate), so it is minimized by its power instead of solving its complex value, as the Rx DC is.
+    auto measure = [ctx, rxMeasureOffset](int averages) { return la9310_measure_power(ctx, rxMeasureOffset, averages); };
+    auto setAnalog = [&analogDC](int16_t i, int16_t q) { analogDC->SetDCOffset(complex16_t(i, q)); };
 
-        dcq = bisection_find_min_rssi2(
-            analogDC->GetRange(),
-            [&analogDC](float value) { analogDC->SetDCQ(value); },
-            [&ctx, rxMeasureOffset]() { return la9310_get_rssi_dbfs(ctx, rxMeasureOffset); });
+    const lime::Range<float> range = analogDC->GetRange();
+    const int lo = static_cast<int>(range.min);
+    const int hi = static_cast<int>(range.max);
+    constexpr int gridStep = 256;
+    constexpr int gridAverages = 4;
+    // Measured at the device: a single ±16 gradient of 8 DFTs puts the minimum within ~0.45 code (1 sigma), of 32 DFTs
+    // within ~0.3, where the leakage drifts as much between calibrations. Larger steps bias it: the corrector is not
+    // exactly linear over ±64 and more.
+    const std::vector<int> newtonSteps{ 64, 16 };
+    constexpr int newtonAverages = 8;
+    constexpr int finalAverages = 32;
+    DCPowerResult result{};
+    if (dc_solve_min_power(
+            rfsoc, "TxDC", lo, hi, gridStep, gridAverages, newtonSteps, newtonAverages, finalAverages, setAnalog, measure, result))
+    {
+        // At the minimum the measurement is mostly the receiver's noise floor: the model tells the leakage itself
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Verbose,
+            "TxDC offset (analog) I:%5i, Q:%5i, minimum at (%.2f,%.2f), leakage %.2f dBFS estimated, "
+            "%.2f dBFS measured (sigma %.2f dBFS) with the noise floor",
+            result.i,
+            result.q,
+            result.minI,
+            result.minQ,
+            power_to_dbfs(result.leakage),
+            power_to_dbfs(result.measured.mean),
+            power_to_dbfs(result.measured.sigma));
+    }
+    else
+    {
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Warning, "%s", "TxDC power model has no minimum, searching I and Q separately");
+        const int16_t dci = bisection_find_min_rssi2(
+            range, [&analogDC](float value) { analogDC->SetDCI(value); }, [&measure]() { return power_to_dbfs(measure(1).mean); });
+        const int16_t dcq = bisection_find_min_rssi2(
+            range, [&analogDC](float value) { analogDC->SetDCQ(value); }, [&measure]() { return power_to_dbfs(measure(1).mean); });
+        const PowerLevel residual = measure(finalAverages);
+        LMS7002M_LOG(rfsoc,
+            lime_LogLevel_Verbose,
+            "TxDC offset (analog) I:%5i, Q:%5i, %.2f dBFS measured (sigma %.2f dBFS)",
+            dci,
+            dcq,
+            power_to_dbfs(residual.mean),
+            power_to_dbfs(residual.sigma));
     }
 
-    LMS7002M_LOG(rfsoc,
-        lime_LogLevel_Verbose,
-        "TxDC offset (analog) I:%3i, Q:%3i, %s",
-        dci,
-        dcq,
-        rssi_to_string(la9310_get_rssi_dbfs(ctx, rxMeasureOffset)));
-
-    status = tone_generator->Enabled(false);
-    spi_batch_modify_csr(&batch, LMS7002M_PD_LNA_RFE, 0);
+    tone_generator->Enabled(false);
+    lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_LNA_RFE, 0);
     return OpStatus::Success;
 }
 
