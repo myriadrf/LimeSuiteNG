@@ -15,6 +15,8 @@
 #include <wx/textctrl.h>
 #include <wx/utils.h>
 
+#include <initializer_list>
+
 using namespace lime;
 
 static bool sc1905_gui_isRegistered = RegisterToFactory<SOC_GUIFactory, &SC1905_wxgui::Create>(SC1905::DeviceTreeClass);
@@ -39,6 +41,17 @@ wxChoice* NewChoice(wxWindow* parent, const wxArrayString& items, int selection 
     wxChoice* choice = new wxChoice(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, items);
     choice->SetSelection(selection);
     return choice;
+}
+
+// wxWidgets 3.0's wxArrayString has no std::initializer_list constructor
+using Names = std::initializer_list<const char*>;
+
+wxChoice* NewChoice(wxWindow* parent, Names names, int selection = 0)
+{
+    wxArrayString items;
+    for (const char* name : names)
+        items.Add(name);
+    return NewChoice(parent, items, selection);
 }
 
 wxString RangeText(const SC1905::FrequencyRange& r)
@@ -174,7 +187,7 @@ SC1905_wxgui::SC1905_wxgui(wxWindow* parent, wxWindowID id, const wxPoint& pos, 
     btnApplyFreq->Bind(wxEVT_BUTTON, &SC1905_wxgui::OnApplyFrequency, this);
     conf->Add(btnApplyFreq);
 
-    auto addSetting = [&](const wxString& label, const wxArrayString& items, void (SC1905_wxgui::*handler)(wxCommandEvent&)) {
+    auto addSetting = [&](const wxString& label, Names items, void (SC1905_wxgui::*handler)(wxCommandEvent&)) {
         conf->Add(new wxStaticText(cp, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
         wxChoice* choice = NewChoice(cp, items);
         choice->Bind(wxEVT_CHOICE, handler, this);
