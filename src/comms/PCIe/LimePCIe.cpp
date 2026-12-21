@@ -708,14 +708,27 @@ OpStatus LimePCIe::FreeDMABuffer(const DMA_Buffer& buffer)
         return OpStatus::Success;
 
     std::lock_guard<std::mutex> lock(mDMAMutex);
-    for (DMAArena& arena : mDMAArenas)
+    for (auto it = mDMAArenas.begin(); it != mDMAArenas.end(); ++it)
     {
+        DMAArena& arena = *it;
         if (buffer.bus() >= arena.memory.bus && buffer.bus() < arena.memory.bus + arena.memory.size)
         {
-            // the arena stays mapped for later buffers until the port is closed
             if (arena.used.erase(buffer.bus() - arena.memory.bus) == 0)
                 return ReportError(OpStatus::InvalidValue, "LimePCIe: free of an unknown DMA buffer");
-            return OpStatus::Success;
+            if (!arena.used.empty())
+                return OpStatus::Success;
+
+            // The outbound regions are few and every program that uses the device shares them: an empty arena gives
+            // its region back, otherwise a program that has stopped streaming (limeGUI) keeps others from streaming.
+            OpStatus status = OpStatus::Success;
+            la9310_outbound_map unmap{};
+            unmap.region = arena.region;
+            if (mFileDescriptor >= 0 && ioctl(mFileDescriptor, LA9310_IOCTL_OUTBOUND_UNMAP, &unmap) < 0)
+                status = ReportError(
+                    OpStatus::Error, "LimePCIe: unmapping outbound region %u errno(%i) %s", arena.region, errno, strerror(errno));
+            FreeHeapBuffer(arena.memory);
+            mDMAArenas.erase(it);
+            return status;
         }
     }
 
