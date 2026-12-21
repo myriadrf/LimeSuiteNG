@@ -942,7 +942,26 @@ const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
     if (data_addr == 0)
         return nullptr;
     uint8_t* vspa_base_addr = reinterpret_cast<uint8_t*>(fw->pcie->GetBar(LA9310_BAR2).vaddr) + 0x400000;
-    return reinterpret_cast<complex32f_t*>(vspa_base_addr + data_addr);
+    // The firmware's result: the DFT, then the PHY time its capture started
+    const volatile uint8_t* result = vspa_base_addr + data_addr;
+    float sum[2];
+    uint32_t startPhytime;
+    for (int i = 0; i < 2; ++i)
+        sum[i] = reinterpret_cast<const volatile float*>(result)[i];
+    startPhytime = *reinterpret_cast<const volatile uint32_t*>(result + 2 * sizeof(float));
+
+    // The firmware's mixer counts its phase from the capture start, at the ADC rate: rotate the result by the phase the
+    // mixer would have at the capture start if it counted from the PHY timer's origin (in 2^32 per turn, exact while it
+    // wraps).
+    vspa_channel_config_t config{};
+    if (rx_channel_configs && channel < rxChannelCount)
+        config = ReadChannelConfig(&rx_channel_configs[channel]);
+    const uint32_t adcFcw = static_cast<uint32_t>(static_cast<int32_t>(fcw) >> config.oversample_exponent);
+    const uint32_t firstSample = startPhytime << config.clock_divider_disabled;
+    const uint32_t phase = adcFcw * firstSample;
+    const double angle = -2 * M_PI * std::ldexp(static_cast<double>(phase), -32);
+    dftResult = complex32f_t(sum[0], sum[1]) * complex32f_t(std::cos(angle), std::sin(angle));
+    return &dftResult;
 }
 
 OpStatus LA9310_IQStreamer::SetProxyDataBuffer(DMA_Buffer buffer)

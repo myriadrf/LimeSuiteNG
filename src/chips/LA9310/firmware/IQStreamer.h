@@ -139,6 +139,12 @@ class LIME_API LA9310_IQStreamer
     std::shared_ptr<IToneGenerator> GetTxToneGenerator(uint32_t pipeline);
     std::shared_ptr<IRFTiming> GetTxRFTiming();
 
+    /// @brief Measures one frequency with a 512 sample Hann windowed DFT of an Rx channel's ADC samples.
+    /// The result's phase is referenced to the PHY timer's origin rather than the capture start, so a tone coherent with
+    /// the sample clock keeps its phase from one call to the next (firmware that does not report the capture start
+    /// leaves only the power meaningful, and the phase at fcw 0).
+    /// @param fcw frequency as a fraction of the channel's sample rate, times 2^32
+    /// @return the DFT bin, valid until the next call, or nullptr on failure
     const complex32f_t* CalcFFT(uint32_t channel, uint32_t fcw);
 
     void HostToVCPU_Flag(uint32_t mask);
@@ -189,6 +195,7 @@ class LIME_API LA9310_IQStreamer
     volatile vspa_qec_params* rx_qec_params; ///< per channel, nullptr for older firmware
     volatile vspa_qec_params* tx_qec_params;
     volatile vspa_channel_config* rx_channel_configs; ///< per channel, nullptr for older firmware
+    complex32f_t dftResult; ///< CalcFFT()'s result
     volatile vspa_channel_config* tx_channel_configs;
     const volatile uint32_t* stream_origin; ///< VSPA_MMAP_STREAM_ORIGIN, nullptr for older firmware
     uint8_t rxPipeCount; ///< from the firmware's fw_info

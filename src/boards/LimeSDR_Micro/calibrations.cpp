@@ -67,8 +67,8 @@ struct CalibrationContext {
     lms7002m_context* rfsoc;
     float adc_rate;
     float dac_rate;
-    float tx_lo;
-    float rx_lo;
+    double tx_lo; ///< as tuned, not as requested: DFTs at offsets between the LOs need them exact to the Hz
+    double rx_lo;
 };
 
 #if PLOT_GRAPHS
@@ -125,14 +125,14 @@ static void PlotSamples(const complex16_t* samples, size_t count)
 // }
 
 /// @brief The VSPA DFT NCO frequency control word that moves freq_offset to the measured bin.
-static uint32_t la9310_dft_fcw(CalibrationContext* ctx, float freq_offset)
+static uint32_t la9310_dft_fcw(CalibrationContext* ctx, double freq_offset)
 {
-    const double normalizedFreq = double(freq_offset) / (double(ctx->adc_rate));
+    const double normalizedFreq = freq_offset / ctx->adc_rate;
     // Scale while signed: negative frequencies wrap to the upper half of the 32bit range
     return static_cast<int32_t>(static_cast<int64_t>(normalizedFreq * 4294967296.0));
 }
 
-static float la9310_get_rssi_dbfs(CalibrationContext* ctx, float freq_offset)
+static float la9310_get_rssi_dbfs(CalibrationContext* ctx, double freq_offset)
 {
     const int samplesToRead = 512;
     const complex32f_t* dft_complex_bin = ctx->vspa->CalcFFT(ctx->vspa_rx, la9310_dft_fcw(ctx, freq_offset));
@@ -594,14 +594,14 @@ static OpStatus lms7002m_calibrate_rx_setup(CalibrationContext* ctx, uint32_t ca
         lms7002m_spi_modify_csr(rfsoc, LMS7002M_MAC, 1);
         lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_VCO, 0);
         status = lms7002m_set_frequency_sx(rfsoc, false, rxlo);
-        ctx->rx_lo = rxlo;
+        ctx->rx_lo = lms7002m_get_frequency_sx(rfsoc, false);
         if (status == lime_Result_Success)
         {
             lms7002m_spi_modify_csr(rfsoc, LMS7002M_MAC, 2);
-            ctx->tx_lo = rxlo - (ctx->adc_rate / 8);
-            status = lms7002m_set_frequency_sx(rfsoc, true, ctx->tx_lo);
+            status = lms7002m_set_frequency_sx(rfsoc, true, rxlo - (ctx->adc_rate / 8));
+            ctx->tx_lo = lms7002m_get_frequency_sx(rfsoc, true);
         }
-        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "TDD -> FDD for calibration: RxLO@%g, TxLO@%g", ctx->rx_lo, ctx->tx_lo);
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "TDD -> FDD for calibration: RxLO@%.0f, TxLO@%.0f", ctx->rx_lo, ctx->tx_lo);
     }
     else
     {
@@ -615,9 +615,9 @@ static OpStatus lms7002m_calibrate_rx_setup(CalibrationContext* ctx, uint32_t ca
 
         //SXT
         lms7002m_spi_modify_csr(rfsoc, LMS7002M_MAC, 2);
-        ctx->tx_lo = sxr_lo - (ctx->adc_rate / 8);
-        status = lms7002m_set_frequency_sx(rfsoc, true, ctx->tx_lo);
-        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "RxLO@%g, TxLO@%g", sxr_lo, ctx->tx_lo);
+        status = lms7002m_set_frequency_sx(rfsoc, true, sxr_lo - (ctx->adc_rate / 8));
+        ctx->tx_lo = lms7002m_get_frequency_sx(rfsoc, true);
+        LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "RxLO@%.0f, TxLO@%.0f", sxr_lo, ctx->tx_lo);
     }
     lms7002m_spi_write(rfsoc, 0x0020, x0020val);
     if (status != lime_Result_Success)
@@ -669,9 +669,9 @@ static void set_txpad_loss(lms7002m_context* rfsoc, int8_t loss)
 static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t bandwidth_Hz)
 {
     lms7002m_context* rfsoc = ctx->rfsoc;
-    const float txToneFreq = ctx->rx_lo - ctx->tx_lo + bandwidth_Hz;
+    const double txToneFreq = ctx->rx_lo - ctx->tx_lo + bandwidth_Hz;
 
-    const float rxMeasureOffset = bandwidth_Hz;
+    const double rxMeasureOffset = bandwidth_Hz;
     float target_rssi = -12.0; // dbfs
 
     lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_LNA_RFE, 1);
@@ -803,8 +803,8 @@ static OpStatus RaiseGainsToOptimalLevel(CalibrationContext* ctx, const uint32_t
 
 static OpStatus la9310_calibrate_iq_imbalance(CalibrationContext* ctx, bool isTx, double calibrationRF)
 {
-    float txToneFreq;
-    float rxMeasureOffset;
+    double txToneFreq;
+    double rxMeasureOffset;
     if (isTx)
     {
         txToneFreq = calibrationRF;
@@ -1039,8 +1039,8 @@ static OpStatus lms7002m_calibrate_tx_setup(CalibrationContext* ctx, uint32_t ba
     lms7002m_spi_modify_csr(rfsoc, LMS7002M_MAC, 1);
     const double sxr_lo = sxt_lo - (ctx->dac_rate / 8);
     status = lms7002m_set_frequency_sx(rfsoc, false, sxr_lo);
-    ctx->rx_lo = sxr_lo;
-    LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "RxLO@%g, TxLO@%g", sxr_lo, sxt_lo);
+    ctx->rx_lo = lms7002m_get_frequency_sx(rfsoc, false);
+    LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "RxLO@%.0f, TxLO@%.0f", ctx->rx_lo, sxt_lo);
 
     lms7002m_spi_write(rfsoc, 0x0020, x0020val);
     if (status != lime_Result_Success)
@@ -1054,7 +1054,7 @@ static OpStatus lms7002m_calibrate_tx_setup(CalibrationContext* ctx, uint32_t ba
 
 static OpStatus RaiseRxGainToOptimalLevel(CalibrationContext* ctx, double txToneFreq)
 {
-    const float rxMeasureOffset = txToneFreq + ctx->tx_lo - ctx->rx_lo;
+    const double rxMeasureOffset = txToneFreq + ctx->tx_lo - ctx->rx_lo;
     const float saturationLevel = -12.86; // dBFS
     lms7002m_context* rfsoc = ctx->rfsoc;
 
@@ -1150,7 +1150,7 @@ static float power_to_dbfs(float power)
 
 /// @brief Measures the power at freq_offset from the Rx LO, averaging several DFTs.
 /// For a tone whose phase changes from one DFT to the next, unlike the Rx DC in la9310_measure_dc().
-static PowerLevel la9310_measure_power(CalibrationContext* ctx, float freq_offset, int averages)
+static PowerLevel la9310_measure_power(CalibrationContext* ctx, double freq_offset, int averages)
 {
     constexpr float dftSize = 512; // as in la9310_get_rssi_dbfs()
     const uint32_t fcw = la9310_dft_fcw(ctx, freq_offset);
@@ -1348,7 +1348,7 @@ static OpStatus limesdrmicro_calibrate_tx_dc(CalibrationContext* ctx, uint16_t c
     analogDC->SetDCOffset(complex16_t(0, 0));
 
     // The Tx LO leakage, at the Tx LO, seen by the receiver tuned to another LO
-    const float rxMeasureOffset = ctx->tx_lo - ctx->rx_lo;
+    const double rxMeasureOffset = ctx->tx_lo - ctx->rx_lo;
 
     auto tone_generator = ctx->vspa->GetTxToneGenerator(0);
     OpStatus status = tone_generator->SetAmplitude(txToneAmplitude);
