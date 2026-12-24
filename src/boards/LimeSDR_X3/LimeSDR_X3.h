@@ -33,6 +33,7 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
 
     double GetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint32_t* rf_samplerate = nullptr) override;
     OpStatus SetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double sampleRate, uint8_t oversample) override;
+    uint8_t GetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t channel) override;
 
     double GetClockFreq(uint8_t clk_id, uint8_t channel) override;
     OpStatus SetClockFreq(uint8_t clk_id, double freq, uint8_t channel) override;
@@ -73,9 +74,9 @@ class LimeSDR_X3 : public LMS7002M_SDRDevice
 
     enum class ePathLMS1_Rx : uint8_t { NONE, LNAH, LNAL, LNAW };
     enum class ePathLMS1_Tx : uint8_t { NONE, BAND1, BAND2 };
-    enum class ePathLMS2_Rx : uint8_t { NONE, TDD, FDD, CALIBRATION };
+    enum class ePathLMS2_Rx : uint8_t { NONE, TDD, FDD, CALIBRATION, LB1, LB2 };
     enum class ePathLMS2_Tx : uint8_t { NONE, TDD, FDD };
-    enum class ePathLMS3_Rx : uint8_t { NONE, LNAH, LNAL, LNAW };
+    enum class ePathLMS3_Rx : uint8_t { NONE, LNAH, CALIBRATION, LB1, LB2 };
 
     void SetLMSPath(const TRXDir dir, const ChannelConfig::Direction& trx, const int ch, const uint8_t socIndex);
 

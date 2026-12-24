@@ -125,7 +125,7 @@ LimeNET_Micro::LimeNET_Micro(std::shared_ptr<ISPI> spiLMS,
         // override specific capabilities
         soc.channelCount = 1;
 
-        soc.pathNames[TRXDir::Rx] = { "NONE"s, "LNAH"s, "LNAL"s, "LNAW_NC"s }; // LNAW is not connected
+        soc.pathNames[TRXDir::Rx] = { "NONE"s, "LNAH"s, "LNAL"s, "LNAW_NC"s, "LB1"s, "LB2"s }; // LNAW is not connected
         soc.samplingRateRange = { 100e3, 30.72e6, 0 };
         soc.frequencyRange = { 10e6, 3.5e9, 0 };
         descriptor.rfSOC.push_back(soc);

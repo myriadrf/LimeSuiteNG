@@ -26,7 +26,9 @@
 #include "protocols/LMS64C/LMS64C_ADF4002_SPI.h"
 #include "protocols/LMS64C/SPI.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 using namespace std::literals::string_literals;
 using namespace lime::LMS7002MCSR_Data;
@@ -227,7 +229,7 @@ LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::shared_ptr
     {
         RFSOCDescriptor soc = GetDefaultLMS7002MDescriptor();
         soc.name = "LMS 2"s;
-        soc.pathNames[TRXDir::Rx] = { "None"s, "TDD"s, "FDD"s, "Calibration(LMS3)"s };
+        soc.pathNames[TRXDir::Rx] = { "None"s, "TDD"s, "FDD"s, "Calibration(LMS3)"s, "LB1"s, "LB2"s };
         soc.pathNames[TRXDir::Tx] = { "None"s, "TDD"s, "FDD"s };
 
         desc.rfSOC.push_back(soc);
@@ -242,7 +244,7 @@ LimeSDR_X3::LimeSDR_X3(std::shared_ptr<ISerialPort> controlPort, std::shared_ptr
     {
         RFSOCDescriptor soc = GetDefaultLMS7002MDescriptor();
         soc.name = "LMS 3"s;
-        soc.pathNames[TRXDir::Rx] = { "None"s, "LNAH"s, "Calibration(LMS2)"s };
+        soc.pathNames[TRXDir::Rx] = { "None"s, "LNAH"s, "Calibration(LMS2)"s, "LB1"s, "LB2"s };
         soc.pathNames[TRXDir::Tx] = { "None"s, "Band1"s };
         desc.rfSOC.push_back(soc);
         mLMS7002Mcomms[2] = std::make_shared<LMS64C_SPI>(
@@ -417,6 +419,8 @@ OpStatus LimeSDR_X3::InitLMS2(bool skipTune)
     LMS2_PA_LNA_Enable(1, false, false);
     LMS2SetPath(TRXDir::Tx, 0, 0); // Tx RF Switch to ground
     LMS2SetPath(TRXDir::Tx, 1, 0); // Tx RF Switch to ground
+    LMS2SetPath(TRXDir::Rx, 0, 0); // the chip defaults to an input that is not connected
+    LMS2SetPath(TRXDir::Rx, 1, 0);
 
     struct regVal {
         uint16_t adr;
@@ -843,6 +847,20 @@ OpStatus LimeSDR_X3::SetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t chan
     return OpStatus::Success;
 }
 
+uint8_t LimeSDR_X3::GetAntenna(uint8_t moduleIndex, TRXDir trx, uint8_t channel)
+{
+    const uint8_t path = LMS7002M_SDRDevice::GetAntenna(moduleIndex, trx, channel);
+    if (trx == TRXDir::Tx)
+        return path;
+
+    // the loopbacks are at a different position in each chip's list
+    const LMS7002M::PathRFE chipPath{ path };
+    if (chipPath != LMS7002M::PathRFE::LB1 && chipPath != LMS7002M::PathRFE::LB2)
+        return path;
+    const std::vector<std::string>& names = mDeviceDescriptor.rfSOC.at(moduleIndex).pathNames.at(trx);
+    return std::distance(names.begin(), std::find(names.begin(), names.end(), chipPath == LMS7002M::PathRFE::LB1 ? "LB1" : "LB2"));
+}
+
 double LimeSDR_X3::GetClockFreq(uint8_t clk_id, uint8_t channel)
 {
     auto& chip = mLMSChips.at(channel / 2);
@@ -1044,8 +1062,17 @@ void LimeSDR_X3::LMS2SetPath(TRXDir dir, uint8_t chan, uint8_t path)
 
     mFPGA->WriteRegister(sw_addr, sw_val);
     auto& lms = mLMSChips.at(1);
+    LMS7002M::ChannelScope scope(lms.get(), chan);
     lms->SetBandTRF(1); // LMS2 uses only BAND1
-    lms->SetPathRFE(LMS7002M::PathRFE::LNAH); // LMS2 only uses LNAH
+    if (tx)
+        return;
+    // the loopbacks are inside of the chip, they don't use the switches
+    if (ePathLMS2_Rx(path) == ePathLMS2_Rx::LB1)
+        lms->SetPathRFE(LMS7002M::PathRFE::LB1);
+    else if (ePathLMS2_Rx(path) == ePathLMS2_Rx::LB2)
+        lms->SetPathRFE(LMS7002M::PathRFE::LB2);
+    else
+        lms->SetPathRFE(LMS7002M::PathRFE::LNAH); // the only input that is connected
 }
 
 void LimeSDR_X3::LMS3SetPath(TRXDir dir, uint8_t chan, uint8_t path)
@@ -1053,20 +1080,27 @@ void LimeSDR_X3::LMS3SetPath(TRXDir dir, uint8_t chan, uint8_t path)
     uint16_t sw_addr = 0x00D1;
     uint16_t sw_val = mFPGA->ReadRegister(sw_addr);
     auto& lms = mLMSChips.at(2);
+    LMS7002M::ChannelScope scope(lms.get(), chan);
 
     if (dir == TRXDir::Tx)
         lms->SetBandTRF(path);
     else
     {
-        if (path == static_cast<uint8_t>(ePathLMS3_Rx::NONE) || path > 2)
+        if (path == static_cast<uint8_t>(ePathLMS3_Rx::NONE))
         {
-            lms->SetPathRFE(lime::LMS7002M::PathRFE(path));
+            lms->SetPathRFE(LMS7002M::PathRFE::NONE);
+            return;
+        }
+        // the loopbacks are inside of the chip, they don't use the switches
+        else if (path == static_cast<uint8_t>(ePathLMS3_Rx::LB1) || path == static_cast<uint8_t>(ePathLMS3_Rx::LB2))
+        {
+            lms->SetPathRFE(path == static_cast<uint8_t>(ePathLMS3_Rx::LB1) ? LMS7002M::PathRFE::LB1 : LMS7002M::PathRFE::LB2);
             return;
         }
         // callers pass the per-chip channel (0/1), matching bits 0/1 of the switch register
         else if (path == static_cast<uint8_t>(ePathLMS3_Rx::LNAH))
             sw_val &= ~(1u << chan);
-        else if (path == 2) // Calibration path
+        else if (path == static_cast<uint8_t>(ePathLMS3_Rx::CALIBRATION))
             sw_val |= 1u << chan;
 
         mFPGA->WriteRegister(sw_addr, sw_val);

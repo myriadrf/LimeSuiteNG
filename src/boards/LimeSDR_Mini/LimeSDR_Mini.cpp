@@ -211,7 +211,7 @@ LimeSDR_Mini::LimeSDR_Mini(std::shared_ptr<ISPI> spiLMS,
         // override specific capabilities
         soc.channelCount = 1;
 
-        soc.pathNames[TRXDir::Rx] = { "NONE"s, "LNAH"s, "LNAL_NC"s, "LNAW"s }; // LNAL is not connected
+        soc.pathNames[TRXDir::Rx] = { "NONE"s, "LNAH"s, "LNAL_NC"s, "LNAW"s, "LB1"s, "LB2"s }; // LNAL is not connected
         soc.samplingRateRange = { 100e3, 30.72e6, 0 };
         soc.frequencyRange = { 10e6, 3.5e9, 0 };
         descriptor.rfSOC.push_back(soc);
