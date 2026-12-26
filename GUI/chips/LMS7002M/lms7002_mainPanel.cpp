@@ -2,9 +2,10 @@
 
 #include <wx/button.h>
 #include <wx/filedlg.h>
+#include <wx/listbox.h>
 #include <wx/msgdlg.h>
-#include <wx/notebook.h>
 #include <wx/radiobut.h>
+#include <wx/simplebook.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/time.h>
@@ -76,7 +77,10 @@ lms7002_mainPanel::lms7002_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
     addButton("Read Temp", &lms7002_mainPanel::OnReadTemperature);
     mainSizer->Add(toolbarSizer, 0, wxEXPAND, 0);
 
-    tabsNotebook = new wxNotebook(this, wxID_ANY);
+    // a list instead of notebook tabs: the tab handles of all the blocks do not fit into the window's width
+    wxBoxSizer* blocksSizer = new wxBoxSizer(wxHORIZONTAL);
+    blocksList = new wxListBox(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxLB_SINGLE);
+    blocksBook = new wxSimplebook(this, wxID_ANY);
     AddTab(ID_TAB_CALIBRATIONS, "Calibration", [](wxWindow* p) { return new lms7002_pnlCalibrations_view(p); });
     AddTab(ID_TAB_RFE, "RFE", [](wxWindow* p) { return new lms7002_pnlRFE_view(p); });
     AddTab(ID_TAB_RBB, "RBB", [](wxWindow* p) { return new lms7002_pnlRBB_view(p); });
@@ -89,7 +93,7 @@ lms7002_mainPanel::lms7002_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
     AddTab(ID_TAB_CLKGEN, "CLKGEN", [](wxWindow* p) { return new lms7002_pnlCLKGEN_view(p); });
     AddTab(ID_TAB_SXR, "SXR", [](wxWindow* p) { return new lms7002_pnlSX_view(p, wxID_ANY, TRXDir::Rx); });
     AddTab(ID_TAB_SXT, "SXT", [](wxWindow* p) { return new lms7002_pnlSX_view(p, wxID_ANY, TRXDir::Tx); });
-    AddTab(ID_TAB_LIMELIGHT, "LimeLight && PAD", [](wxWindow* p) { return new lms7002_pnlLimeLightPAD_view(p); });
+    AddTab(ID_TAB_LIMELIGHT, "LimeLight & PAD", [](wxWindow* p) { return new lms7002_pnlLimeLightPAD_view(p); });
     AddTab(ID_TAB_TXTSP, "TXTSP", [](wxWindow* p) { return new lms7002_pnlTSP_view(p, wxID_ANY, TRXDir::Tx); });
     AddTab(ID_TAB_RXTSP, "RXTSP", [](wxWindow* p) { return new lms7002_pnlTSP_view(p, wxID_ANY, TRXDir::Rx); });
     AddTab(ID_TAB_CDS, "CDS", [](wxWindow* p) { return new lms7002_pnlCDS_view(p); });
@@ -97,22 +101,29 @@ lms7002_mainPanel::lms7002_mainPanel(wxWindow* parent, wxWindowID id, const wxPo
     AddTab(ID_TAB_GAINS, "TRX Gain", [](wxWindow* p) { return new lms7002_pnlGains_view(p); });
     AddTab(ID_TAB_MCU, "MCU", [](wxWindow* p) { return new lms7002_pnlMCU_BD_view(p, wxID_ANY); });
     AddTab(ID_TAB_R3, "R3 Controls", [](wxWindow* p) { return new lms7002_pnlR3_view(p); });
-    GetTab(tabsNotebook->GetCurrentPage()->GetId());
-    tabsNotebook->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, &lms7002_mainPanel::OnPageChanged, this);
-    mainSizer->Add(tabsNotebook, 0, wxEXPAND, 5);
+    // the default size of a list box is limited to some 10 rows, make all of the blocks visible without scrolling
+    const int rowHeight = blocksList->GetCharHeight() * 3 / 2;
+    blocksList->SetMinSize(wxSize(-1, rowHeight * (blocksList->GetCount() + 1)));
+    blocksList->SetSelection(0);
+    GetTab(blocksBook->GetCurrentPage()->GetId());
+    blocksList->Bind(wxEVT_LISTBOX, &lms7002_mainPanel::OnBlockSelected, this);
+    blocksSizer->Add(blocksList, 0, wxEXPAND | wxRIGHT, 5);
+    blocksSizer->Add(blocksBook, 1, wxEXPAND, 0);
+    mainSizer->Add(blocksSizer, 0, wxEXPAND, 0);
 
     SetSizerAndFit(mainSizer);
 }
 
-/** @brief Adds a notebook page whose tab is built by @p factory when the page is first shown
+/** @brief Adds a block to the list and its page, whose tab is built by @p factory when the page is first shown
 
     The page is a container that carries the tab's ID, so the page ID identifies the tab before the tab exists.
 */
 void lms7002_mainPanel::AddTab(wxWindowID id, const wxString& title, TabFactory factory)
 {
-    wxPanel* page = new wxPanel(tabsNotebook, id);
+    wxPanel* page = new wxPanel(blocksBook, id);
     page->SetSizer(new wxBoxSizer(wxVERTICAL));
-    tabsNotebook->AddPage(page, title, false);
+    blocksBook->AddPage(page, title, false);
+    blocksList->Append(title);
     mTabFactories[id] = std::move(factory);
 }
 
@@ -125,14 +136,14 @@ ILMS7002MTab* lms7002_mainPanel::GetTab(wxWindowID id)
     if (factory == mTabFactories.end())
         return nullptr;
 
-    wxWindow* page = tabsNotebook->FindWindow(id);
+    wxWindow* page = blocksBook->FindWindow(id);
     ILMS7002MTab* tab = factory->second(page);
     mTabFactories.erase(factory);
     page->GetSizer()->Add(tab, 1, wxEXPAND, 0);
     mTabs[id] = tab;
     tab->Initialize(chip);
     tab->SetChannel(ChannelOfTab(id));
-    // the notebook is as large as its largest page, InvalidateBestSize() lets the panel grow with it
+    // the book is as large as its largest page, InvalidateBestSize() lets the panel grow with it
     page->InvalidateBestSize();
     page->Layout();
     return tab;
@@ -154,7 +165,7 @@ void lms7002_mainPanel::UpdateVisiblePanel()
         return;
     wxWindowUpdateLocker noUpdates(this);
 
-    wxWindow* currentPage = tabsNotebook->GetCurrentPage();
+    wxWindow* currentPage = blocksBook->GetCurrentPage();
     const wxWindowID pageId = currentPage->GetId();
 
     if (pageId == ID_TAB_SXR)
@@ -218,8 +229,7 @@ void lms7002_mainPanel::OnResetChip(wxCommandEvent& event)
         return;
     }
     // the reset may change the active channel, refresh the channel of the shown tab
-    wxNotebookEvent pageEvent;
-    OnPageChanged(pageEvent);
+    ShowCurrentBlock();
 }
 
 void lms7002_mainPanel::OnOpenProject(wxCommandEvent& event)
@@ -267,9 +277,19 @@ void lms7002_mainPanel::OnChannelChange(wxCommandEvent& event)
     UpdateVisiblePanel();
 }
 
-void lms7002_mainPanel::OnPageChanged(wxNotebookEvent& event)
+void lms7002_mainPanel::OnBlockSelected(wxCommandEvent& event)
 {
-    const wxWindowID pageId = tabsNotebook->GetCurrentPage()->GetId();
+    const int selection = blocksList->GetSelection();
+    if (selection == wxNOT_FOUND || selection == blocksBook->GetSelection())
+        return;
+    blocksBook->ChangeSelection(selection);
+    ShowCurrentBlock();
+}
+
+/// @brief Builds the selected block's tab if needed and updates it, and the channel selection, from the chip
+void lms7002_mainPanel::ShowCurrentBlock()
+{
+    const wxWindowID pageId = blocksBook->GetCurrentPage()->GetId();
     if (mTabs.find(pageId) == mTabs.end())
     {
         GetTab(pageId);
@@ -301,12 +321,6 @@ void lms7002_mainPanel::OnPageChanged(wxNotebookEvent& event)
         rbChannelA->Enable();
         rbChannelB->Enable();
     }
-
-#ifdef __APPLE__
-    //force show the page selected by the event (needed on apple)
-    if (event.GetSelection() != -1)
-        tabsNotebook->GetPage(event.GetSelection())->Show(true);
-#endif
 
     UpdateVisiblePanel();
 }

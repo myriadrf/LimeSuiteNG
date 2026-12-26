@@ -7,9 +7,9 @@
 #include "ISOCPanel.h"
 
 class ILMS7002MTab;
-class wxNotebook;
-class wxNotebookEvent;
+class wxListBox;
 class wxRadioButton;
+class wxSimplebook;
 class wxStaticText;
 
 namespace lime {
@@ -39,7 +39,8 @@ class lms7002_mainPanel : public ISOCPanel
     void OnResetChip(wxCommandEvent& event);
     void OnReadTemperature(wxCommandEvent& event);
     void OnChannelChange(wxCommandEvent& event);
-    void OnPageChanged(wxNotebookEvent& event);
+    void OnBlockSelected(wxCommandEvent& event);
+    void ShowCurrentBlock();
 
     using TabFactory = std::function<ILMS7002MTab*(wxWindow* parent)>;
     void AddTab(wxWindowID id, const wxString& title, TabFactory factory);
@@ -77,7 +78,8 @@ class lms7002_mainPanel : public ISOCPanel
     wxRadioButton* rbChannelA;
     wxRadioButton* rbChannelB;
     wxStaticText* txtTemperature;
-    wxNotebook* tabsNotebook;
+    wxListBox* blocksList; ///< Selects the shown page of blocksBook, has the same order
+    wxSimplebook* blocksBook;
 };
 
 #endif // __lms7002_mainPanel__
