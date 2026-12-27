@@ -22,8 +22,3 @@ cpack_add_component(
     DESCRIPTION "LimeSDR hardware Graphical User Interface"
     DEPENDS runtime)
 
-cpack_add_component(
-    legacyapi
-    DISPLAY_NAME "Legacy API wrapper"
-    DEPENDS runtime)
-

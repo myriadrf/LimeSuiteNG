@@ -74,10 +74,7 @@ outputs:
     files:
       - Library/bin/limesuiteng.dll                #[win]
       - Library/lib/limesuiteng.lib                #[win]
-      - Library/lib/limesuiteng-legacyapi.lib      #[win]
-      - Library/lib/limesuiteng-legacyapi.dll      #[win]
       - lib/liblimesuiteng.so*                     #[linux]
-      - lib/liblimesuiteng-legacyapi.so*           #[linux]
       - bin/.liblimesuiteng-post-link.sh           #[linux]
       - bin/.liblimesuiteng-pre-unlink.sh          #[linux]
       - etc/udev/rules.d/65-limesuiteng-pcie.rules #[linux]
@@ -97,10 +94,7 @@ outputs:
       commands:
         - if not exist %PREFIX%\\Library\\bin\\limesuiteng.dll exit 1           #[win]
         - if not exist %PREFIX%\\Library\\lib\\limesuiteng.lib exit 1           #[win]
-        - if not exist %PREFIX%\\Library\\lib\\limesuiteng-legacyapi.lib exit 1 #[win]
-        - if not exist %PREFIX%\\Library\\lib\\limesuiteng-legacyapi.dll exit 1 #[win]
         - test -f $PREFIX/lib/liblimesuiteng.so                                 #[linux]
-        - test -f $PREFIX/lib/liblimesuiteng-legacyapi.so                       #[linux]
         - test -f $PREFIX/bin/.liblimesuiteng-post-link.sh                      #[linux]
         - test -f $PREFIX/bin/.liblimesuiteng-pre-unlink.sh                     #[linux]
 
@@ -116,7 +110,6 @@ outputs:
   - name: liblimesuiteng-dev
     version: {{ lib_ver }}
     files:
-      - {{ prefix }}include/lime
       - {{ prefix }}include/limesuiteng
       - {{ prefix }}lib/cmake/limesuiteng
       - {{ prefix }}lib/pkgconfig/limesuiteng.pc
@@ -161,8 +154,6 @@ outputs:
         - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengTargets.cmake exit 1          #[win]
         - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengTargets-release.cmake exit 1  #[win]
         - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengConfig.cmake exit 1           #[win]
-        - test -f $PREFIX/include/lime/LimeSuite.h              #[linux]
-        - test -f $PREFIX/include/lime/LMS7002M_parameters.h    #[linux]
         - test -f $PREFIX/include/limesuiteng/complex.h         #[linux]
         - test -f $PREFIX/include/limesuiteng/config.h          #[linux]
         - test -f $PREFIX/include/limesuiteng/CSRegister.h      #[linux]

@@ -17,8 +17,8 @@
  * 
  * ``GUI tool`` page is intended for engineers who seek to use a Lime Suite NG provided software tool for advanced LimeSDR device configurations.
  * 
- * ``LMS API (Legacy)`` page provides a limited documentation support for legacy software. It is recommend to use the new Lime Suite NG library and its API. Some LMS API to 
- * Lime Suite NG API porting guidelines are provided in the ``Library`` page.
+ * The LMS API of the old Lime Suite library is not supported anymore. The guidelines for porting software from it to the Lime Suite NG API are
+ * provided in the ``Library`` page.
  * 
  * Topics of interest:
  * <ol>
@@ -27,7 +27,6 @@
  *     <li> @ref dev_tools_index "Tools" </li>
  *     <li> @ref software_distribution </li>
  *     <li> @ref gui_tool_index </li>
- *     <li> @ref lms_api_index </li>
  * </ol>
  * 
  */

@@ -45,16 +45,6 @@ Recommends:
 Description: runtime shared libraries.
  Core of the LimeSuiteNG runtime
 
-Package: limesuiteng-legacyapi
-Section: libs
-Architecture: any
-Multi-Arch: same
-Depends:
-    ${shlibs:Depends},
-    ${misc:Depends},
-Description: Legacy LimeSuite API wrapper over LimeSuiteNG
- Provides legacy LimeSuite C API wrapper for LimeSuiteNG library
-
 Package: limesuiteng-dev
 Section: libdevel
 Architecture: any

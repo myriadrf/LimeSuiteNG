@@ -33,5 +33,3 @@ add_executable(
     basicTX.cpp)
 set_target_properties(basicTX PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${examplesOutputDir})
 target_link_libraries(basicTX PRIVATE limesuiteng PRIVATE cli-shared taywee-args)
-
-add_subdirectory(legacy)

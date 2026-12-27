@@ -12,7 +12,6 @@ Developer Guide
    Tools <tools/index>
    distribution/index
    gui_tool/GUI.rst
-   LMS/index
 
 .. doxygenpage:: index
    :content-only:

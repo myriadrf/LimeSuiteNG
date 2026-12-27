@@ -94,8 +94,6 @@ target_include_directories(gtest-runner-hardware PRIVATE ${PROJECT_SOURCE_DIR})
 target_sources(
     gtest-runner-hardware
     PRIVATE
-        LimeSuite_wrapper/streaming.cpp
-        LimeSuite_wrapper/device.cpp
         streaming/streaming.cpp
         streaming/RFStream_tests.cpp
         boards/LMS7002M_SDRDevice_Fixture.cpp
@@ -113,7 +111,7 @@ if(NOT MSVC)
 endif()
 
 target_compile_definitions(gtest-runner-hardware PRIVATE GTEST_LINKED_AS_SHARED_LIBRARY=0)
-target_link_libraries(gtest-runner-hardware PRIVATE limesuiteng limesuiteng-legacyapi taywee-args cli-shared)
+target_link_libraries(gtest-runner-hardware PRIVATE limesuiteng taywee-args cli-shared)
 # With shared libs GTest is already embedded in (and exported from) the limesuiteng library, linking a second
 # copy duplicates its global state, which is then destroyed twice at exit (pthread_key_delete fails)
 if(NOT BUILD_SHARED_LIBS)

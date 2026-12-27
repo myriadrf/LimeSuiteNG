@@ -47,8 +47,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     find_path(LIMESUITE_BUILD_DIR NAMES limesuiteng PATHS NO_DEFAULT_PATH)
     find_path(LIMESUITE_SOURCE_DIR PATHS NO_DEFAULT_PATH)
 
-    find_path(LIMESUITE_INCLUDE_DIR NAMES LimeSuite.h HINTS ${LIMESUITE_SOURCE_DIR}/src/lime)
-
     find_path(LIMESUITENG_INCLUDE_DIR NAMES limesuiteng/SDRDevice.h HINTS ${LIMESUITE_SOURCE_DIR}/src/include)
 
     find_library(LIMESUITE_LIB NAMES LimeSuiteNG limesuiteng HINTS ${LIMESUITE_BUILD_DIR}/src)
@@ -70,7 +68,7 @@ add_library(
         ${PROJECT_SOURCE_DIR}/src/resource.h)
 # Add Limesuite libraries
 target_link_libraries(ExtIO_LimeSDR PUBLIC ${LIMESUITE_LIB})
-target_include_directories(ExtIO_LimeSDR PUBLIC ${LIMESUITE_INCLUDE_DIR} ${LIMESUITENG_INCLUDE_DIR})
+target_include_directories(ExtIO_LimeSDR PUBLIC ${LIMESUITENG_INCLUDE_DIR})
 
 target_compile_definitions(ExtIO_LimeSDR PRIVATE NOMINMAX)
 target_compile_options(ExtIO_LimeSDR PRIVATE /Wall /permissive-)

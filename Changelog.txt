@@ -1,7 +1,7 @@
 Release 0.3.0 ()
 
 - Added RFStream interface, deprecated SDRDevice::Stream* functions
-- Split legacy LMS_API wrapper into separate 'limesuiteng-legacyapi' library
+- Removed the legacy LMS_API wrapper (lime/LimeSuite.h)
 
 Release 0.2.0 ()
 

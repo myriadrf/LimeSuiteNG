@@ -29,8 +29,6 @@ requirements:
 
 test:
   commands:
-    - if not exist %PREFIX%\\Library\\include\\lime\\LimeSuite.h exit 1 #[win]
-    - if not exist %PREFIX%\\Library\\include\\lime\\LMS7002M_parameters.h exit 1 #[win]
     - if not exist %PREFIX%\\Library\\include\\limesuiteng\\complex.h exit 1 #[win]
     - if not exist %PREFIX%\\Library\\include\\limesuiteng\\config.h exit 1 #[win]
     - if not exist %PREFIX%\\Library\\include\\limesuiteng\\CSRegister.h exit 1 #[win]
@@ -64,16 +62,12 @@ test:
     - if not exist %PREFIX%\\Library\\bin\\limeTRX.exe exit 1 #[win]
     - if not exist %PREFIX%\\Library\\bin\\limesuiteng.dll exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\limesuiteng.lib exit 1 #[win]
-    - if not exist %PREFIX%\\Library\\lib\\limesuiteng-legacyapi.lib exit 1 #[win]
-    - if not exist %PREFIX%\\Library\\lib\\limesuiteng-legacyapi.dll exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\pkgconfig\\limesuiteng.pc exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengConfigVersion.cmake exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengTargets.cmake exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengTargets-release.cmake exit 1 #[win]
     - if not exist %PREFIX%\\Library\\lib\\cmake\\limesuiteng\\limesuitengConfig.cmake exit 1 #[win]
 
-    - test -f $PREFIX/include/lime/LimeSuite.h  #[linux]
-    - test -f $PREFIX/include/lime/LMS7002M_parameters.h  #[linux]
     - test -f $PREFIX/include/limesuiteng/complex.h  #[linux]
     - test -f $PREFIX/include/limesuiteng/config.h  #[linux]
     - test -f $PREFIX/include/limesuiteng/CSRegister.h  #[linux]
@@ -106,7 +100,6 @@ test:
     - test -f $PREFIX/bin/.limesuiteng-post-link.sh  #[linux]
     - test -f $PREFIX/bin/.limesuiteng-pre-unlink.sh  #[linux]
     - test -f $PREFIX/lib/liblimesuiteng.so  #[linux]
-    - test -f $PREFIX/lib/liblimesuiteng-legacyapi.so  #[linux]
     - test -f $PREFIX/lib/pkgconfig/limesuiteng.pc  #[linux]
     - test -f $PREFIX/lib/cmake/limesuiteng/limesuitengConfigVersion.cmake  #[linux]
     - test -f $PREFIX/lib/cmake/limesuiteng/limesuitengTargets.cmake  #[linux]
