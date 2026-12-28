@@ -61,6 +61,20 @@ static constexpr float Int16ToNormalFloat(int16_t value)
     return (value > 0) ? value / 32767.0 : value / 32768.0;
 }
 
+/// Converts to the fixed point frequency format of the embedded driver (units of 2^-20 Hz).
+/// Negative, NaN and too high values give the maximum value, the driver rejects it.
+static uint64_t HzToQ20(double freq_Hz)
+{
+    if (!(freq_Hz >= 0 && freq_Hz < 1e12)) // also NaN
+        return std::numeric_limits<uint64_t>::max();
+    return static_cast<uint64_t>(freq_Hz * (1 << 20) + 0.5);
+}
+
+static double Q20ToHz(uint64_t freq_q20)
+{
+    return static_cast<double>(freq_q20) / (1 << 20);
+}
+
 static_assert(NormalFloatToInt16(1.0) == 32767);
 static_assert(NormalFloatToInt16(-1.0) == -32768);
 static_assert(NormalFloatToInt16(-0.5) == -16384);
@@ -1143,28 +1157,28 @@ float_type LMS7002M::GetReferenceClk_SX(TRXDir dir)
 
 OpStatus LMS7002M::SetNCOFrequencies(TRXDir dir, const float_type* freq_Hz, uint8_t count, float_type phaseOffset_deg)
 {
-    std::vector<uint32_t> converted(count);
+    std::vector<uint64_t> converted(count);
     for (uint8_t i = 0; i < count; ++i)
     {
-        converted.at(i) = freq_Hz[i];
+        converted.at(i) = HzToQ20(freq_Hz[i]);
     }
 
     const int16_t pho = DegreesToPhaseOffsetValue(phaseOffset_deg);
-    lime_Result result = lms7002m_set_nco_frequencies(mC_impl, dir == TRXDir::Tx, converted.data(), count, pho);
+    lime_Result result = lms7002m_set_nco_frequencies_q20(mC_impl, dir == TRXDir::Tx, converted.data(), count, pho);
     return ResultToStatus(result);
 }
 
 std::vector<float_type> LMS7002M::GetNCOFrequencies(TRXDir dir, float_type* phaseOffset_deg)
 {
-    std::vector<uint32_t> ncosHZ(16);
+    std::vector<uint64_t> ncosQ20(16);
 
     int16_t phaseOffsetValue = 0;
-    lms7002m_get_nco_frequencies(mC_impl, dir == TRXDir::Tx, ncosHZ.data(), ncosHZ.size(), &phaseOffsetValue);
+    lms7002m_get_nco_frequencies_q20(mC_impl, dir == TRXDir::Tx, ncosQ20.data(), ncosQ20.size(), &phaseOffsetValue);
 
     std::vector<float_type> ncosDouble(16);
-    for (std::size_t i = 0; i < ncosHZ.size(); ++i)
+    for (std::size_t i = 0; i < ncosQ20.size(); ++i)
     {
-        ncosDouble.at(i) = ncosHZ.at(i);
+        ncosDouble.at(i) = Q20ToHz(ncosQ20.at(i));
     }
 
     if (phaseOffset_deg != nullptr)
@@ -1177,17 +1191,17 @@ std::vector<float_type> LMS7002M::GetNCOFrequencies(TRXDir dir, float_type* phas
 
 float_type LMS7002M::GetFrequencyCGEN()
 {
-    return lms7002m_get_frequency_cgen(mC_impl);
+    return Q20ToHz(lms7002m_get_frequency_cgen_q20(mC_impl));
 }
 
 float_type LMS7002M::GetReferenceClk_TSP(TRXDir dir)
 {
-    return lms7002m_get_reference_clock_tsp(mC_impl, dir == TRXDir::Tx);
+    return Q20ToHz(lms7002m_get_reference_clock_tsp_q20(mC_impl, dir == TRXDir::Tx));
 }
 
 OpStatus LMS7002M::SetFrequencyCGEN(const float_type freq_Hz)
 {
-    lime_Result result = lms7002m_set_frequency_cgen(mC_impl, freq_Hz);
+    lime_Result result = lms7002m_set_frequency_cgen_q20(mC_impl, HzToQ20(freq_Hz));
     return ResultToStatus(result);
 }
 
@@ -1265,7 +1279,7 @@ const CSRegister& LMS7002M::GetParam(const std::string& name)
 
 OpStatus LMS7002M::SetFrequencySX(TRXDir dir, float_type freq_Hz)
 {
-    lime_Result result = lms7002m_set_frequency_sx(mC_impl, dir == TRXDir::Tx, freq_Hz);
+    lime_Result result = lms7002m_set_frequency_sx_q20(mC_impl, dir == TRXDir::Tx, HzToQ20(freq_Hz));
     return ResultToStatus(result);
 }
 
@@ -1338,18 +1352,18 @@ OpStatus LMS7002M::SetFrequencySXWithSpurCancellation(TRXDir dir, float_type fre
 
 float_type LMS7002M::GetFrequencySX(TRXDir dir)
 {
-    return lms7002m_get_frequency_sx(mC_impl, dir == TRXDir::Tx);
+    return Q20ToHz(lms7002m_get_frequency_sx_q20(mC_impl, dir == TRXDir::Tx));
 }
 
 OpStatus LMS7002M::SetNCOFrequency(TRXDir dir, uint8_t index, float_type freq_Hz)
 {
-    lime_Result result = lms7002m_set_nco_frequency(mC_impl, dir == TRXDir::Tx, index, freq_Hz);
+    lime_Result result = lms7002m_set_nco_frequency_q20(mC_impl, dir == TRXDir::Tx, index, HzToQ20(freq_Hz));
     return ResultToStatus(result);
 }
 
 float_type LMS7002M::GetNCOFrequency(TRXDir dir, uint8_t index, bool fromChip)
 {
-    return lms7002m_get_nco_frequency(mC_impl, dir == TRXDir::Tx, index);
+    return Q20ToHz(lms7002m_get_nco_frequency_q20(mC_impl, dir == TRXDir::Tx, index));
 }
 
 OpStatus LMS7002M::SetNCOPhaseOffsetForMode0(TRXDir dir, float_type phaseOffset_deg)
@@ -1372,7 +1386,7 @@ OpStatus LMS7002M::SetNCOPhases(TRXDir dir, const float_type* angles_deg, uint8_
     for (uint8_t i = 0; i < count; ++i)
         converted.at(i) = DegreesToPhaseOffsetValue(angles_deg[i]);
 
-    lime_Result result = lms7002m_set_nco_phases(mC_impl, dir == TRXDir::Tx, converted.data(), count, frequencyOffset);
+    lime_Result result = lms7002m_set_nco_phases_q20(mC_impl, dir == TRXDir::Tx, converted.data(), count, HzToQ20(frequencyOffset));
     return ResultToStatus(result);
 }
 
@@ -1380,16 +1394,16 @@ std::vector<float_type> LMS7002M::GetNCOPhases(TRXDir dir, float_type* frequency
 {
     std::vector<float_type> phases_deg(16);
 
-    uint32_t freqOffset = 0;
+    uint64_t freqOffset_q20 = 0;
     std::array<int16_t, 16> phoValues{};
-    lms7002m_get_nco_phases(mC_impl, dir == TRXDir::Tx, phoValues.data(), phoValues.size(), &freqOffset);
+    lms7002m_get_nco_phases_q20(mC_impl, dir == TRXDir::Tx, phoValues.data(), phoValues.size(), &freqOffset_q20);
 
     std::vector<float_type> ncosDouble(16);
     for (std::size_t i = 0; i < phoValues.size(); ++i)
         phases_deg.at(i) = PhaseOffsetValueToDegrees(phoValues.at(i));
 
     if (frequencyOffset != nullptr)
-        *frequencyOffset = freqOffset;
+        *frequencyOffset = Q20ToHz(freqOffset_q20);
 
     return phases_deg;
 }
@@ -1978,7 +1992,7 @@ OpStatus LMS7002M::DownloadAll()
 
 OpStatus LMS7002M::SetInterfaceFrequency(float_type cgen_freq_Hz, const uint8_t hbi, const uint8_t hbd)
 {
-    lime_Result result = lms7002m_set_interface_frequency(mC_impl, cgen_freq_Hz, hbi, hbd);
+    lime_Result result = lms7002m_set_interface_frequency_q20(mC_impl, HzToQ20(cgen_freq_Hz), hbi, hbd);
     return ResultToStatus(result);
 }
 
@@ -2113,23 +2127,48 @@ OpStatus LMS7002M::CalibrateAnalogRSSI_DC_Offset()
 
 double LMS7002M::GetClockFreq(ClockID clk_id)
 {
-    return lms7002m_get_clock_frequency(mC_impl, static_cast<lms7002m_clock_id>(clk_id));
+    switch (clk_id)
+    {
+    case ClockID::CLK_SXR:
+        return GetFrequencySX(TRXDir::Rx);
+    case ClockID::CLK_SXT:
+        return GetFrequencySX(TRXDir::Tx);
+    case ClockID::CLK_CGEN:
+        return GetFrequencyCGEN();
+    case ClockID::CLK_RXTSP:
+        return GetReferenceClk_TSP(TRXDir::Rx);
+    case ClockID::CLK_TXTSP:
+        return GetReferenceClk_TSP(TRXDir::Tx);
+    default: // the reference clock, whole Hz
+        return lms7002m_get_clock_frequency(mC_impl, static_cast<lms7002m_clock_id>(clk_id));
+    }
 }
 
 OpStatus LMS7002M::SetClockFreq(ClockID clk_id, double freq)
 {
-    lime_Result result = lms7002m_set_clock_frequency(mC_impl, static_cast<lms7002m_clock_id>(clk_id), freq);
-    return ResultToStatus(result);
+    switch (clk_id)
+    {
+    case ClockID::CLK_SXR:
+        return SetFrequencySX(TRXDir::Rx, freq);
+    case ClockID::CLK_SXT:
+        return SetFrequencySX(TRXDir::Tx, freq);
+    case ClockID::CLK_CGEN:
+        return SetFrequencyCGEN(freq);
+    default: { // the reference clock, whole Hz. The other clocks are read only
+        lime_Result result = lms7002m_set_clock_frequency(mC_impl, static_cast<lms7002m_clock_id>(clk_id), freq);
+        return ResultToStatus(result);
+    }
+    }
 }
 
 float_type LMS7002M::GetSampleRate(TRXDir dir, Channel ch)
 {
-    return lms7002m_get_sample_rate(mC_impl, dir == TRXDir::Tx, static_cast<lms7002m_channel>(ch));
+    return Q20ToHz(lms7002m_get_sample_rate_q20(mC_impl, dir == TRXDir::Tx, static_cast<lms7002m_channel>(ch)));
 }
 
 float_type LMS7002M::GetSampleRate(TRXDir dir)
 {
-    return lms7002m_get_sample_rate(mC_impl, dir == TRXDir::Tx, lms7002m_get_active_channel(mC_impl));
+    return Q20ToHz(lms7002m_get_sample_rate_q20(mC_impl, dir == TRXDir::Tx, lms7002m_get_active_channel(mC_impl)));
 }
 
 // this needs floating point operations so for now keepint it in C++

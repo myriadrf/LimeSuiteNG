@@ -57,18 +57,52 @@ static inline void lms7002m_free(void* ptr)
 #endif
 }
 
-// convert frequency control word register value into Hz
-static inline uint32_t nco_fcw_to_freq(uint32_t fcw, uint32_t tsp_ref_clk)
+// Frequencies in "q20" are fixed point numbers with 20 fractional bits, in units of 2^-20 Hz.
+// saturates, so that an out of range frequency can't wrap into a valid one
+static inline uint64_t hz_to_q20(uint64_t freq_Hz)
 {
-    // Add "0.5"(2147483648) in fixed point calculation for rounding purposes
-    return ((uint64_t)tsp_ref_clk * fcw + 2147483648u) / 4294967295u;
+    return freq_Hz > (~0ull >> 20) ? ~0ull : freq_Hz << 20;
 }
 
-// convert Hz into frequency control word
-static inline uint32_t freq_to_nco_fcw(uint32_t freqOffset, uint32_t tsp_ref_clk)
+// rounds to the nearest Hz
+static inline uint64_t q20_to_hz(uint64_t freq_q20)
 {
-    assert(tsp_ref_clk > 0);
-    return (uint64_t)freqOffset * 4294967295u / tsp_ref_clk;
+    return (freq_q20 >> 20) + ((freq_q20 >> 19) & 1);
+}
+
+// whole Hz and thousandths of Hz, for printing with "%lu.%03u"
+#define Q20_PRINT(freq_q20) (unsigned long)((freq_q20) >> 20), (unsigned)((((freq_q20) & 0xFFFFF) * 1000) >> 20)
+
+// convert frequency control word register value into frequency: tsp_ref_clk * fcw / 2^32, rounded to nearest
+static uint64_t nco_fcw_to_freq_q20(uint32_t fcw, uint64_t tsp_ref_clk_q20)
+{
+    // the product is wider than 64 bits, multiply in halves
+    const uint64_t high = (tsp_ref_clk_q20 >> 32) * fcw;
+    const uint64_t low = (tsp_ref_clk_q20 & 0xFFFFFFFF) * fcw;
+    return high + ((low + 0x80000000u) >> 32);
+}
+
+// convert frequency into frequency control word: freq * 2^32 / tsp_ref_clk, rounded to nearest
+static uint32_t freq_q20_to_nco_fcw(uint64_t freq_q20, uint64_t tsp_ref_clk_q20)
+{
+    assert(tsp_ref_clk_q20 > 0);
+    assert(freq_q20 < tsp_ref_clk_q20);
+    // the dividend is wider than 64 bits, do long division
+    uint32_t fcw = 0;
+    uint64_t remainder = freq_q20;
+    for (int i = 0; i < 32; ++i)
+    {
+        remainder <<= 1;
+        fcw <<= 1;
+        if (remainder >= tsp_ref_clk_q20)
+        {
+            remainder -= tsp_ref_clk_q20;
+            fcw |= 1;
+        }
+    }
+    if (2 * remainder >= tsp_ref_clk_q20)
+        ++fcw;
+    return fcw;
 }
 
 #define TO_DECIBEL(R) \
@@ -340,13 +374,12 @@ lime_Result lms7002m_tune_cgen_vco(lms7002m_context* self)
     return lime_Result_Error;
 }
 
-void lms7002m_cgen_batch_vco_frequency(spi_batch_t* batch, uint64_t vco_freq_hz, uint32_t refClk)
+void lms7002m_cgen_batch_vco_frequency(spi_batch_t* batch, uint64_t vco_freq_q20, uint32_t refClk)
 {
-    uint16_t integerPart = vco_freq_hz / refClk;
-    const uint64_t remainder = vco_freq_hz - (uint64_t)integerPart * refClk;
-    // "Fixed point number" division, take only the fraction part
-    const uint32_t fractionalPart = ((remainder << 20) / refClk) & 0xFFFFF;
-    integerPart -= 1;
+    // The feedback divider has 20 fractional bits, the same as the frequency. Rounded to the nearest PLL step.
+    const uint64_t divider = (vco_freq_q20 + refClk / 2) / refClk;
+    const uint32_t fractionalPart = divider & 0xFFFFF;
+    const uint16_t integerPart = (divider >> 20) - 1;
     spi_batch_modify_csr(batch, LMS7002M_INT_SDM_CGEN, integerPart); //INT_SDM_CGEN
     spi_batch_modify(batch, 0x0087, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM_CGEN[15:0]
     spi_batch_modify(batch, 0x0088, 3, 0, fractionalPart >> 16); //FRAC_SDM_CGEN[19:16]
@@ -354,32 +387,38 @@ void lms7002m_cgen_batch_vco_frequency(spi_batch_t* batch, uint64_t vco_freq_hz,
 
 lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz)
 {
-    if (freq_Hz == 0)
+    return lms7002m_set_frequency_cgen_q20(self, hz_to_q20(freq_Hz));
+}
+
+lime_Result lms7002m_set_frequency_cgen_q20(lms7002m_context* self, uint64_t freq_q20)
+{
+    if (freq_q20 == 0)
         return lime_Result_InvalidValue;
 
     const uint32_t refClk = lms7002m_get_reference_clock(self);
     if (refClk == 0)
         return lime_Result_Error;
 
-    const uint64_t cgen_vco_min = 1930000000;
-    const uint64_t cgen_vco_max = 2940000000;
-    if (freq_Hz > 640000000)
+    const uint64_t cgen_vco_min = 1930000000ull << 20;
+    const uint64_t cgen_vco_max = 2940000000ull << 20;
+    if (freq_q20 > 640000000ull << 20)
     {
-        LMS7002M_LOG(self, lime_LogLevel_Error, "%s: requested frequency(%u) too high", __func__, freq_Hz);
+        LMS7002M_LOG(self, lime_LogLevel_Error, "%s: requested frequency(%lu.%03u Hz) too high", __func__, Q20_PRINT(freq_q20));
         return lime_Result_OutOfRange;
     }
 
     //VCO frequency selection according to F_CLKH
-    const uint32_t iHdiv_high = (cgen_vco_max / freq_Hz / 2) - 1;
-    const uint32_t iHdiv_low = (cgen_vco_min / freq_Hz / 2);
+    const uint64_t iHdiv_high = (cgen_vco_max / freq_q20 / 2) - 1;
+    const uint64_t iHdiv_low = (cgen_vco_min / freq_q20 / 2);
     // clamp to the divider field's maximum instead of wrapping, low frequencies
     // otherwise get rejected even though a divider of 256 can deliver them
-    const uint32_t iHdiv_mid = (iHdiv_low + iHdiv_high) / 2;
+    const uint64_t iHdiv_mid = (iHdiv_low + iHdiv_high) / 2;
     const uint16_t div_outch_cgen = iHdiv_mid > 255 ? 255 : iHdiv_mid;
-    uint64_t vco = 2 * (div_outch_cgen + 1) * freq_Hz;
+    const uint64_t vco = 2 * (div_outch_cgen + 1) * freq_q20;
     if (vco <= cgen_vco_min || vco >= cgen_vco_max)
     {
-        LMS7002M_LOG(self, lime_LogLevel_Error, "%s: cannot deliver requested frequency (%u Hz)", __func__, freq_Hz);
+        LMS7002M_LOG(
+            self, lime_LogLevel_Error, "%s: cannot deliver requested frequency (%lu.%03u Hz)", __func__, Q20_PRINT(freq_q20));
         return lime_Result_Error;
     }
 
@@ -394,7 +433,7 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
     {
         reg_csw = lms7002m_spi_read(self, LMS7002M_CSW_VCO_CGEN.address);
         ict_vco_cgen = (reg_csw >> LMS7002M_ICT_VCO_CGEN.lsb) & 0x1F;
-        predicted_csw = lms7002m_predict_cgen_csw(self, vco, ict_vco_cgen);
+        predicted_csw = lms7002m_predict_cgen_csw(self, vco >> 20, ict_vco_cgen);
         const uint16_t csw_mask = 0xFF << LMS7002M_CSW_VCO_CGEN.lsb;
         reg_csw = (reg_csw & ~csw_mask) | ((predicted_csw << LMS7002M_CSW_VCO_CGEN.lsb) & csw_mask);
     }
@@ -409,8 +448,8 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
 
     LMS7002M_LOG(self,
         lime_LogLevel_Debug,
-        "CGEN_VCO %lu Hz, RefClk %u Hz, DIV_OUTCH_CGEN %d, ICT_VCO_CGEN %d, predicted CSW_VCO_CGEN %i",
-        (unsigned long)vco,
+        "CGEN_VCO %lu.%03u Hz, RefClk %u Hz, DIV_OUTCH_CGEN %d, ICT_VCO_CGEN %d, predicted CSW_VCO_CGEN %i",
+        Q20_PRINT(vco),
         refClk,
         div_outch_cgen,
         ict_vco_cgen,
@@ -418,7 +457,7 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
 
     if (lms7002m_tune_cgen_vco_with_model(self, predicted_csw) != lime_Result_Success)
     {
-        LMS7002M_LOG(self, lime_LogLevel_Error, "%s:(%u Hz) failed", __func__, freq_Hz);
+        LMS7002M_LOG(self, lime_LogLevel_Error, "%s:(%lu.%03u Hz) failed", __func__, Q20_PRINT(freq_q20));
         return lime_Result_Error;
     }
 
@@ -430,6 +469,11 @@ lime_Result lms7002m_set_frequency_cgen(lms7002m_context* self, uint32_t freq_Hz
 
 uint32_t lms7002m_get_frequency_cgen(lms7002m_context* self)
 {
+    return q20_to_hz(lms7002m_get_frequency_cgen_q20(self));
+}
+
+uint64_t lms7002m_get_frequency_cgen_q20(lms7002m_context* self)
+{
     const uint16_t div_outch_cgen = lms7002m_spi_read_csr(self, LMS7002M_DIV_OUTCH_CGEN);
     const uint16_t gINT = lms7002m_spi_read_bits(self, 0x0088, 13, 0); //read whole register to reduce SPI transfers
     const uint16_t lowerRegister = lms7002m_spi_read_bits(self, 0x0087, 15, 0);
@@ -437,19 +481,10 @@ uint32_t lms7002m_get_frequency_cgen(lms7002m_context* self)
     const uint32_t fractionalPart = ((gINT & 0xF) << 16) | lowerRegister;
     const uint16_t integerPart = (gINT >> 4) + 1;
 
-    uint64_t cgenClk = lms7002m_get_reference_clock(self);
-
-    // fixed point number
-    uint64_t fp = ((integerPart << 20) | fractionalPart);
-    cgenClk *= fp;
-    cgenClk /= (div_outch_cgen + 1);
-    cgenClk >>= 1;
-
-    bool roundUp = cgenClk & 0x80000;
-    cgenClk >>= 20; // leave only integer part
-    if (roundUp)
-        cgenClk += 1;
-    return cgenClk;
+    // the feedback divider has 20 fractional bits, so the VCO frequency is exact
+    const uint64_t vco_q20 = (uint64_t)lms7002m_get_reference_clock(self) * (((uint32_t)integerPart << 20) | fractionalPart);
+    const uint32_t output_divider = 2 * (div_outch_cgen + 1);
+    return (vco_q20 + output_divider / 2) / output_divider;
 }
 
 static inline int16_t decibel_int(struct lms7002m_decibel a)
@@ -897,8 +932,13 @@ lime_Result lms7002m_set_path(lms7002m_context* self, bool isTx, enum lms7002m_c
 
 uint32_t lms7002m_get_reference_clock_tsp(lms7002m_context* self, bool isTx)
 {
-    const uint32_t cgenFreq = lms7002m_get_frequency_cgen(self);
-    const uint32_t clklfreq = cgenFreq >> lms7002m_spi_read_csr(self, LMS7002M_CLKH_OV_CLKL_CGEN);
+    return q20_to_hz(lms7002m_get_reference_clock_tsp_q20(self, isTx));
+}
+
+uint64_t lms7002m_get_reference_clock_tsp_q20(lms7002m_context* self, bool isTx)
+{
+    const uint64_t cgenFreq = lms7002m_get_frequency_cgen_q20(self);
+    const uint64_t clklfreq = cgenFreq >> lms7002m_spi_read_csr(self, LMS7002M_CLKH_OV_CLKL_CGEN);
     if (lms7002m_spi_read_csr(self, LMS7002M_EN_ADCCLKH_CLKGN) == 0)
         return isTx ? clklfreq : cgenFreq / 4;
 
@@ -1101,46 +1141,55 @@ lime_Result lms7002m_tune_vco(lms7002m_context* self, enum lms7002m_vco_type mod
     return lime_Result_Success;
 }
 
-void lms7002m_sx_batch_vco_frequency(spi_batch_t* batch, uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch)
+void lms7002m_sx_batch_vco_frequency(spi_batch_t* batch, uint64_t vco_freq_q20, uint32_t reference_clock_hz, uint8_t div_loch)
 {
-    const uint64_t m_dThrF = 5500000000; // VCO frequency threshold to enable additional divider
-    const uint64_t divider = (uint64_t)reference_clock_hz << (VCOfreq_hz > m_dThrF);
+    // VCO frequency threshold to enable additional divider
+    const bool en_div2_divprog = vco_freq_q20 > 5500000000ull << 20;
+    const uint32_t step = reference_clock_hz << en_div2_divprog; // in units of 2^-20 Hz
 
-    uint16_t integerPart = VCOfreq_hz / divider;
-    // "Fixed point number" division, take only the fraction part
-    uint32_t fractionalPart = ((VCOfreq_hz - integerPart * divider) << 20) / divider;
-    integerPart -= 4;
+    // The feedback divider has 20 fractional bits, the same as the frequency. Rounded to the nearest PLL step.
+    // Not compensated: with dithering enabled (SX_DITHER_EN=1) an odd FRAC_SDM value gives a frequency one PLL step higher
+    // than calculated from the registers, even values are exact. With dithering disabled all values are exact.
+    // Measured on LimeSDR XTRX, it does not depend on EN_DIV2_DIVPROG.
+    const uint64_t divider = (vco_freq_q20 + step / 2) / step;
+    const uint32_t fractionalPart = divider & 0xFFFFF;
+    const uint16_t integerPart = (divider >> 20) - 4;
 
     spi_batch_modify_csr(batch, LMS7002M_EN_INTONLY_SDM, 0);
     spi_batch_modify_csr(batch, LMS7002M_INT_SDM, integerPart); //INT_SDM
     spi_batch_modify(batch, 0x011D, 15, 0, fractionalPart & 0xFFFF); //FRAC_SDM[15:0]
     spi_batch_modify(batch, 0x011E, 3, 0, (fractionalPart >> 16)); //FRAC_SDM[19:16]
     spi_batch_modify_csr(batch, LMS7002M_DIV_LOCH, div_loch); //DIV_LOCH
-    spi_batch_modify_csr(batch, LMS7002M_EN_DIV2_DIVPROG, (VCOfreq_hz > m_dThrF)); //EN_DIV2_DIVPROG
+    spi_batch_modify_csr(batch, LMS7002M_EN_DIV2_DIVPROG, en_div2_divprog); //EN_DIV2_DIVPROG
 }
 
 lime_Result lms7002m_write_sx_registers(
-    lms7002m_context* self, const uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch)
+    lms7002m_context* self, const uint64_t vco_freq_q20, uint32_t reference_clock_hz, uint8_t div_loch)
 {
     spi_batch_t batch;
     spi_batch_init(&batch);
     // shadowed registers take effect at the end of SPI transaction.
     // write registers in same SPI transaction to avoid intermediate PLL state changes
-    lms7002m_sx_batch_vco_frequency(&batch, VCOfreq_hz, reference_clock_hz, div_loch);
+    lms7002m_sx_batch_vco_frequency(&batch, vco_freq_q20, reference_clock_hz, div_loch);
     lms7002m_spi_batch_flush(&batch, self);
     return lime_Result_Success;
 }
 
 lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_t LO_freq_hz)
 {
-    LMS7002M_LOG(self, lime_LogLevel_Debug, "Set %s LO frequency (%lu Hz)", isTx ? "Tx" : "Rx", LO_freq_hz);
+    return lms7002m_set_frequency_sx_q20(self, isTx, hz_to_q20(LO_freq_hz));
+}
+
+lime_Result lms7002m_set_frequency_sx_q20(lms7002m_context* self, bool isTx, uint64_t LO_freq_q20)
+{
+    LMS7002M_LOG(self, lime_LogLevel_Debug, "Set %s LO frequency (%lu.%03u Hz)", isTx ? "Tx" : "Rx", Q20_PRINT(LO_freq_q20));
 
     const char* const vcoNames[] = { "VCOL", "VCOM", "VCOH" };
-    const uint64_t VCO_min_frequency[3] = { 3800000000, 4961000000, 6306000000 };
-    const uint64_t VCO_max_frequency[3] = { 5222000000, 6754000000, 7714000000 };
+    const uint64_t VCO_min_frequency[3] = { 3800000000ull << 20, 4961000000ull << 20, 6306000000ull << 20 };
+    const uint64_t VCO_max_frequency[3] = { 5222000000ull << 20, 6754000000ull << 20, 7714000000ull << 20 };
 
     struct VCOData {
-        uint64_t frequency;
+        uint64_t frequency_q20;
         uint8_t div_loch;
         uint8_t csw;
         bool canDeliverFrequency;
@@ -1154,14 +1203,16 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
     // div_loch value 7 is not allowed
     for (int8_t div_loch = 6; div_loch >= 0; --div_loch)
     {
-        uint64_t VCOfreq = (1 << (div_loch + 1)) * (uint64_t)LO_freq_hz;
+        if (LO_freq_q20 > VCO_max_frequency[2])
+            break; // out of range, the multiplication could overflow
+        const uint64_t VCOfreq = LO_freq_q20 << (div_loch + 1);
         for (int i = 0; i < 3; ++i)
         {
             if (!vco[i].canDeliverFrequency && (VCOfreq >= VCO_min_frequency[i]) && (VCOfreq <= VCO_max_frequency[i]))
             {
                 vco[i].canDeliverFrequency = true;
                 vco[i].div_loch = div_loch;
-                vco[i].frequency = VCOfreq;
+                vco[i].frequency_q20 = VCOfreq;
                 canDeliverFrequency = true;
             }
         }
@@ -1171,10 +1222,10 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
     {
         LMS7002M_LOG(self,
             lime_LogLevel_Error,
-            "%s: %s LO(%lu Hz) - VCO cannot deliver frequency.",
+            "%s: %s LO(%lu.%03u Hz) - VCO cannot deliver frequency.",
             __func__,
             isTx ? "Tx" : "Rx",
-            LO_freq_hz);
+            Q20_PRINT(LO_freq_q20));
         return lime_Result_Error;
     }
 
@@ -1197,7 +1248,8 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
         int16_t predicted[3];
         uint8_t count = 0;
         for (int v = 0; v < 3; ++v)
-            predicted[v] = vco[v].canDeliverFrequency ? lms7002m_predict_sx_csw(self, isTx, v, vco[v].frequency, ict_vco) : -1;
+            predicted[v] =
+                vco[v].canDeliverFrequency ? lms7002m_predict_sx_csw(self, isTx, v, vco[v].frequency_q20 >> 20, ict_vco) : -1;
         for (int pass = 0; pass < 2; ++pass)
             for (int i = 0; i < 3; ++i)
             {
@@ -1218,17 +1270,17 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
             spi_batch_init(&batch);
             spi_batch_modify_csr(&batch, LMS7002M_PD_VCO, 0); // turn on VCO and comparator
             spi_batch_modify_csr(&batch, LMS7002M_PD_VCO_COMP, 0);
-            lms7002m_sx_batch_vco_frequency(&batch, vco[sel_vco].frequency, refClk_Hz, vco[sel_vco].div_loch);
+            lms7002m_sx_batch_vco_frequency(&batch, vco[sel_vco].frequency_q20, refClk_Hz, vco[sel_vco].div_loch);
             spi_batch_modify_csr(&batch, LMS7002M_SEL_VCO, sel_vco);
             if (predicted[sel_vco] >= 0)
                 spi_batch_modify_csr(&batch, LMS7002M_CSW_VCO, predicted[sel_vco]);
             lms7002m_spi_batch_flush(&batch, self);
             LMS7002M_LOG(self,
                 lime_LogLevel_Debug,
-                "Tuning %s %s: VCO %lu Hz, DIV_LOCH %d, ICT_VCO %d, predicted CSW_VCO %i",
+                "Tuning %s %s: VCO %lu.%03u Hz, DIV_LOCH %d, ICT_VCO %d, predicted CSW_VCO %i",
                 (isTx ? "Tx" : "Rx"),
                 vcoNames[sel_vco],
-                (unsigned long)vco[sel_vco].frequency,
+                Q20_PRINT(vco[sel_vco].frequency_q20),
                 vco[sel_vco].div_loch,
                 ict_vco,
                 predicted[sel_vco]);
@@ -1257,14 +1309,23 @@ lime_Result lms7002m_set_frequency_sx(lms7002m_context* self, bool isTx, uint64_
 
     if (canDeliverFrequency == false)
     {
-        LMS7002M_LOG(
-            self, lime_LogLevel_Error, "%s: %s LO(%lu Hz) - cannot deliver frequency", __func__, isTx ? "Tx" : "Rx", LO_freq_hz);
+        LMS7002M_LOG(self,
+            lime_LogLevel_Error,
+            "%s: %s LO(%lu.%03u Hz) - cannot deliver frequency",
+            __func__,
+            isTx ? "Tx" : "Rx",
+            Q20_PRINT(LO_freq_q20));
         return lime_Result_Error;
     }
     return lime_Result_Success;
 }
 
 uint64_t lms7002m_get_frequency_sx(lms7002m_context* self, bool isTx)
+{
+    return q20_to_hz(lms7002m_get_frequency_sx_q20(self, isTx));
+}
+
+uint64_t lms7002m_get_frequency_sx_q20(lms7002m_context* self, bool isTx)
 {
     enum lms7002m_channel savedChannel =
         lms7002m_set_active_channel_readback(self, isTx ? LMS7002M_CHANNEL_SXT : LMS7002M_CHANNEL_SXR);
@@ -1278,21 +1339,19 @@ uint64_t lms7002m_get_frequency_sx(lms7002m_context* self, bool isTx)
     const uint16_t div_loch = lms7002m_spi_read_csr(self, LMS7002M_DIV_LOCH);
     const uint16_t en_div2_divprog = lms7002m_spi_read_csr(self, LMS7002M_EN_DIV2_DIVPROG);
 
-    uint64_t vco = refClk_Hz << (en_div2_divprog);
-    // fixed point number
-    uint64_t fp = ((integerPart << 20) | fractionalPart);
-    vco *= fp;
-    vco >>= (div_loch + 1);
-    bool roundUp = vco & 0x80000;
-    vco >>= 20; // leave only integer part
-    if (roundUp)
-        vco += 1;
+    // the feedback divider has 20 fractional bits, so the VCO frequency is exact
+    const uint64_t vco_q20 = (refClk_Hz << en_div2_divprog) * (((uint32_t)integerPart << 20) | fractionalPart);
 
     lms7002m_set_active_channel(self, savedChannel);
-    return vco;
+    return (vco_q20 + (1u << div_loch)) >> (div_loch + 1);
 }
 
 lime_Result lms7002m_set_nco_frequency(lms7002m_context* self, bool isTx, const uint8_t index, uint32_t freq_Hz)
+{
+    return lms7002m_set_nco_frequency_q20(self, isTx, index, hz_to_q20(freq_Hz));
+}
+
+lime_Result lms7002m_set_nco_frequency_q20(lms7002m_context* self, bool isTx, const uint8_t index, uint64_t freq_q20)
 {
     if (index > 15)
     {
@@ -1300,19 +1359,23 @@ lime_Result lms7002m_set_nco_frequency(lms7002m_context* self, bool isTx, const 
         return lime_Result_InvalidValue;
     }
 
-    const uint32_t tsp_ref_clk = lms7002m_get_reference_clock_tsp(self, isTx);
+    const uint64_t tsp_ref_clk = lms7002m_get_reference_clock_tsp_q20(self, isTx);
     if (tsp_ref_clk == 0)
         return lime_Result_Error;
 
-    if (2 * freq_Hz > tsp_ref_clk)
+    if (freq_q20 > (tsp_ref_clk + 1) / 2)
     {
-        LMS7002M_LOG(
-            self, lime_LogLevel_Error, "%s: NCO frequency(%u Hz) out of range [0-%u] Hz", __func__, freq_Hz, tsp_ref_clk / 2);
+        LMS7002M_LOG(self,
+            lime_LogLevel_Error,
+            "%s: NCO frequency(%lu.%03u Hz) out of range [0-%lu.%03u] Hz",
+            __func__,
+            Q20_PRINT(freq_q20),
+            Q20_PRINT(tsp_ref_clk / 2));
         return lime_Result_OutOfRange;
     }
 
     const uint16_t addr = isTx ? 0x0240 : 0x0440;
-    const uint32_t fcw = freq_to_nco_fcw(freq_Hz, tsp_ref_clk);
+    const uint32_t fcw = freq_q20_to_nco_fcw(freq_q20, tsp_ref_clk);
     lms7002m_spi_write(self, addr + 2 + index * 2, (fcw >> 16)); //NCO frequency control word register MSB part.
     lms7002m_spi_write(self, addr + 3 + index * 2, fcw); //NCO frequency control word register LSB part.
     return lime_Result_Success;
@@ -1320,13 +1383,18 @@ lime_Result lms7002m_set_nco_frequency(lms7002m_context* self, bool isTx, const 
 
 uint32_t lms7002m_get_nco_frequency(lms7002m_context* self, bool isTx, const uint8_t index)
 {
+    return q20_to_hz(lms7002m_get_nco_frequency_q20(self, isTx, index));
+}
+
+uint64_t lms7002m_get_nco_frequency_q20(lms7002m_context* self, bool isTx, const uint8_t index)
+{
     if (index > 15)
     {
         LMS7002M_LOG(self, lime_LogLevel_Error, "%s: invalid NCO index %u.", __func__, index);
         return 0;
     }
 
-    const uint32_t refClk_Hz = lms7002m_get_reference_clock_tsp(self, isTx);
+    const uint64_t tsp_ref_clk = lms7002m_get_reference_clock_tsp_q20(self, isTx);
     const uint16_t addr = isTx ? 0x0240 : 0x0440;
     uint32_t fcw = 0;
     // cast before the shift, a uint16_t promotes to signed int and << 16 of a
@@ -1334,7 +1402,7 @@ uint32_t lms7002m_get_nco_frequency(lms7002m_context* self, bool isTx, const uin
     fcw |= (uint32_t)lms7002m_spi_read(self, addr + 2 + index * 2) << 16; //NCO frequency control word register MSB part.
     fcw |= lms7002m_spi_read(self, addr + 3 + index * 2); //NCO frequency control word register LSB part.
 
-    return nco_fcw_to_freq(fcw, refClk_Hz);
+    return nco_fcw_to_freq_q20(fcw, tsp_ref_clk);
 }
 
 lime_Result lms7002m_set_nco_phase_offset(lms7002m_context* self, bool isTx, uint8_t index, int16_t pho_calculated)
@@ -1372,6 +1440,12 @@ lime_Result lms7002m_set_nco_phase_offset_for_mode_0(lms7002m_context* self, boo
 lime_Result lms7002m_set_nco_phases(
     lms7002m_context* self, bool isTx, const int16_t* const angles_deg, uint8_t count, uint32_t frequencyOffset)
 {
+    return lms7002m_set_nco_phases_q20(self, isTx, angles_deg, count, hz_to_q20(frequencyOffset));
+}
+
+lime_Result lms7002m_set_nco_phases_q20(
+    lms7002m_context* self, bool isTx, const int16_t* const angles_deg, uint8_t count, uint64_t frequencyOffset_q20)
+{
     assert(angles_deg);
     if (count > 16)
     {
@@ -1379,7 +1453,7 @@ lime_Result lms7002m_set_nco_phases(
         return lime_Result_OutOfRange;
     }
 
-    lime_Result status = lms7002m_set_nco_frequency(self, isTx, 0, frequencyOffset);
+    lime_Result status = lms7002m_set_nco_frequency_q20(self, isTx, 0, frequencyOffset_q20);
     if (status != lime_Result_Success)
         return status;
 
@@ -1396,6 +1470,17 @@ lime_Result lms7002m_set_nco_phases(
 lime_Result lms7002m_get_nco_phases(
     lms7002m_context* self, bool isTx, int16_t* const phoValues, uint8_t count, uint32_t* frequencyOffset)
 {
+    uint64_t frequencyOffset_q20 = 0;
+    const lime_Result status =
+        lms7002m_get_nco_phases_q20(self, isTx, phoValues, count, frequencyOffset != NULL ? &frequencyOffset_q20 : NULL);
+    if (status == lime_Result_Success && frequencyOffset != NULL)
+        *frequencyOffset = q20_to_hz(frequencyOffset_q20);
+    return status;
+}
+
+lime_Result lms7002m_get_nco_phases_q20(
+    lms7002m_context* self, bool isTx, int16_t* const phoValues, uint8_t count, uint64_t* frequencyOffset_q20)
+{
     assert(phoValues);
     if (count > 16)
     {
@@ -1406,8 +1491,8 @@ lime_Result lms7002m_get_nco_phases(
     for (int i = 0; i < count; ++i)
         phoValues[i] = lms7002m_get_nco_phase_offset(self, isTx, i);
 
-    if (frequencyOffset != NULL)
-        *frequencyOffset = lms7002m_get_nco_frequency(self, isTx, 0);
+    if (frequencyOffset_q20 != NULL)
+        *frequencyOffset_q20 = lms7002m_get_nco_frequency_q20(self, isTx, 0);
 
     return lime_Result_Success;
 }
@@ -1422,9 +1507,25 @@ lime_Result lms7002m_set_nco_frequencies(
         return lime_Result_OutOfRange;
     }
 
+    uint64_t freq_q20[16];
+    for (uint8_t i = 0; i < count; ++i)
+        freq_q20[i] = hz_to_q20(freq_Hz[i]);
+    return lms7002m_set_nco_frequencies_q20(self, isTx, freq_q20, count, phaseOffset);
+}
+
+lime_Result lms7002m_set_nco_frequencies_q20(
+    lms7002m_context* self, bool isTx, const uint64_t* const freq_q20, uint8_t count, int16_t phaseOffset)
+{
+    assert(freq_q20);
+    if (count > 16)
+    {
+        LMS7002M_LOG(self, lime_LogLevel_Error, "%s: invalid NCO count %d.", __func__, count);
+        return lime_Result_OutOfRange;
+    }
+
     for (uint8_t i = 0; i < count; ++i)
     {
-        const lime_Result status = lms7002m_set_nco_frequency(self, isTx, i, freq_Hz[i]);
+        const lime_Result status = lms7002m_set_nco_frequency_q20(self, isTx, i, freq_q20[i]);
         if (status != lime_Result_Success)
             return status;
     }
@@ -1441,8 +1542,27 @@ lime_Result lms7002m_get_nco_frequencies(
         return lime_Result_OutOfRange;
     }
 
+    uint64_t freq_q20[16];
+    const lime_Result status = lms7002m_get_nco_frequencies_q20(self, isTx, freq_q20, count, phaseOffset);
+    if (status != lime_Result_Success)
+        return status;
+    for (uint8_t i = 0; i < count; ++i)
+        freq_Hz[i] = q20_to_hz(freq_q20[i]);
+    return lime_Result_Success;
+}
+
+lime_Result lms7002m_get_nco_frequencies_q20(
+    lms7002m_context* self, bool isTx, uint64_t* const freq_q20, uint8_t count, int16_t* phaseOffset)
+{
+    assert(freq_q20);
+    if (count > 16)
+    {
+        LMS7002M_LOG(self, lime_LogLevel_Error, "%s: invalid NCO count %d.", __func__, count);
+        return lime_Result_OutOfRange;
+    }
+
     for (int i = 0; i < count; ++i)
-        freq_Hz[i] = lms7002m_get_nco_frequency(self, isTx, i);
+        freq_q20[i] = lms7002m_get_nco_frequency_q20(self, isTx, i);
 
     if (phaseOffset != NULL)
         *phaseOffset = lms7002m_spi_read(self, isTx ? 0x0241 : 0x0441);
@@ -1550,6 +1670,12 @@ lime_Result lms7002m_get_gfir_coefficients(
 
 lime_Result lms7002m_set_interface_frequency(lms7002m_context* self, uint32_t cgen_freq_Hz, const uint8_t hbi, const uint8_t hbd)
 {
+    return lms7002m_set_interface_frequency_q20(self, hz_to_q20(cgen_freq_Hz), hbi, hbd);
+}
+
+lime_Result lms7002m_set_interface_frequency_q20(
+    lms7002m_context* self, uint64_t cgen_freq_q20, const uint8_t hbi, const uint8_t hbd)
+{
     const lime_Result status = lms7002m_spi_modify_csr(self, LMS7002M_HBD_OVR_RXTSP, hbd);
     if (status != lime_Result_Success)
         return status;
@@ -1628,7 +1754,7 @@ lime_Result lms7002m_set_interface_frequency(lms7002m_context* self, uint32_t cg
     }
     lms7002m_set_active_channel(self, savedChannel);
 
-    return lms7002m_set_frequency_cgen(self, cgen_freq_Hz);
+    return lms7002m_set_frequency_cgen_q20(self, cgen_freq_q20);
 }
 
 lime_Result lms7002m_enable_sxtdd(lms7002m_context* self, bool tdd)
@@ -1790,22 +1916,27 @@ uint32_t lms7002m_get_clock_frequency(lms7002m_context* self, enum lms7002m_cloc
 
 uint32_t lms7002m_get_sample_rate(lms7002m_context* self, bool isTx, enum lms7002m_channel ch)
 {
+    return q20_to_hz(lms7002m_get_sample_rate_q20(self, isTx, ch));
+}
+
+uint64_t lms7002m_get_sample_rate_q20(lms7002m_context* self, bool isTx, enum lms7002m_channel ch)
+{
     enum lms7002m_channel savedChannel = lms7002m_set_active_channel_readback(self, ch);
 
     const uint16_t ratio = lms7002m_spi_read_csr(self, isTx ? LMS7002M_HBI_OVR_TXTSP : LMS7002M_HBD_OVR_RXTSP);
 
-    uint32_t interface_Hz = lms7002m_get_reference_clock_tsp(self, isTx);
+    uint64_t interface_q20 = lms7002m_get_reference_clock_tsp_q20(self, isTx);
 
     // If decimation/interpolation is 0 (2^1) or 7 (bypass), interface clocks should not be divided
     if (ratio != 7)
     {
         // This function was replaced with right bit shift
-        // interface_Hz /= 2 * pow(2.0, ratio);
-        interface_Hz >>= 1 + ratio;
+        // interface_q20 /= 2 * pow(2.0, ratio);
+        interface_q20 >>= 1 + ratio;
     }
 
     lms7002m_set_active_channel(self, savedChannel);
-    return interface_Hz;
+    return interface_q20;
 }
 
 lime_Result lms7002m_set_rx_lpf(lms7002m_context* self, uint32_t rfBandwidth_Hz)

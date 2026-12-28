@@ -92,9 +92,9 @@ double LMS7002M_SDRDevice::GetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_
     {
         int oversample_control = mLMSChips[moduleIndex]->Get_SPI_Reg_bits(trx == TRXDir::Rx ? HBD_OVR_RXTSP : HBI_OVR_TXTSP);
         if (oversample_control != 7)
-            *rf_samplerate = sampleRate * (2 << oversample_control);
+            *rf_samplerate = std::lround(sampleRate * (2 << oversample_control));
         else
-            *rf_samplerate = sampleRate;
+            *rf_samplerate = std::lround(sampleRate);
     }
     return sampleRate;
 }

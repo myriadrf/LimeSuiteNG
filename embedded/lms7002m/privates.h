@@ -60,14 +60,15 @@ void lms7002m_trigger_rising_edge(struct lms7002m_context* self, const struct lm
 struct spi_batch_t;
 /// selects MAC channel, returns previously active one
 enum lms7002m_channel lms7002m_set_active_channel_readback(struct lms7002m_context* self, const enum lms7002m_channel channel);
+/// *_q20 frequencies are in units of 2^-20 Hz, PLL dividers are rounded to the nearest step
 /// programs SX PLL dividers for VCO frequency, in single SPI transaction
 lime_Result lms7002m_write_sx_registers(
-    struct lms7002m_context* self, const uint64_t VCOfreq_hz, uint32_t reference_clock_hz, uint8_t div_loch);
+    struct lms7002m_context* self, const uint64_t vco_freq_q20, uint32_t reference_clock_hz, uint8_t div_loch);
 /// adds SX PLL divider values (INT_SDM, FRAC_SDM, DIV_LOCH, EN_DIV2_DIVPROG) for given VCO frequency to the batch
 void lms7002m_sx_batch_vco_frequency(
-    struct spi_batch_t* batch, uint64_t vco_freq_hz, uint32_t reference_clock_hz, uint8_t div_loch);
+    struct spi_batch_t* batch, uint64_t vco_freq_q20, uint32_t reference_clock_hz, uint8_t div_loch);
 /// adds CGEN PLL feedback divider (INT_SDM, FRAC_SDM) values for given VCO frequency to the batch
-void lms7002m_cgen_batch_vco_frequency(struct spi_batch_t* batch, uint64_t vco_freq_hz, uint32_t refClk);
+void lms7002m_cgen_batch_vco_frequency(struct spi_batch_t* batch, uint64_t vco_freq_q20, uint32_t refClk);
 
 void lms7002m_load_default_vco_csw_models(struct lms7002m_context* self);
 

@@ -1364,12 +1364,12 @@ OpStatus LimeSDR_Micro::SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t ch
     if (fw && mM4SetFrequencySX && moduleIndex == 0 && frequency > 0)
     {
         sx_frequency_status_payload m4{};
-        // truncated like LMS7002M::SetFrequencySX()
-        const OpStatus status = fw->SetFrequencySX(trx == TRXDir::Tx, static_cast<uint64_t>(frequency), &m4);
+        bool fractionNotSupported = false;
+        const OpStatus status = fw->SetFrequencySX(trx == TRXDir::Tx, frequency, &m4, &fractionNotSupported);
         if (status != OpStatus::NotSupported)
         {
             if (m4.core_clock_hz > 0)
-                lime::debug("LimeSDR Micro: M4 set %s LO %.0f Hz: VCO %u, CSW %u, TDD %u, tuning %.0f us, total %.0f us, %u SPI "
+                lime::debug("LimeSDR Micro: M4 set %s LO %.3f Hz: VCO %u, CSW %u, TDD %u, tuning %.0f us, total %.0f us, %u SPI "
                             "frames %.0f us, delays %.0f us",
                     trx == TRXDir::Tx ? "Tx" : "Rx",
                     frequency,
@@ -1383,7 +1383,9 @@ OpStatus LimeSDR_Micro::SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t ch
                     m4.sleep_cycles * 1e6 / m4.core_clock_hz);
             return status;
         }
-        mM4SetFrequencySX = false; // older firmware, tune from the host
+        // older firmware, tune from the host. It can still tune to whole Hz if it only rejected the fraction.
+        if (!fractionNotSupported)
+            mM4SetFrequencySX = false;
     }
     LoadVCOCSWModels();
     return LMS7002M_SDRDevice::SetFrequency(moduleIndex, trx, channel, frequency);
@@ -1552,7 +1554,7 @@ double LimeSDR_Micro::GetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t cha
         rate /= (1 << ((adcRate >> vspa_ch) & 1));
 
     if (rf_samplerate)
-        *rf_samplerate = rate;
+        *rf_samplerate = std::lround(rate);
 
     if (iqstreamer)
     {

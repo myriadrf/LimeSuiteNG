@@ -79,8 +79,11 @@ class LIME_API LA9310_FW_Impl : public LA9310
     /// @brief Tunes an LMS7002M synthesizer on the M4 (LIME_M4_SET_FREQUENCY_SX): the same as
     /// LMS7002M_SDRDevice::SetFrequency(), with the firmware's VCO CSW models, without the SPI round trips to the host.
     /// @param status Optional, the selected VCO and CSW and the M4's timing.
+    /// @param fractionNotSupported Optional, set to true if the firmware implements the command only for whole Hz and
+    /// frequency_hz is not. The function returns OpStatus::NotSupported then.
     /// @return OpStatus::NotSupported if the firmware does not implement the command, the firmware's result otherwise.
-    OpStatus SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_frequency_status_payload* status = nullptr);
+    OpStatus SetFrequencySX(
+        bool isTx, double frequency_hz, sx_frequency_status_payload* status = nullptr, bool* fractionNotSupported = nullptr);
 
     /// @brief For testing: writes LMS7002M registers on the M4, then records the changes of one register over time
     /// (LIME_M4_LMS7002M_POLL, m4_commands.h describes the payloads).

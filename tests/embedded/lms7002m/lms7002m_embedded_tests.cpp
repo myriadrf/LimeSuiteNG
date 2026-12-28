@@ -217,6 +217,159 @@ TEST_F(lms7002m_embedded, lms7002m_set_frequency_sx_SetGet_ValueMatch)
     EXPECT_NEAR(lms7002m_get_frequency_sx(chip, isTx), expectedFreq, 10);
 }
 
+static uint64_t ToQ20(double hz)
+{
+    return static_cast<uint64_t>(hz * (1 << 20) + 0.5);
+}
+
+static double FromQ20(uint64_t q20)
+{
+    return static_cast<double>(q20) / (1 << 20);
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_sx_q20_FractionalFrequency_NearestPLLStep)
+{
+    spi_stub.Set(0, { 0x0123, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720000), lime_Result_Success);
+    // from the lowest LO to the highest, with and without EN_DIV2_DIVPROG
+    for (const double freq : { 30000000.3, 35123456.789, 70000000.45, 433920000.123, 1400000000.5, 2450000000.7, 3800000000.9 })
+    {
+        ASSERT_EQ(lms7002m_set_frequency_sx_q20(chip, false, ToQ20(freq)), lime_Result_Success) << freq;
+        const int div2 = spi_stub.Get(0, LMS7002M_EN_DIV2_DIVPROG);
+        const int div_loch = spi_stub.Get(0, LMS7002M_DIV_LOCH);
+        const double step = 30720000.0 * (1 << div2) / (1 << 20) / (2 << div_loch);
+        EXPECT_NEAR(FromQ20(lms7002m_get_frequency_sx_q20(chip, false)), freq, step / 2 + 1e-5) << freq;
+    }
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_sx_q20_SubHzChange_ChangesFrequency)
+{
+    spi_stub.Set(0, { 0x0123, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720000), lime_Result_Success);
+    ASSERT_EQ(lms7002m_set_frequency_sx_q20(chip, false, ToQ20(35000000.0)), lime_Result_Success);
+    const double first = FromQ20(lms7002m_get_frequency_sx_q20(chip, false));
+    ASSERT_EQ(lms7002m_set_frequency_sx_q20(chip, false, ToQ20(35000000.5)), lime_Result_Success);
+    const double second = FromQ20(lms7002m_get_frequency_sx_q20(chip, false));
+    EXPECT_NEAR(second - first, 0.5, 0.25);
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_sx_q20_SetReadback_KeepsRegisters)
+{
+    spi_stub.Set(0, { 0x0123, 13, 12 }, 2); // force tune success
+    // reference clock not divisible by the output divider, so that the readback is rounded
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720001), lime_Result_Success);
+    for (uint64_t freq = 30000000; freq < 3800000000; freq += 37654321)
+    {
+        ASSERT_EQ(lms7002m_set_frequency_sx(chip, false, freq), lime_Result_Success);
+        const uint16_t frac = spi_stub.registers[0][0x011D];
+        const uint16_t integer = spi_stub.registers[0][0x011E];
+        ASSERT_EQ(lms7002m_set_frequency_sx_q20(chip, false, lms7002m_get_frequency_sx_q20(chip, false)), lime_Result_Success);
+        ASSERT_EQ(spi_stub.registers[0][0x011D], frac) << freq;
+        ASSERT_EQ(spi_stub.registers[0][0x011E], integer) << freq;
+    }
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_sx_OutOfRange_ReportError)
+{
+    spi_stub.Set(0, { 0x0123, 13, 12 }, 2); // force tune success
+    // the last ones would wrap into the valid range if the fixed point conversion or the VCO calculation overflowed
+    for (const uint64_t freq :
+        { uint64_t(0), uint64_t(1000000), uint64_t(4000000000), (uint64_t(1) << 44) + 1400000000, ~uint64_t(0) })
+        EXPECT_NE(lms7002m_set_frequency_sx(chip, false, freq), lime_Result_Success) << freq;
+    EXPECT_NE(lms7002m_set_frequency_sx_q20(chip, false, (uint64_t(1) << 63) + ToQ20(1400000000)), lime_Result_Success);
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_cgen_q20_FractionalFrequency_NearestPLLStep)
+{
+    spi_stub.Set(0, { 0x008C, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720000), lime_Result_Success);
+    for (const double freq : { 4000000.3, 7654321.123, 30720000.5, 122880000.25, 491520000.75, 639999999.9 })
+    {
+        ASSERT_EQ(lms7002m_set_frequency_cgen_q20(chip, ToQ20(freq)), lime_Result_Success) << freq;
+        const double step = 30720000.0 / (1 << 20) / (2 * (spi_stub.Get(0, LMS7002M_DIV_OUTCH_CGEN) + 1));
+        const uint64_t readback = lms7002m_get_frequency_cgen_q20(chip);
+        EXPECT_NEAR(FromQ20(readback), freq, step / 2 + 1e-5) << freq;
+
+        const uint16_t frac = spi_stub.registers[0][0x0087];
+        const uint16_t integer = spi_stub.registers[0][0x0088];
+        ASSERT_EQ(lms7002m_set_frequency_cgen_q20(chip, readback), lime_Result_Success);
+        EXPECT_EQ(spi_stub.registers[0][0x0087], frac) << freq;
+        EXPECT_EQ(spi_stub.registers[0][0x0088], integer) << freq;
+    }
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_frequency_cgen_q20_OutOfRange_ReportError)
+{
+    spi_stub.Set(0, { 0x008C, 13, 12 }, 2); // force tune success
+    EXPECT_EQ(lms7002m_set_frequency_cgen_q20(chip, 0), lime_Result_InvalidValue);
+    EXPECT_NE(lms7002m_set_frequency_cgen_q20(chip, 1), lime_Result_Success);
+    EXPECT_EQ(lms7002m_set_frequency_cgen_q20(chip, ToQ20(640000000) + 1), lime_Result_OutOfRange);
+    EXPECT_EQ(lms7002m_set_frequency_cgen_q20(chip, ~uint64_t(0)), lime_Result_OutOfRange);
+}
+
+TEST_F(lms7002m_embedded, lms7002m_get_sample_rate_q20_FollowsFractionalCGEN)
+{
+    spi_stub.Set(0, { 0x008C, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720000), lime_Result_Success);
+    ASSERT_EQ(lms7002m_set_active_channel(chip, LMS7002M_CHANNEL_A), lime_Result_Success);
+    ASSERT_EQ(lms7002m_set_interface_frequency_q20(chip, ToQ20(8000001.0), 0, 0), lime_Result_Success);
+    // ADC runs at CGEN / 4, decimation by 2
+    EXPECT_NEAR(FromQ20(lms7002m_get_sample_rate_q20(chip, false, LMS7002M_CHANNEL_A)), 8000001.0 / 8, 0.05);
+    EXPECT_EQ(lms7002m_get_sample_rate(chip, false, LMS7002M_CHANNEL_A), 1000000u);
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_nco_frequency_q20_FractionalFrequency_NearestNCOStep)
+{
+    spi_stub.Set(0, { 0x008C, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_reference_clock(chip, 30720000), lime_Result_Success);
+    ASSERT_EQ(lms7002m_set_active_channel(chip, LMS7002M_CHANNEL_A), lime_Result_Success);
+    spi_stub.Set(0, LMS7002M_EN_ADCCLKH_CLKGN, 1); // TxTSP clock is CGEN
+    for (const double cgen : { 8000000.7, 122880000.0, 639999999.3 })
+    {
+        ASSERT_EQ(lms7002m_set_frequency_cgen_q20(chip, ToQ20(cgen)), lime_Result_Success);
+        const double tsp = FromQ20(lms7002m_get_reference_clock_tsp_q20(chip, true));
+        const double step = tsp / 4294967296.0;
+        for (const double freq : { 0.0, 0.3, 1000.123, 1234567.891, 3999999.9, tsp / 2 })
+        {
+            ASSERT_EQ(lms7002m_set_nco_frequency_q20(chip, true, 3, ToQ20(freq)), lime_Result_Success) << cgen << " " << freq;
+            const uint32_t fcw = (static_cast<uint32_t>(spi_stub.registers[0][0x0248]) << 16) | spi_stub.registers[0][0x0249];
+            EXPECT_NEAR(fcw * step, freq, step / 2 + 2e-6) << cgen << " " << freq;
+            const uint64_t readback = lms7002m_get_nco_frequency_q20(chip, true, 3);
+            EXPECT_NEAR(FromQ20(readback), fcw * step, 2e-6) << cgen << " " << freq;
+
+            ASSERT_EQ(lms7002m_set_nco_frequency_q20(chip, true, 3, readback), lime_Result_Success);
+            EXPECT_EQ((static_cast<uint32_t>(spi_stub.registers[0][0x0248]) << 16) | spi_stub.registers[0][0x0249], fcw);
+        }
+        EXPECT_EQ(lms7002m_set_nco_frequency_q20(chip, true, 3, ToQ20(tsp / 2 + 0.001)), lime_Result_OutOfRange);
+        EXPECT_EQ(lms7002m_set_nco_frequency_q20(chip, true, 3, ~uint64_t(0)), lime_Result_OutOfRange);
+    }
+}
+
+TEST_F(lms7002m_embedded, lms7002m_set_nco_frequencies_q20_SetGet_ValuesMatch)
+{
+    spi_stub.Set(0, { 0x008C, 13, 12 }, 2); // force tune success
+    ASSERT_EQ(lms7002m_set_active_channel(chip, LMS7002M_CHANNEL_A), lime_Result_Success);
+    ASSERT_EQ(lms7002m_set_frequency_cgen(chip, 122880000), lime_Result_Success);
+    std::array<uint64_t, 16> freqs;
+    for (size_t i = 0; i < freqs.size(); ++i)
+        freqs[i] = ToQ20(i * 1000.25);
+    ASSERT_EQ(lms7002m_set_nco_frequencies_q20(chip, true, freqs.data(), freqs.size(), 123), lime_Result_Success);
+
+    std::array<uint64_t, 16> readback{};
+    int16_t phaseOffset{ 0 };
+    ASSERT_EQ(lms7002m_get_nco_frequencies_q20(chip, true, readback.data(), readback.size(), &phaseOffset), lime_Result_Success);
+    for (size_t i = 0; i < freqs.size(); ++i)
+        EXPECT_NEAR(FromQ20(readback[i]), FromQ20(freqs[i]), 0.02);
+    EXPECT_EQ(phaseOffset, 123);
+
+    const std::array<int16_t, 16> pho{};
+    ASSERT_EQ(lms7002m_set_nco_phases_q20(chip, true, pho.data(), pho.size(), ToQ20(5000.5)), lime_Result_Success);
+    std::array<int16_t, 16> phoReadback{};
+    uint64_t offset = 0;
+    ASSERT_EQ(lms7002m_get_nco_phases_q20(chip, true, phoReadback.data(), phoReadback.size(), &offset), lime_Result_Success);
+    EXPECT_NEAR(FromQ20(offset), 5000.5, 0.02);
+}
+
 // TX calibration used to crash with a division by zero when the measured
 // RSSI is 0, for example with no signal present (issue #156). The stub
 // reads RSSI registers as 0, which exercises exactly that condition.

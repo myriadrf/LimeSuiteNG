@@ -165,6 +165,10 @@ OpStatus LA9310_FW_Impl::EnterFirmwareReloadMode()
 
 OpStatus LA9310_FW_Impl::SetSystemClock(double clk_hz, uint8_t adc_rate_mask, uint8_t dac_rate_mask)
 {
+    if (!(clk_hz > 0 && clk_hz < 4e9)) // the conversion to fixed point would overflow
+        return ReportError(OpStatus::OutOfRange, "LA9310 M4: invalid system clock %f Hz", clk_hz);
+    const uint64_t clk_q20 = static_cast<uint64_t>(clk_hz * (1 << 20) + 0.5);
+
     // one command at a time, the descriptor is shared by every program that uses the device
     const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
     if (!claim)
@@ -177,8 +181,9 @@ OpStatus LA9310_FW_Impl::SetSystemClock(double clk_hz, uint8_t adc_rate_mask, ui
         lime::error("LA9310 system clock should not be set <20MHz, that introduces a chance for DMA to get stuck.");
     lime::info("LA9310 M4 SetSystemClock %f\n", clk_hz);
     desc->cmd = LIME_M4_SET_SYSTEM_CLOCK_FREQUENCY;
-    desc->data[0] = clk_hz;
-    desc->data[1] = adc_rate_mask;
+    desc->data[0] = static_cast<uint32_t>(clk_q20 >> 20);
+    // older firmware ignores the fraction
+    desc->data[1] = adc_rate_mask | (static_cast<uint32_t>(clk_q20 & 0xFFFFF) << LIME_M4_SYSTEM_CLOCK_FRAC_SHIFT);
     desc->data[2] = dac_rate_mask;
     desc->status = LA9310_SW_CMD_STATUS_POSTED;
 
@@ -554,8 +559,15 @@ OpStatus LA9310_FW_Impl::SetUARTSpeed(const uart_speed_payload& request, uart_sp
     return RunResultCommand(*this, LIME_M4_UART_SPEED, "UART speed", request, status);
 }
 
-OpStatus LA9310_FW_Impl::SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_frequency_status_payload* status)
+OpStatus LA9310_FW_Impl::SetFrequencySX(
+    bool isTx, double frequency_hz, sx_frequency_status_payload* status, bool* fractionNotSupported)
 {
+    if (fractionNotSupported)
+        *fractionNotSupported = false;
+    if (!(frequency_hz > 0 && frequency_hz < 1e12)) // the conversion to fixed point would overflow
+        return ReportError(OpStatus::OutOfRange, "LA9310 M4: invalid %s LO frequency %f Hz", isTx ? "Tx" : "Rx", frequency_hz);
+    const uint64_t frequency_q20 = static_cast<uint64_t>(frequency_hz * (1 << 20) + 0.5);
+
     // one command at a time, the descriptor is shared by every program that uses the device
     const LimePCIe::InterfaceClaim claim(*pcie, PCIeInterface::Control);
     if (!claim)
@@ -564,7 +576,7 @@ OpStatus LA9310_FW_Impl::SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_fre
     if (!desc)
         return OpStatus::NotConnected;
 
-    const sx_frequency_payload request{ isTx ? 1u : 0u, 0, frequency_hz };
+    const sx_frequency_payload request{ isTx ? 1u : 0u, static_cast<uint32_t>(frequency_q20 & 0xFFFFF), frequency_q20 >> 20 };
     WriteCommandData(*desc, request);
     desc->cmd = LIME_M4_SET_FREQUENCY_SX;
     desc->status = LA9310_SW_CMD_STATUS_POSTED;
@@ -583,11 +595,16 @@ OpStatus LA9310_FW_Impl::SetFrequencySX(bool isTx, uint64_t frequency_hz, sx_fre
         *status = response;
     // lime_Result and OpStatus share values
     const int32_t lime_result = static_cast<int32_t>(response.result);
+    // firmware from before frequency_frac requires the field to be 0. The rest of the request is always valid.
+    if (request.frequency_frac != 0 && lime_result == static_cast<int32_t>(OpStatus::InvalidValue))
+    {
+        if (fractionNotSupported)
+            *fractionNotSupported = true;
+        return OpStatus::NotSupported;
+    }
     if (lime_result != 0)
-        return ReportError(static_cast<OpStatus>(lime_result),
-            "LA9310 M4: failed to set %s LO to %llu Hz",
-            isTx ? "Tx" : "Rx",
-            static_cast<unsigned long long>(frequency_hz));
+        return ReportError(
+            static_cast<OpStatus>(lime_result), "LA9310 M4: failed to set %s LO to %.3f Hz", isTx ? "Tx" : "Rx", frequency_hz);
     return OpStatus::Success;
 }
 

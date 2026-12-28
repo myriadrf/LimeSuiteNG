@@ -15,7 +15,10 @@ enum M4_Command {
 
     LIME_M4_EMPTY = 9,
     LIME_M4_LMS64C_PACKET,
-    LIME_M4_SET_SYSTEM_CLOCK_FREQUENCY, // data[0]: DCS_CLK Hz, data[1]/data[2]: ADC/DAC half rate masks
+    // data[0]: DCS_CLK whole Hz, data[1]/data[2]: ADC/DAC half rate masks.
+    // data[1] also has the fraction of Hz, in units of 2^-20 Hz, in bits [31:12] (LIME_M4_SYSTEM_CLOCK_FRAC_SHIFT).
+    // Older firmware ignores these bits, older hosts write 0.
+    LIME_M4_SET_SYSTEM_CLOCK_FREQUENCY,
     LIME_M4_GET_REFERENCE_CLOCK_FREQUENCY,
     LIME_M4_SET_REFERENCE_CLOCK_FREQUENCY,
     LIME_M4_BOOTLOADER,
@@ -145,14 +148,16 @@ struct eeprom_reload_payload {
     uint32_t vco_csw_models; // bit per enum lms7002m_vco_csw_model_id: 1 loaded from the EEPROM, 0 built-in default
 };
 
-// LIME_M4_SET_FREQUENCY_SX request. Tunes the synthesizer to frequency_hz with lms7002m_set_frequency_sx() and the
+#define LIME_M4_SYSTEM_CLOCK_FRAC_SHIFT 12
+
+// LIME_M4_SET_FREQUENCY_SX request. Tunes the synthesizer with lms7002m_set_frequency_sx_q20() and the
 // firmware's VCO CSW models (from the EEPROM, or the built-in defaults), then enables the SX TDD mode if the other
 // synthesizer is within 20 Hz of the frequency and disables it otherwise, the same as the host's SetFrequency().
 // Uses the firmware's reference clock (LIME_M4_SET_REFERENCE_CLOCK_FREQUENCY). Restores the LMS7002M MAC.
 struct sx_frequency_payload {
     uint32_t is_tx; // 0 SXR, 1 SXT
-    uint32_t reserved; // 0
-    uint64_t frequency_hz;
+    uint32_t frequency_frac; // fraction of Hz in units of 2^-20 Hz, [0:2^20). Older firmware accepts only 0 (InvalidValue)
+    uint64_t frequency_hz; // whole Hz
 };
 
 // LIME_M4_SET_FREQUENCY_SX response

@@ -39,7 +39,7 @@ lime_Result lms7002m_scan_sx_vco_csw_range(lms7002m_context* self,
     spi_batch_init(&batch);
     spi_batch_modify_csr(&batch, LMS7002M_PD_VCO, 0);
     spi_batch_modify_csr(&batch, LMS7002M_PD_VCO_COMP, 0);
-    lms7002m_sx_batch_vco_frequency(&batch, vco_freq_hz, refClk_Hz, 0);
+    lms7002m_sx_batch_vco_frequency(&batch, vco_freq_hz << 20, refClk_Hz, 0);
     spi_batch_modify_csr(&batch, LMS7002M_SEL_VCO, sel_vco);
     spi_batch_modify_csr(&batch, LMS7002M_CSW_VCO, csw_first);
     lms7002m_spi_batch_flush(&batch, self);
@@ -79,7 +79,7 @@ lime_Result lms7002m_scan_cgen_vco_csw(lms7002m_context* self, uint64_t vco_freq
     lms7002m_spi_modify(self, LMS7002M_PD_VCO_CGEN.address, 2, 1, 0); // VCO and comparator on
     spi_batch_t batch;
     spi_batch_init(&batch);
-    lms7002m_cgen_batch_vco_frequency(&batch, vco_freq_hz, refClk);
+    lms7002m_cgen_batch_vco_frequency(&batch, vco_freq_hz << 20, refClk);
     lms7002m_spi_batch_flush(&batch, self);
 
     for (int csw = 0; csw < 256; ++csw)

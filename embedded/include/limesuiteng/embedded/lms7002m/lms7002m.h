@@ -58,6 +58,16 @@ struct lms7002m_decibel {
     int32_t data;
 };
 
+/// @brief Converts whole Hz to the fixed point format of the *_q20 functions.
+///
+/// The driver uses only integers. The *_q20 functions take and return frequencies as fixed point numbers with 20
+/// fractional bits (units of 2^-20 Hz, ~1 uHz), the resolution of the PLLs' fractional dividers. SXR/SXT and CGEN can be
+/// set in steps of reference clock / 2^20 / output divider, which is below 1 Hz at the higher output dividers, the
+/// NCOs in steps of TSP clock / 2^32. The set
+/// functions select the nearest step, the get functions return the actual frequency.
+/// The functions without the suffix do the same in whole Hz.
+#define LMS7002M_HZ_TO_Q20(hz) ((uint64_t)(hz) << 20)
+
 struct lms7002m_context* lms7002m_create(const lms7002m_hooks* hooks);
 void lms7002m_destroy(struct lms7002m_context* context);
 
@@ -77,6 +87,8 @@ lime_Result lms7002m_tune_cgen_vco(struct lms7002m_context* self);
 
 lime_Result lms7002m_set_frequency_cgen(struct lms7002m_context* context, uint32_t frequency_Hz);
 uint32_t lms7002m_get_frequency_cgen(struct lms7002m_context* self);
+lime_Result lms7002m_set_frequency_cgen_q20(struct lms7002m_context* context, uint64_t frequency_q20);
+uint64_t lms7002m_get_frequency_cgen_q20(struct lms7002m_context* self);
 
 lime_Result lms7002m_set_rbbpga_db(
     struct lms7002m_context* self, const struct lms7002m_decibel value, const enum lms7002m_channel channel);
@@ -115,6 +127,7 @@ uint8_t lms7002m_get_band_trf(struct lms7002m_context* self);
 lime_Result lms7002m_set_path(struct lms7002m_context* self, bool isTx, enum lms7002m_channel channel, uint8_t path);
 
 uint32_t lms7002m_get_reference_clock_tsp(struct lms7002m_context* self, bool isTx);
+uint64_t lms7002m_get_reference_clock_tsp_q20(struct lms7002m_context* self, bool isTx);
 bool lms7002m_get_cgen_locked(struct lms7002m_context* self);
 bool lms7002m_get_sx_locked(struct lms7002m_context* self, bool isTx);
 
@@ -122,6 +135,8 @@ lime_Result lms7002m_tune_vco(struct lms7002m_context* self, enum lms7002m_vco_t
 
 lime_Result lms7002m_set_frequency_sx(struct lms7002m_context* self, bool isTx, uint64_t freq_Hz);
 uint64_t lms7002m_get_frequency_sx(struct lms7002m_context* self, bool isTx);
+lime_Result lms7002m_set_frequency_sx_q20(struct lms7002m_context* self, bool isTx, uint64_t freq_q20);
+uint64_t lms7002m_get_frequency_sx_q20(struct lms7002m_context* self, bool isTx);
 
 /// @brief Model predicting SX VCO CSW_VCO value from VCO frequency, used to speed up VCO tuning.
 ///
@@ -262,6 +277,8 @@ lime_Result lms7002m_scan_cgen_vco_csw(struct lms7002m_context* self, uint64_t v
 
 lime_Result lms7002m_set_nco_frequency(struct lms7002m_context* self, bool isTx, const uint8_t index, uint32_t freq_Hz);
 uint32_t lms7002m_get_nco_frequency(struct lms7002m_context* self, bool isTx, const uint8_t index);
+lime_Result lms7002m_set_nco_frequency_q20(struct lms7002m_context* self, bool isTx, const uint8_t index, uint64_t freq_q20);
+uint64_t lms7002m_get_nco_frequency_q20(struct lms7002m_context* self, bool isTx, const uint8_t index);
 
 lime_Result lms7002m_set_nco_phase_offset(struct lms7002m_context* self, bool isTx, uint8_t index, int16_t pho_calculated);
 
@@ -270,11 +287,19 @@ lime_Result lms7002m_set_nco_phases(
     struct lms7002m_context* self, bool isTx, const int16_t* const angles_deg, uint8_t count, uint32_t frequencyOffset);
 lime_Result lms7002m_get_nco_phases(
     struct lms7002m_context* self, bool isTx, int16_t* angles_deg, uint8_t count, uint32_t* frequencyOffset);
+lime_Result lms7002m_set_nco_phases_q20(
+    struct lms7002m_context* self, bool isTx, const int16_t* const angles_deg, uint8_t count, uint64_t frequencyOffset_q20);
+lime_Result lms7002m_get_nco_phases_q20(
+    struct lms7002m_context* self, bool isTx, int16_t* angles_deg, uint8_t count, uint64_t* frequencyOffset_q20);
 
 lime_Result lms7002m_set_nco_frequencies(
     struct lms7002m_context* self, bool isTx, const uint32_t* const freq_Hz, uint8_t count, int16_t phaseOffset);
 lime_Result lms7002m_get_nco_frequencies(
     struct lms7002m_context* self, bool isTx, uint32_t* const freq_Hz, uint8_t count, int16_t* phaseOffset);
+lime_Result lms7002m_set_nco_frequencies_q20(
+    struct lms7002m_context* self, bool isTx, const uint64_t* const freq_q20, uint8_t count, int16_t phaseOffset);
+lime_Result lms7002m_get_nco_frequencies_q20(
+    struct lms7002m_context* self, bool isTx, uint64_t* const freq_q20, uint8_t count, int16_t* phaseOffset);
 
 lime_Result lms7002m_set_gfir_coefficients(
     struct lms7002m_context* self, bool isTx, uint8_t gfirIndex, const int16_t* const coef, uint8_t coefCount);
@@ -283,6 +308,8 @@ lime_Result lms7002m_get_gfir_coefficients(
 
 lime_Result lms7002m_set_interface_frequency(
     struct lms7002m_context* self, uint32_t cgen_freq_Hz, const uint8_t hbi, const uint8_t hbd);
+lime_Result lms7002m_set_interface_frequency_q20(
+    struct lms7002m_context* self, uint64_t cgen_freq_q20, const uint8_t hbi, const uint8_t hbd);
 
 lime_Result lms7002m_enable_sxtdd(struct lms7002m_context* self, bool tdd);
 
@@ -301,6 +328,7 @@ lime_Result lms7002m_set_clock_frequency(struct lms7002m_context* self, enum lms
 uint32_t lms7002m_get_clock_frequency(struct lms7002m_context* self, enum lms7002m_clock_id clk_id);
 
 uint32_t lms7002m_get_sample_rate(struct lms7002m_context* self, bool isTx, enum lms7002m_channel ch);
+uint64_t lms7002m_get_sample_rate_q20(struct lms7002m_context* self, bool isTx, enum lms7002m_channel ch);
 
 lime_Result lms7002m_set_rx_lpf(struct lms7002m_context* self, uint32_t rfBandwidth_Hz);
 lime_Result lms7002m_set_tx_lpf(struct lms7002m_context* self, uint32_t rfBandwidth_Hz);
