@@ -683,7 +683,13 @@ OpStatus LA9310_TRX::RxSetup()
     }
     // larger transfers can be asked for, smaller ones would buffer less
     packetsToBatch = std::max<uint32_t>(packetsToBatch, mConfig.extraConfig.rx.packetsInBatch);
-    mRx.packetsToBatch = std::clamp<uint32_t>(packetsToBatch, 1, rxMaxPacketsToBatch);
+    // The iATU has regions for two 4 MiB arenas of these buffers, and Tx takes 1 MiB of the first one: with two lanes the
+    // first has to fit next to it. That is 4.9 ms at 2 x 153.6 MS/s.
+    constexpr uint32_t rxMaxLaneBytesMIMO = 3 * 1024 * 1024;
+    uint32_t maxPacketsToBatch = rxMaxPacketsToBatch;
+    if (mConfig.channels.at(TRXDir::Rx).size() > 1)
+        maxPacketsToBatch = std::min(maxPacketsToBatch, rxMaxLaneBytesMIMO / (rxBufferCount * packetSize));
+    mRx.packetsToBatch = std::clamp<uint32_t>(packetsToBatch, 1, maxPacketsToBatch);
     const uint32_t dmaBatchSize = mRx.packetsToBatch * packetSize;
 
     // The VSPA writes into the buffers until its pipelines are disabled (above), a lane's buffers are one contiguous
