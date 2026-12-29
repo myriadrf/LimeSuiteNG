@@ -16,15 +16,18 @@ class lms7002_pnlSX_view : public ILMS7002MTab
     void OnChangeRefClk(wxCommandEvent& event);
     void OnCalculate(wxCommandEvent& event);
     void OnTune(wxCommandEvent& event);
+    void OnFractionalChange(wxSpinEvent& event);
+    /// @brief Shows the PLL output frequency and retunes the VCO or checks the comparators after a PLL parameter change
+    void OnPLLChanged();
     void ReadComparators();
 
     const lime::TRXDir direction;
     wxTextCtrl* txtFrequency;
     wxCheckBox* chkEnableRefSpurCancellation;
     wxTextCtrl* txtRefSpurBW;
-    wxStaticText* lblFRAC_SDM;
+    wxSpinCtrl* spinFRAC_SDM;
+    wxCheckBox* chkAutoRetune;
     wxStaticText* lblRealOutFrequency;
-    wxStaticText* lblDivider;
     wxStaticText* lblRefClk_MHz;
     wxStaticText* lblVCO_CMPHO;
     wxStaticText* lblVCO_CMPLO;

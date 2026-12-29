@@ -80,7 +80,6 @@ lms7002_pnlSX_view::lms7002_pnlSX_view(wxWindow* parent, wxWindowID id, TRXDir d
     divisionGrid->AddGrowableCol(1);
     AddSpinCtrl(divisionBox, divisionGrid, LMS7002MCSR::PW_DIV2_LOCH, "Trim duty cycle of DIV2 LOCH");
     AddSpinCtrl(divisionBox, divisionGrid, LMS7002MCSR::PW_DIV4_LOCH, "Trim duty cycle of DIV4 LOCH");
-    AddSpinCtrl(divisionBox, divisionGrid, LMS7002MCSR::DIV_LOCH, "LOCH_DIV division ratio");
     divisionSizer->Add(divisionGrid, 1, wxEXPAND, 0);
     pllRow->Add(divisionSizer, 1, wxEXPAND, 5);
 
@@ -109,7 +108,7 @@ lms7002_pnlSX_view::lms7002_pnlSX_view(wxWindow* parent, wxWindowID id, TRXDir d
 
     wxStaticBoxSizer* frequencySizer = new wxStaticBoxSizer(wxVERTICAL, this, "Frequency, MHz");
     wxWindow* frequencyBox = frequencySizer->GetStaticBox();
-    txtFrequency = new wxTextCtrl(frequencyBox, wxID_ANY, "2140");
+    txtFrequency = new wxTextCtrl(frequencyBox, wxID_ANY, "2140", wxDefaultPosition, wxSize(140, -1));
     frequencySizer->Add(txtFrequency, 0, wxEXPAND, 5);
     AddButton(frequencyBox, frequencySizer, "Calculate", &lms7002_pnlSX_view::OnCalculate);
     AddButton(frequencyBox, frequencySizer, "Tune", &lms7002_pnlSX_view::OnTune);
@@ -145,16 +144,22 @@ lms7002_pnlSX_view::lms7002_pnlSX_view(wxWindow* parent, wxWindowID id, TRXDir d
     wxFlexGridSizer* valuesGrid = new wxFlexGridSizer(0, 4, 5, 5);
     valuesGrid->AddGrowableCol(1);
     valuesGrid->AddGrowableCol(3);
-    AddValueText(valuesBox, valuesGrid, LMS7002MCSR::INT_SDM, "N Integer:");
+    AddSpinCtrl(valuesBox, valuesGrid, LMS7002MCSR::INT_SDM, "N Integer:");
     AddLabel(valuesBox, valuesGrid, "N Fractional:");
-    lblFRAC_SDM = AddLabel(valuesBox, valuesGrid, "???");
+    // the fractional part spans two registers
+    spinFRAC_SDM =
+        new wxSpinCtrl(valuesBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 0xFFFFF);
+    spinFRAC_SDM->Bind(wxEVT_SPINCTRL, &lms7002_pnlSX_view::OnFractionalChange, this);
+    valuesGrid->Add(spinFRAC_SDM, 0, wxALL | wxEXPAND, 1);
     AddLabel(valuesBox, valuesGrid, "Output Freq, MHz:");
     lblRealOutFrequency = AddLabel(valuesBox, valuesGrid, "???");
-    AddLabel(valuesBox, valuesGrid, "Divider:");
-    lblDivider = AddLabel(valuesBox, valuesGrid, "???");
-    AddValueText(valuesBox, valuesGrid, LMS7002MCSR::EN_DIV2_DIVPROG, "DIV2 prescaler:");
+    // LO = VCO / 2^(DIV_LOCH + 1), DIV_LOCH value 7 is not allowed
+    AddSpinCtrl(valuesBox, valuesGrid, LMS7002MCSR::DIV_LOCH, "Divider: 2^(1+N), N:")->SetRange(0, 6);
     AddButton(valuesBox, valuesGrid, "Reference clock (MHz):", &lms7002_pnlSX_view::OnChangeRefClk);
     lblRefClk_MHz = AddLabel(valuesBox, valuesGrid, "???");
+    AddCheckBox(valuesBox, valuesGrid, LMS7002MCSR::EN_DIV2_DIVPROG, "DIV2 prescaler");
+    chkAutoRetune = new wxCheckBox(valuesBox, wxID_ANY, "Retune on change");
+    valuesGrid->Add(chkAutoRetune, 0, wxALL | wxALIGN_CENTER_VERTICAL, 1);
     valuesSizer->Add(valuesGrid, 0, wxEXPAND | wxALL, 5);
     valuesRow->Add(valuesSizer, 0, wxLEFT | wxEXPAND, 5);
 
@@ -226,7 +231,40 @@ lms7002_pnlSX_view::lms7002_pnlSX_view(wxWindow* parent, wxWindowID id, TRXDir d
 
 void lms7002_pnlSX_view::OnParameterWritten(LMS7002MCSR param)
 {
-    if (param == LMS7002MCSR::CSW_VCO) // for convenience refresh the comparator values
+    switch (param)
+    {
+    case LMS7002MCSR::CSW_VCO: // for convenience refresh the comparator values
+        ReadComparators();
+        break;
+    case LMS7002MCSR::INT_SDM:
+    case LMS7002MCSR::DIV_LOCH:
+    case LMS7002MCSR::EN_DIV2_DIVPROG:
+        OnPLLChanged();
+        break;
+    default:
+        break;
+    }
+}
+
+void lms7002_pnlSX_view::OnFractionalChange(wxSpinEvent& event)
+{
+    if (chip == nullptr)
+        return;
+    const uint32_t value = spinFRAC_SDM->GetValue();
+    WriteParam(LMS7002MCSR::FRAC_SDM_LSB, value & 0xFFFF);
+    WriteParam(LMS7002MCSR::FRAC_SDM_MSB, (value >> 16) & 0xF);
+    OnPLLChanged();
+}
+
+void lms7002_pnlSX_view::OnPLLChanged()
+{
+    lblRealOutFrequency->SetLabel(FormatMHz(chip->GetFrequencySX(direction)));
+    if (chkAutoRetune->IsChecked())
+    {
+        wxCommandEvent event;
+        OnTune(event);
+    }
+    else
         ReadComparators();
 }
 
@@ -271,9 +309,6 @@ void lms7002_pnlSX_view::OnCalculate(wxCommandEvent& event)
 {
     double frequencyMHz = 0;
     txtFrequency->GetValue().ToDouble(&frequencyMHz);
-    double refClkMHz = 0;
-    lblRefClk_MHz->GetLabel().ToDouble(&refClkMHz);
-    chip->SetReferenceClk_SX(direction, refClkMHz * 1e6);
 
     OpStatus status;
     if (chkEnableRefSpurCancellation && chkEnableRefSpurCancellation->IsChecked())
@@ -313,9 +348,8 @@ void lms7002_pnlSX_view::UpdateGUI()
 
     lblRefClk_MHz->SetLabel(wxString::Format("%.3f", chip->GetReferenceClk_SX(direction) / 1e6));
     const double frequency = chip->GetFrequencySX(direction);
-    lblRealOutFrequency->SetLabel(wxString::Format("%.3f", frequency / 1e6));
-    txtFrequency->SetValue(wxString::Format("%.3f", frequency / 1e6));
-    lblDivider->SetLabel(wxString::Format("2^%i", ReadParam(LMS7002MCSR::DIV_LOCH)));
-    lblFRAC_SDM->SetLabel(std::to_string(ReadParam(LMS7002MCSR::FRAC_SDM_MSB) << 16 | ReadParam(LMS7002MCSR::FRAC_SDM_LSB)));
+    lblRealOutFrequency->SetLabel(FormatMHz(frequency));
+    txtFrequency->SetValue(FormatMHz(frequency)); // not rounded, so that Calculate gives the same frequency again
+    spinFRAC_SDM->SetValue(ReadParam(LMS7002MCSR::FRAC_SDM_MSB) << 16 | ReadParam(LMS7002MCSR::FRAC_SDM_LSB));
     ReadComparators();
 }

@@ -304,6 +304,11 @@ wxStaticText* ILMS7002MTab::AddLabel(wxWindow* parent, wxSizer* sizer, const wxS
     return label;
 }
 
+wxString ILMS7002MTab::FormatMHz(double frequency_Hz)
+{
+    return wxString::Format("%.9f", frequency_Hz / 1e6);
+}
+
 void ILMS7002MTab::UpdateTooltips()
 {
 #if wxUSE_TOOLTIPS

@@ -240,7 +240,7 @@ void lms7002_pnlCLKGEN_view::OnFractionalChange(wxSpinEvent& event)
 
 void lms7002_pnlCLKGEN_view::OnPLLChanged()
 {
-    lblRealOutFrequency->SetLabel(std::to_string(chip->GetFrequencyCGEN() / 1e6));
+    lblRealOutFrequency->SetLabel(FormatMHz(chip->GetFrequencyCGEN()));
     if (chkAutoRetune->IsChecked())
     {
         wxCommandEvent event;
@@ -294,7 +294,7 @@ void lms7002_pnlCLKGEN_view::UpdateGUI()
     UpdateInterfaceFrequencies();
 
     const double frequency = chip->GetFrequencyCGEN();
-    lblRealOutFrequency->SetLabel(std::to_string(frequency / 1e6));
+    lblRealOutFrequency->SetLabel(FormatMHz(frequency));
     txtFrequency->SetValue(wxString::Format("%.3f", frequency / 1e6));
     UpdateCLKL();
     lblRefClk_MHz->SetLabel(wxString::Format("%.3f", chip->GetReferenceClk_SX(TRXDir::Rx) / 1e6));

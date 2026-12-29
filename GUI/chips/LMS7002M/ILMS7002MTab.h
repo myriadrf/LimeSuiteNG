@@ -101,6 +101,8 @@ class ILMS7002MTab : public wxPanel
     /// @brief Adds text that shows the parameter's value
     wxStaticText* AddValueText(wxWindow* parent, wxSizer* sizer, lime::LMS7002MCSR param, const wxString& label);
     static wxStaticText* AddLabel(wxWindow* parent, wxSizer* sizer, const wxString& text);
+    /// @brief The frequency in MHz with mHz resolution, finer than the PLL steps
+    static wxString FormatMHz(double frequency_Hz);
     /// @brief Adds a button calling the handler when clicked
     template<class Tab>
     wxButton* AddButton(wxWindow* parent, wxSizer* sizer, const wxString& label, void (Tab::*handler)(wxCommandEvent&));
