@@ -4,6 +4,8 @@ Release 0.3.0 ()
 - Removed the legacy LMS_API wrapper (lime/LimeSuite.h)
 - Antennas are auto selected by their measured response on LimeSDR-Micro and LimeSDR XTRX
 - limeConfig: --rxpath=auto and --txpath=auto
+- LimeSDR-Micro: automatic Rx DC offset correction, on hold during Tx bursts when Rx and Tx use the same frequency
+- LimePlugin: automatic Rx DC offset correction is on by default, port%i_rx_dc_tracking/dev%i_rx_dc_tracking option
 
 Release 0.2.0 ()
 

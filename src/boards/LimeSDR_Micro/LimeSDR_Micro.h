@@ -204,6 +204,9 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     /// oversampling, converter rate, LMS7002M filters) and writes them into its channel configs. Call it while not
     /// streaming. No-op for firmware that does not compensate delays.
     void UpdateTimestampDelays();
+    /// @brief Stops the Rx DC offset tracking (SetDCOffsetMode()) during Tx bursts when Rx and Tx are tuned to the same
+    /// frequency (TDD), where the leakage of the own transmitter would bias the offset. No-op for firmware without tracking.
+    void UpdateRxDCTrackingTxHold();
     /// @brief Tells the M4 firmware and the host's model cache that the EEPROM region was written.
     void OnEEPROMWritten(uint32_t address, size_t length);
 

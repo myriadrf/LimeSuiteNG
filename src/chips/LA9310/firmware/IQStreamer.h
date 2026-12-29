@@ -134,6 +134,22 @@ class LIME_API LA9310_IQStreamer
     /// @param channel e_rx_channel for Rx, e_tx_channel for Tx
     std::shared_ptr<IDCCorrector> GetRxDCCorrector(uint32_t channel);
     std::shared_ptr<IDCCorrector> GetTxDCCorrector(uint32_t channel);
+    /// @brief Rx DC offset tracking in the VSPA firmware (vspa_qec_params_t::dc_tracking_log2), off by default. While it is
+    /// on, the firmware updates the channel's digital DC offset itself, do not set it through GetRxDCCorrector().
+    /// Turning it off clears the DC offset.
+    /// @param channel e_rx_channel
+    /// @param windowLog2 log2 of the averaging window in ADC samples, see GetRxDCTrackingWindow(). 0 turns it off.
+    /// @return NotSupported for older firmware
+    OpStatus SetRxDCTracking(uint32_t channel, uint32_t windowLog2);
+    /// @brief Stops the Rx DC offset tracking of all channels during Tx transmission windows (bursts): the last offset
+    /// stays applied and is not updated. For TDD, where the transmitter's leakage would bias it. LimeSDR_Micro turns it on
+    /// when Rx and Tx are tuned to the same frequency. With continuous Tx the offset would never be updated.
+    /// @return NotSupported for older firmware
+    OpStatus SetRxDCTrackingTxHold(bool enabled);
+    /// @return log2 of the channel's averaging window in ADC samples, 0 if tracking is off or not supported
+    uint32_t GetRxDCTracking(uint32_t channel) const;
+    /// @return log2 of the default averaging window in ADC samples: the power of 2 closest to 10 ms
+    static uint32_t GetRxDCTrackingWindow(double adcRate);
     std::shared_ptr<IQuadratureErrorCorrector> GetRxQEC(uint32_t channel);
     std::shared_ptr<IQuadratureErrorCorrector> GetTxQEC(uint32_t channel);
     std::shared_ptr<IToneGenerator> GetTxToneGenerator(uint32_t pipeline);
@@ -207,6 +223,7 @@ class LIME_API LA9310_IQStreamer
     bool timestampDelaySupported; ///< from the firmware's fw_info
     bool halfDuplexSupported; ///< from the firmware's fw_info
     bool rxPacked12 = false; ///< from the firmware's fw_info
+    bool rxDCTrackingSupported = false; ///< from the firmware's fw_info
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 
     /// @brief Host side 64 bit stream time from the 32 bit PHY timer

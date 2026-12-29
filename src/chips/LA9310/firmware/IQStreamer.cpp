@@ -26,6 +26,7 @@
 #include <iterator>
 #include <string_view>
 #include <string.h>
+#include <thread>
 
 #ifndef M_PI // Windows
     #define M_PI 3.1415926535897932384626433832
@@ -105,6 +106,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         timestampDelaySupported = info.channel_delay;
         halfDuplexSupported = info.half_duplex;
         rxPacked12 = info.rx_packed12;
+        rxDCTrackingSupported = info.rx_dc_tracking;
         txDDRMaxChannels = std::max<uint8_t>(1, info.tx_ddr_max_channels);
     }
 
@@ -603,6 +605,50 @@ std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetRxDCCorrector(uint32_t chann
 std::shared_ptr<IDCCorrector> LA9310_IQStreamer::GetTxDCCorrector(uint32_t channel)
 {
     return std::make_shared<VSPA_DC_Offset>(GetQECParams(TRXDir::Tx, channel));
+}
+
+uint32_t LA9310_IQStreamer::GetRxDCTrackingWindow(double adcRate)
+{
+    // The firmware's range. Far longer than a 5G symbol (35.7 us at 30 kHz subcarrier spacing), so the correction is
+    // practically constant over a symbol and only affects the subcarrier at DC.
+    constexpr double minLog2 = 12;
+    constexpr double maxLog2 = 22;
+    constexpr double windowSeconds = 10e-3;
+    if (!(adcRate > 0))
+        return static_cast<uint32_t>(maxLog2);
+    return static_cast<uint32_t>(std::clamp(std::round(std::log2(adcRate * windowSeconds)), minLog2, maxLog2));
+}
+
+uint32_t LA9310_IQStreamer::GetRxDCTracking(uint32_t channel) const
+{
+    const volatile vspa_qec_params_t* params = GetQECParams(TRXDir::Rx, channel);
+    return (rxDCTrackingSupported && params) ? params->dc_tracking_log2 : 0;
+}
+
+OpStatus LA9310_IQStreamer::SetRxDCTrackingTxHold(bool enabled)
+{
+    if (!rxDCTrackingSupported || !rx_qec_params)
+        return enabled ? OpStatus::NotSupported : OpStatus::Success;
+    for (uint8_t ch = 0; ch < rxChannelCount; ++ch)
+        rx_qec_params[ch].dc_tracking_tx_hold = enabled ? 1 : 0;
+    return OpStatus::Success;
+}
+
+OpStatus LA9310_IQStreamer::SetRxDCTracking(uint32_t channel, uint32_t windowLog2)
+{
+    volatile vspa_qec_params_t* params = GetQECParams(TRXDir::Rx, channel);
+    if (!rxDCTrackingSupported || !params)
+        return windowLog2 == 0 ? OpStatus::Success : OpStatus::NotSupported;
+
+    const bool wasEnabled = params->dc_tracking_log2 != 0;
+    params->dc_tracking_log2 = windowLog2;
+    if (windowLog2 == 0 && wasEnabled)
+    {
+        // The firmware may still be updating the offset with the buffer it was processing, a few microseconds
+        std::this_thread::sleep_for(chrono::milliseconds(1));
+        return GetRxDCCorrector(channel)->SetDCOffset(complex16_t(0, 0));
+    }
+    return OpStatus::Success;
 }
 
 /// @brief IQ gain and phase imbalance correction of a VSPA channel, applied by the QEC kernel of the pipe streaming the

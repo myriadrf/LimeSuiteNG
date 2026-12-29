@@ -65,7 +65,16 @@ typedef struct vspa_qec_params {
     float dc_offset_i; // added to I, 1.0 is full scale
     float dc_offset_q; // added to Q
     float ftaps[4]; // {0 (unused), ci2q, ci, cq}
-    uint32_t reserved[2]; // pads to 32 bytes, the array stride host uses
+    // Rx only: DC offset tracking, 0 = off (default). Otherwise log2 of the averaging window in ADC samples, 12..22: the
+    // firmware integrates the corrected samples of every ADC buffer and updates dc_offset_i/q itself, starting from their
+    // value at the stream's start. The host must not write them meanwhile. A first order loop, the window is its time
+    // constant: it removes a notch of ADC rate / (2pi * window) to each side of DC. Requires fw_config_t::rx_dc_tracking.
+    uint32_t dc_tracking_log2;
+    // Rx only: when not 0, tracking stops during Tx transmission windows: ADC buffers that overlap one do not change
+    // dc_offset_i/q, which still applies to them. For TDD, where the transmitter's leakage would bias the average. Not for
+    // continuous Tx, a single endless window: the offset would not be updated, except while the window's start is 2^31 to
+    // 2^32 PHY timer ticks ago. Pads the struct to 32 bytes, the array stride host uses.
+    uint32_t dc_tracking_tx_hold;
 } vspa_qec_params_t;
 #ifdef __cplusplus
 static_assert(sizeof(vspa_qec_params_t) == 32, "host indexes the VSPA array with the same stride");
@@ -121,6 +130,7 @@ typedef struct fw_config {
     // 16-bit words of 18 DMEM lines of 64: the top 12 bits of the first 576 samples, their low 4 bits carry the last
     // 192 samples' 12 bits). Rx only, Tx streaming unsupported.
     uint32_t rx_packed12 : 1;
+    uint32_t rx_dc_tracking : 1; // supports vspa_qec_params_t::dc_tracking_log2, 0 in older firmware
 } fw_config_t;
 
 #endif

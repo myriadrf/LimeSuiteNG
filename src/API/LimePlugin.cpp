@@ -702,6 +702,40 @@ struct FixedCorrection {
 };
 static std::map<int, std::array<FixedCorrection, 2>> fixedCorrections; // [dev index][0 = rx, 1 = tx]
 
+// Automatic Rx DC offset correction: portN_rx_dc_tracking, overridden by devN_rx_dc_tracking (0/1). Not set: on, if the
+// device supports it. Kept here for the same reason as the fixed corrections.
+struct RxDCTrackingSetting {
+    bool isSet{ false };
+    bool enable{ true };
+};
+static std::map<int, RxDCTrackingSetting> rxDCTrackingSettings; // [dev index]
+
+static void GatherRxDCTrackingSetting(LimeSettingsProvider* settings, int devIndex, int portIndex)
+{
+    RxDCTrackingSetting s;
+    s.isSet = GetSetting(settings, &s.enable, "port%i_rx_dc_tracking", portIndex);
+    s.isSet |= GetSetting(settings, &s.enable, "dev%i_rx_dc_tracking", devIndex);
+    rxDCTrackingSettings[devIndex] = s;
+}
+
+/// Configure() may reset the tracking, call it afterwards
+static void ApplyRxDCTrackingSetting(const DevNode& node)
+{
+    const RxDCTrackingSetting s = rxDCTrackingSettings[node.devIndex];
+    for (int ch = 0; ch < node.configInputs.maxChannelsToUse; ++ch)
+    {
+        if (!node.config.channel[ch].rx.enabled)
+            continue;
+        const OpStatus status = node.device->SetDCOffsetMode(node.chipIndex, TRXDir::Rx, ch, s.enable);
+        if (status == OpStatus::Success)
+            Log(LogLevel::Verbose, "dev%i Rx ch%i DC tracking: %s", node.devIndex, ch, s.enable ? "on" : "off");
+        else if (s.isSet && s.enable)
+            Log(LogLevel::Warning, "dev%i Rx ch%i DC tracking not available: %s", node.devIndex, ch, ToString(status).c_str());
+        else
+            Log(LogLevel::Debug, "dev%i Rx ch%i DC tracking not available: %s", node.devIndex, ch, ToString(status).c_str());
+    }
+}
+
 static void GatherFixedCorrections(LimeSettingsProvider* settings, int devIndex)
 {
     for (int d = 0; d < 2; ++d)
@@ -855,6 +889,7 @@ static void GatherDeviceTreeNodeSettings(LimePluginContext* context, LimeSetting
 
         GatherConfigSettings(&dev.configInputs, settings, devPrefix);
         GatherFixedCorrections(settings, i);
+        GatherRxDCTrackingSetting(settings, i, dev.portIndex);
         ParseFPGARegistersWrites(context, i);
     }
 }
@@ -1317,6 +1352,7 @@ static OpStatus ConfigureCalibrationDevices(LimePluginContext* context)
             status = port.calibrationNode->device->Configure(port.calibrationNode->config, port.calibrationNode->chipIndex);
             if (status != OpStatus::Success)
                 return status;
+            ApplyRxDCTrackingSetting(*port.calibrationNode);
         }
     }
     return OpStatus::Success;
@@ -1387,6 +1423,7 @@ int LimePlugin_Setup(LimePluginContext* context, const LimeRuntimeParameters* pa
                         }
                     }
                 }
+                ApplyRxDCTrackingSetting(node);
                 ApplyRFTimingSettings(static_cast<int>(i));
             } catch (...)
             {
