@@ -20,6 +20,12 @@
 #define DMA_DMEM_ADDR_MASK 0x0003FFFFu
 #define DMA_BYTE_COUNT_MAX 0xFFFFu
 #define DMA_CHAN_MASK (1u << VSPA_LOADER_DMA_CHAN)
+#define DMA_ALL_CHAN_MASK 0xFFFFu
+#define AXIQ_RX_CR 4 // gp_out index, enable bits of the 4 Rx FIFOs
+#define AXIQ_TX_CR 7 // gp_out index, enable bit of the Tx FIFO
+#define AXIQ_CR_RX_ENABLE 0x01010101u
+#define AXIQ_CR_TX_ENABLE 0x00000001u
+#define IPPURC_ABORT ((1u << 31) | (1u << 29)) // abort, and clear the command error
 #define VSPA_LOADER_DMA_CHAN 0
 
 #define XFR_CTRL_DMEM (0u << 8)
@@ -342,31 +348,36 @@ static int wait_idle(const struct vspa_loader* loader)
     return VSPA_LOADER_OK;
 }
 
-/// Stops whatever the previous firmware left running on the loader's channel, and clears its status
-static int reset_channel(const struct vspa_loader* loader)
+/// Stops whatever the previous firmware left running on any DMA channel, and clears their status. A channel left running
+/// could write into the memory that gets loaded, and the new firmware expects all of them idle: it doesn't check.
+/// The core has to be idle or hung, with its go events disabled, or its event handlers could start new transfers.
+static int reset_dma(const struct vspa_loader* loader)
 {
     volatile struct vspa_regs* regs = loader->regs;
-    const uint32_t mask = DMA_CHAN_MASK;
 
-    if ((regs->dma_stat_abort | regs->dma_xrun_stat) & mask)
+    // Disabled FIFOs flush the transfers that wait for them, otherwise their channels wouldn't stop
+    regs->gp_out[AXIQ_RX_CR] &= ~AXIQ_CR_RX_ENABLE;
+    regs->gp_out[AXIQ_TX_CR] &= ~AXIQ_CR_TX_ENABLE;
+    regs->ippurc = IPPURC_ABORT;
+
+    // The abort clears the enabled bit and the FIFO right away, the channel has stopped when it isn't running
+    regs->dma_stat_abort = DMA_ALL_CHAN_MASK;
+    const int64_t deadline = now_ns() + DMA_TIMEOUT_NS;
+    uint32_t running;
+    while ((running = regs->dma_xrun_stat & DMA_ALL_CHAN_MASK) != 0)
     {
-        // The abort clears the enabled bit and the FIFO right away, the channel has stopped when it isn't running
-        regs->dma_stat_abort = mask;
-        const int64_t deadline = now_ns() + DMA_TIMEOUT_NS;
-        while (regs->dma_xrun_stat & mask)
+        if (now_ns() >= deadline)
         {
-            if (now_ns() >= deadline)
-            {
-                log_message(loader, VSPA_LOADER_LOG_ERROR, "VSPA DMA channel %u can't be aborted", VSPA_LOADER_DMA_CHAN);
-                return VSPA_LOADER_BUSY;
-            }
-            pause_us(10);
+            log_message(loader, VSPA_LOADER_LOG_ERROR, "VSPA DMA channels can't be aborted, DMA_XRUN_STAT 0x%08X", running);
+            return VSPA_LOADER_BUSY;
         }
+        pause_us(10);
     }
 
-    regs->dma_comp_stat = mask;
-    regs->dma_xfrerr_stat = mask;
-    regs->dma_cfgerr_stat = mask;
+    regs->dma_comp_stat = DMA_ALL_CHAN_MASK;
+    regs->dma_xfrerr_stat = DMA_ALL_CHAN_MASK;
+    regs->dma_cfgerr_stat = DMA_ALL_CHAN_MASK;
+    regs->dma_go_stat = DMA_ALL_CHAN_MASK;
     return VSPA_LOADER_OK;
 }
 
@@ -558,6 +569,17 @@ static int boot(const struct vspa_loader* loader)
     return VSPA_LOADER_OK;
 }
 
+/// Nothing may wake the idle core while its memory is replaced, or before HOST_GO boots the new image: iqplayer
+/// disables these GO events when it stops, but a firmware that crashed or was stopped otherwise may not have.
+/// The new firmware enables the ones it uses.
+static void disable_go_events(const struct vspa_loader* loader)
+{
+    volatile struct vspa_regs* regs = loader->regs;
+    // Also enables core power gating. Interrupt enables are not touched, they are owned by the Arm M4 firmware.
+    regs->vcpu_ctrl = (regs->vcpu_ctrl & CONTROL_REG_MASK & ~CONTROL_WAKEUP_GO_EN) | CONTROL_PDN_EN;
+    regs->ext_go_ena = 0;
+}
+
 int vspa_loader_load(struct vspa_loader* loader, const void* image, size_t size)
 {
     volatile struct vspa_regs* regs = loader->regs;
@@ -567,6 +589,9 @@ int vspa_loader_load(struct vspa_loader* loader, const void* image, size_t size)
     {
         // The firmware didn't stop, e.g. it crashed or ignored the reset message: force the core into idle
         log_message(loader, VSPA_LOADER_LOG_ERROR, "VSPA core is busy, forcing it into idle");
+        // A DMA channel that completes would wake the core again, and restart the old firmware at PRAM 0
+        disable_go_events(loader);
+        reset_dma(loader);
         status = vspa_recovery_force_idle(loader->recovery);
         if (status == VSPA_LOADER_OK)
             status = wait_idle(loader);
@@ -577,12 +602,7 @@ int vspa_loader_load(struct vspa_loader* loader, const void* image, size_t size)
         return status;
     }
 
-    // Enable core power gating. Interrupt enables are not touched, they are owned by the Arm M4 firmware.
-    // Nothing may wake the idle core while its memory is replaced, or before HOST_GO boots the new image: iqplayer
-    // disables these GO events when it stops, but a firmware that crashed or was stopped otherwise may not have.
-    // The new firmware enables the ones it uses.
-    regs->vcpu_ctrl = (regs->vcpu_ctrl & CONTROL_REG_MASK & ~CONTROL_WAKEUP_GO_EN) | CONTROL_PDN_EN;
-    regs->ext_go_ena = 0;
+    disable_go_events(loader);
 
     // Drop whatever the previous firmware has left for the host
     regs->vcpu_host_flags0 = 0xFFFFFFFF;
@@ -590,7 +610,7 @@ int vspa_loader_load(struct vspa_loader* loader, const void* image, size_t size)
     regs->vspa_status = STATUS_MAILBOX_IRQS;
     drain_mailbox(loader);
 
-    status = reset_channel(loader);
+    status = reset_dma(loader);
     if (status != VSPA_LOADER_OK)
         return status;
     loader->next_buffer = 0;
