@@ -13,6 +13,7 @@ LimeSuiteNG CLI tool wrappers, capture analysis and result reporting.
 | `station.py` | station config: instruments, fixture, cable path losses |
 | `limetools.py` | `limeDevice` / `limeConfig` / `limeTRX` / `limePPSDO` wrappers, trim DAC get/set |
 | `dsp.py` | SigMF capture reading, FFT peak search (same method as limeOEM) |
+| `response.py` | antenna path response curves: fit, comparison, best path by frequency, loopback separation |
 | `report.py` | results, console summary, CSV row per board, JSON details |
 
 A board script puts the parent directory on `sys.path` and imports `equipment.*` (see
@@ -73,6 +74,9 @@ A JSON file passed to the board scripts with `--station` (example: `station.exam
 `path_loss_db` holds the loss of the cabling to each DUT port as a positive number. The signal
 generator level is raised by it, and the loss is added to the spectrum analyzer readings, so
 limits always apply at the DUT connector. The DUT port names are defined by each board script.
+A loss can also be a table of `[frequency in Hz, loss]` pairs, which is interpolated:
+`"RX_A": [[300e6, 0.4], [3800e6, 1.9]]`. Only scripts that sweep the frequency accept a table
+(`antenna_response.py`).
 
 ## Conventions for board scripts
 

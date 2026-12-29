@@ -55,3 +55,32 @@ def find_peak_near(iq, sample_rate, center_hz, span_hz, fft_size=8192, skip=0):
     index = int(bins[np.argmax(power[bins])])
     dbfs = 10 * np.log10(power[index]) if power[index] > 0 else -150.0
     return float(frequencies[index]), float(dbfs)
+
+
+def measure_tone(iq, sample_rate, center_hz, span_hz, fft_size=8192, skip=0):
+    """Measures a tone within +/- span_hz of center_hz and the noise density around it.
+
+    Unlike find_peak, the level does not depend on where the tone falls between the FFT bins (a rectangular
+    window loses up to 3.9 dB there), so levels at different RF frequencies are comparable: Hann windowed FFTs of
+    all the whole blocks after skip are averaged, and the power of the tone's main lobe is summed up, without the noise in it.
+    Returns (frequency offset in Hz, level in dBFS, noise density in dBFS/Hz).
+    """
+    count = (len(iq) - skip) // fft_size
+    if count < 1:
+        raise ValueError("not enough samples for the FFT: %d < %d" % (len(iq) - skip, fft_size))
+    blocks = np.reshape(iq[skip:skip + count * fft_size], (count, fft_size))
+    window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(fft_size) / fft_size)
+    # scaled so that the sum of the bins is the signal's power
+    power = np.mean(np.abs(np.fft.fft(blocks * window, axis=1)) ** 2, axis=0) / (fft_size * np.sum(window ** 2))
+    frequencies = np.fft.fftfreq(fft_size, 1.0 / sample_rate)
+    distance = np.abs(frequencies - center_hz)
+    bins = np.flatnonzero(distance <= max(span_hz, sample_rate / fft_size))
+    peak = int(bins[np.argmax(power[bins])])
+    lobe = np.arange(peak - 3, peak + 4) % fft_size
+    # the median ignores other signals, e.g. LO leakage. The divisor is the median/mean ratio of averaged noise power.
+    around = distance <= max(20 * span_hz, 100 * sample_rate / fft_size)
+    around[lobe] = False
+    noise = np.median(power[around]) / (1 - 1 / (9 * count)) ** 3
+    tone = np.sum(power[lobe]) - len(lobe) * noise
+    return (float(frequencies[peak]), float(10 * np.log10(max(tone, 1e-20))),
+            float(10 * np.log10(max(noise * fft_size / sample_rate, 1e-30))))

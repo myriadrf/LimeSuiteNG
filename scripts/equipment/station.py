@@ -5,6 +5,8 @@ The configuration is a JSON file (see station.example.json). Command line option
 
 import json
 
+import numpy as np
+
 from .fixture import create_fixture
 from .instruments import create_signal_generator, create_spectrum_analyzer
 
@@ -44,9 +46,16 @@ class Station:
             self._specan = create_spectrum_analyzer(self.config.get("spectrum_analyzer"), self.operator, self.log)
         return self._specan
 
-    def loss(self, dut_port):
-        """Loss in dB of the cabling between the instrument and the DUT port (positive number)."""
-        return float(self.path_loss_db.get(dut_port, 0.0))
+    def loss(self, dut_port, frequency_hz=None):
+        """Loss in dB of the cabling between the instrument and the DUT port (positive number). The config has one
+        number, or a table of [frequency in Hz, loss] pairs, which is interpolated at frequency_hz."""
+        loss = self.path_loss_db.get(dut_port, 0.0)
+        if not isinstance(loss, list):
+            return float(loss)
+        if frequency_hz is None:
+            raise ValueError("path_loss_db of %s is a frequency table, this test needs a single number" % dut_port)
+        frequencies, losses = zip(*sorted(loss))
+        return float(np.interp(frequency_hz, frequencies, losses))
 
     def close(self):
         for inst in (self._siggen, self._specan):

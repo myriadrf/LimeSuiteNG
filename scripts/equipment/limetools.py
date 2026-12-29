@@ -23,17 +23,19 @@ def _number(value):
 
 
 class LimeTools:
-    def __init__(self, device="", bindir=None, log_level=None, log=None):
+    def __init__(self, device="", bindir=None, log_level=None, log=None, chip=None):
         """
         device:    -d device filter passed to the tools (e.g. "Micro"), empty to use the only connected device
         bindir:    directory of the tools, default: $LIMESUITENG_BIN or PATH
         log_level: tools log level (error, warning, info, verbose, debug)
         log:       callable receiving command lines and tool output, for verbose tracing
+        chip:      index of the RF SoC to configure and capture from, only needed if the board has several
         """
         self.device = device
         self.bindir = bindir or os.environ.get("LIMESUITENG_BIN")
         self.log_level = log_level
         self.log = log
+        self.chip = chip
 
     def _tool(self, name):
         if self.bindir:
@@ -98,12 +100,22 @@ class LimeTools:
                 info["Serial number"] = match.group(1)
         return info
 
+    def rf_soc_info(self, info):
+        """Returns the RF SoC's channel count, LO range in Hz and path names, from the device_info() fields."""
+        prefix = "RF SoC %d " % (self.chip or 0)
+        try:
+            lo_min, lo_max = re.match(r"(\d+) - (\d+) Hz", info[prefix + "LO range"]).groups()
+            return {"channels": int(info[prefix + "channels"]), "lo_range": (float(lo_min), float(lo_max)),
+                    "rx_paths": info[prefix + "Rx paths"].split(", "), "tx_paths": info[prefix + "Tx paths"].split(", ")}
+        except (KeyError, AttributeError) as e:
+            raise ToolError("limeDevice does not list RF SoC %d, or it is too old" % (self.chip or 0)) from e
+
     # --- limeConfig ---
 
     def config(self, initialize=False, chmask=None, **params):
         """Runs limeConfig. Keyword arguments map to the long options: rxlo=1e9 -> --rxlo 1000000000.
         Values of None are skipped, True flags (e.g. rxcalibrate=True) are passed without a value."""
-        args = []
+        args = ["--chips=%d" % self.chip] if self.chip is not None else []
         if initialize:
             args.append("--initialize")
         if chmask is not None:
@@ -156,7 +168,7 @@ class LimeTools:
             output_base = os.path.join(temp_dir.name, "capture")
         try:
             chunk = min(samples, 8192)
-            self.run("limeTRX", [
+            self.run("limeTRX", (["--chip=%d" % self.chip] if self.chip is not None else []) + [
                 "--channelsmask=%x" % (1 << channel),
                 "--linkFormat", "I16",
                 "--fftSize", str(chunk),
