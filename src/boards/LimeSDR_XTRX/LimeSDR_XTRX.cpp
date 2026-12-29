@@ -207,6 +207,27 @@ LimeSDR_XTRX::LimeSDR_XTRX(std::shared_ptr<ISPI> spiRFsoc,
         // soc.antennaRange[TRXDir::Rx]["LB2"s] = soc.antennaRange[TRXDir::Rx]["LNAW"s];
         soc.antennaRange[TRXDir::Tx]["Band1"s] = { 3.3e9, 3.8e9 };
         soc.antennaRange[TRXDir::Tx]["Band2"s] = { 0.03e9, 1.9e9 };
+        if (!isFairwavesRev5) // its paths were not measured
+        {
+            // The relative Tx to Rx levels of one board, channel A over antennas, 2026-12-29. They choose between paths,
+            // but are not accurate where the paths are close. Made with scripts/boards/antenna_response.py export
+            // The Rx order is low, so that differences smaller than the measurement error do not switch the paths.
+            soc.antennaResponse[TRXDir::Rx]["LNAH"s] = {
+                { 300e6, 3800e6 }, { 300e6, 3800e6 }, { -6.616, 15.187, 0.200, -1.415, 1.999, 0.139 }
+            };
+            soc.antennaResponse[TRXDir::Rx]["LNAL"s] = {
+                { 300e6, 3800e6 }, { 300e6, 3800e6 }, { 4.598, -10.981, 3.040, 1.480, -0.197, 1.942 }
+            };
+            soc.antennaResponse[TRXDir::Rx]["LNAW"s] = {
+                { 300e6, 3800e6 }, { 300e6, 3800e6 }, { 2.018, -4.207, -3.240, -0.066, -1.803, -2.081 }
+            };
+            soc.antennaResponse[TRXDir::Tx]["Band1"s] = {
+                { 300e6, 3800e6 }, { 300e6, 3800e6 }, { -4.530, 11.610, 1.139, 3.192, 0.070, 1.120, -1.721, 0.026, 2.363 }
+            };
+            soc.antennaResponse[TRXDir::Tx]["Band2"s] = {
+                { 300e6, 3800e6 }, { 300e6, 3700e6 }, { 4.530, -11.610, -1.139, -3.192, -0.070, -1.120, 1.721, -0.026, -2.363 }
+            };
+        }
 
         desc.rfSOC.push_back(soc);
 

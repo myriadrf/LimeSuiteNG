@@ -313,6 +313,23 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
         soc.antennaRange[TRXDir::Rx]["LNAW"s] = { 0.7e9, 2.6e9 };
         soc.antennaRange[TRXDir::Tx]["Band1"s] = { 3.3e9, 3.8e9 };
         soc.antennaRange[TRXDir::Tx]["Band2"s] = { 0.03e9, 1.9e9 };
+        // Averages of the relative Tx to Rx levels of two boards, channel A over antennas, 2026-12-29. They choose between paths,
+        // but are not accurate where the paths are close. Made with scripts/boards/antenna_response.py export --order 8
+        soc.antennaResponse[TRXDir::Rx]["LNAH"s] = {
+            { 300e6, 3800e6 }, { 300e6, 3800e6 }, { -6.001, 13.960, 0.154, -1.492, 1.804, 0.546, -1.423, -0.434, 2.093 }
+        };
+        soc.antennaResponse[TRXDir::Rx]["LNAL"s] = {
+            { 300e6, 3800e6 }, { 300e6, 3800e6 }, { 4.371, -10.741, 3.641, 0.107, 1.721, -0.198, 2.259, -0.324, -1.091 }
+        };
+        soc.antennaResponse[TRXDir::Rx]["LNAW"s] = {
+            { 300e6, 3800e6 }, { 300e6, 3800e6 }, { 1.630, -3.219, -3.795, 1.385, -3.525, -0.348, -0.835, 0.759, -1.002 }
+        };
+        soc.antennaResponse[TRXDir::Tx]["Band1"s] = {
+            { 300e6, 3800e6 }, { 300e6, 3800e6 }, { -2.957, 10.574, 3.143, 2.350, 0.779, 1.940, -3.422, 2.841, 0.381 }
+        };
+        soc.antennaResponse[TRXDir::Tx]["Band2"s] = {
+            { 300e6, 3800e6 }, { 300e6, 3675e6 }, { 2.957, -10.574, -3.143, -2.350, -0.779, -1.940, 3.422, -2.841, -0.381 }
+        };
 
         soc.samplingRateRange = { 7e6, 160e6, 1 }; // going below 7MHz without decimation introduces noise
 

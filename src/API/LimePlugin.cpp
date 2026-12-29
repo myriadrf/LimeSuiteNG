@@ -1070,40 +1070,6 @@ int LimePlugin_Init(LimePluginContext* context, lime::SDRDevice::LogCallbackType
     return 0;
 }
 
-/// @brief Selects the path whose recommended frequency range best fits the given center frequency.
-/// Paths whose range contains the frequency are preferred, the narrowest one winning; otherwise the path with the
-/// range closest to the frequency is used.
-/// @return The index of the path in the descriptor's path names, or -1 if no path has a frequency range.
-static int SelectPathByFrequency(const RFSOCDescriptor& desc, TRXDir dir, double frequency)
-{
-    const auto rangesIter = desc.antennaRange.find(dir);
-    const auto pathsIter = desc.pathNames.find(dir);
-    if (rangesIter == desc.antennaRange.end() || pathsIter == desc.pathNames.end())
-        return -1;
-
-    const auto& ranges = rangesIter->second;
-    const auto& paths = pathsIter->second;
-    int best = -1;
-    bool bestContains = false;
-    double bestScore = 0; // span when containing, distance otherwise; lower is better
-    for (size_t j = 0; j < paths.size(); ++j)
-    {
-        const auto range = ranges.find(paths[j]);
-        if (range == ranges.end())
-            continue;
-        const Range<double>& r = range->second;
-        const bool contains = frequency >= r.min && frequency <= r.max;
-        const double score = contains ? r.max - r.min : std::min(std::fabs(frequency - r.min), std::fabs(frequency - r.max));
-        if (best < 0 || (contains && !bestContains) || (contains == bestContains && score < bestScore))
-        {
-            best = static_cast<int>(j);
-            bestContains = contains;
-            bestScore = score;
-        }
-    }
-    return best;
-}
-
 static void TransferRuntimeParametersToConfig(
     const LimeRuntimeParameters& runtimeParams, const std::vector<ChannelData>& channelMap, TRXDir dir)
 {
@@ -1148,7 +1114,7 @@ static void TransferRuntimeParametersToConfig(
         const auto& dirInputs = isTx ? channelMap[i].parent->configInputs.tx : channelMap[i].parent->configInputs.rx;
         if (dirInputs.antenna.empty())
         {
-            const int path = SelectPathByFrequency(desc, dir, trxConfig.centerFrequency);
+            const int path = desc.SelectAntenna(dir, trxConfig.centerFrequency);
             if (path >= 0)
             {
                 trxConfig.path = path;

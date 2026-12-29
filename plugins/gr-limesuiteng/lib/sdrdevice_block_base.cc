@@ -284,29 +284,6 @@ double sdrdevice_block_base::set_gfir_bandwidth(double bandwidthHz)
     return bandwidthHz;
 }
 
-static std::string
-GetAntennaForFrequency(double frequencyHz,
-                       const std::vector<std::string>& options,
-                       const std::unordered_map<std::string, lime::Range<double>>& ranges)
-{
-    std::string name = "auto_failed";
-    double deviation = std::numeric_limits<double>::max();
-    for (const auto& name_range : ranges) {
-        const auto& range = name_range.second;
-
-        if (std::find(options.begin(), options.end(), name_range.first) == options.end())
-            continue;
-
-        const double mid = range.min + (range.max - range.min) / 2;
-        const double d = std::abs(mid - frequencyHz);
-        if (d < deviation) {
-            name = name_range.first;
-            deviation = d;
-        }
-    }
-    return name;
-}
-
 bool sdrdevice_block_base::set_antenna(const std::string& antenna_name)
 {
     if (!devContext)
@@ -329,13 +306,13 @@ bool sdrdevice_block_base::set_antenna(const std::string& antenna_name)
             else
                 freq = devContext->deviceConfig.channel[ch].rx.centerFrequency;
         }
-        const std::string bestAntenna = GetAntennaForFrequency(
-            freq,
-            antennas,
-            devContext->device->GetDescriptor().rfSOC.at(chipIndex).antennaRange.at(
-                direction));
-        GR_LOG_INFO(baselogger, fmt::format("auto selected antenna: {:s}", bestAntenna));
-        antennaFind = std::find(antennas.begin(), antennas.end(), bestAntenna);
+        const int bestAntenna =
+            devContext->device->GetDescriptor().rfSOC.at(chipIndex).SelectAntenna(
+                direction, freq);
+        antennaFind = bestAntenna >= 0 ? antennas.begin() + bestAntenna : antennas.end();
+        if (bestAntenna >= 0)
+            GR_LOG_INFO(baselogger,
+                        fmt::format("auto selected antenna: {:s}", *antennaFind));
     } else
         antennaFind = std::find(antennas.begin(), antennas.end(), antenna_name);
 

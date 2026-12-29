@@ -87,6 +87,7 @@ target_sources(
         FPGA/WriteRegistersBatch.cpp
         threadHelper/threadHelper.cpp
         API/LimePlugin.cpp
+        include/limesuiteng/RFSOCDescriptor.cpp
         include/limesuiteng/SDRDevice.cpp
         utilities/toString.cpp
         utilities/WorkerThread.cpp

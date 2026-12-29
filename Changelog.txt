@@ -2,6 +2,7 @@ Release 0.3.0 ()
 
 - Added RFStream interface, deprecated SDRDevice::Stream* functions
 - Removed the legacy LMS_API wrapper (lime/LimeSuite.h)
+- Antennas are auto selected by their measured response on LimeSDR-Micro and LimeSDR XTRX
 
 Release 0.2.0 ()
 

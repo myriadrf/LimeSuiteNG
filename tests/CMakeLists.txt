@@ -64,6 +64,7 @@ target_sources(
         protocols/BufferInterleavingTest.cpp
         protocols/LMS64CProtocol/ControlCommandBusyTest.cpp
         boards/DeviceHandle_tests.cpp
+        boards/RFSOCDescriptor_tests.cpp
         boards/LMS7002M_SDRDevice_GFIR_tests.cpp
         boards/LimeRFE_tests.cpp
         boards/LimeRFE_board_tests.cpp
