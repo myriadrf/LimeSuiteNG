@@ -6,6 +6,8 @@
 #include "limesuiteng/SDRDescriptor.h"
 #include "limesuiteng/ToString.h"
 
+#include <cmath>
+
 using namespace std;
 using namespace lime;
 using namespace lime::cli;
@@ -34,6 +36,24 @@ void PrintDeviceDetails(SDRDevice* device)
     cout << "\t" << "Memory devices\t\t:" << endl;
     for (const auto& mem : d.memoryDevices)
         cout << "\t\t\t\t  " << mem.first << endl;
+    for (size_t i = 0; i < d.rfSOC.size(); ++i)
+    {
+        const RFSOCDescriptor& soc = d.rfSOC[i];
+        const std::string prefix = "\tRF SoC "s + std::to_string(i);
+        cout << prefix << " channels\t: " << static_cast<int>(soc.channelCount) << endl;
+        cout << prefix << " LO range\t: " << std::llround(soc.frequencyRange.min) << " - " << std::llround(soc.frequencyRange.max)
+             << " Hz" << endl;
+        for (const TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+        {
+            const auto paths = soc.pathNames.find(dir);
+            if (paths == soc.pathNames.end())
+                continue;
+            cout << prefix << (dir == TRXDir::Rx ? " Rx" : " Tx") << " paths\t: ";
+            for (size_t j = 0; j < paths->second.size(); ++j)
+                cout << (j > 0 ? ", " : "") << paths->second[j];
+            cout << endl;
+        }
+    }
     cout << "\t" << "GPS Lock:" << endl;
     GPS::Status gpsStatus;
     device->GetGPSLock(&gpsStatus);
