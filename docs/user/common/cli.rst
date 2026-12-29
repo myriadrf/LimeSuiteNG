@@ -82,7 +82,7 @@ Full table of limeConfig utility configuration flags:
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxlo=[rxlo]                     | Sets receiver center frequency in Hz.                                                  |
 +-------------------------------------+----------------------------------------------------------------------------------------+
-| \-\-rxpath=[antenna name]           | Receiver antenna path.                                                                 |
+| \-\-rxpath=[antenna name]           | Receiver antenna path, or auto to select the best one for the center frequency.        |
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxlpf=[Hz]                      | Sets receiver low pass filter bandwidth in Hz.                                         |
 +-------------------------------------+----------------------------------------------------------------------------------------+
@@ -104,7 +104,7 @@ Full table of limeConfig utility configuration flags:
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-txlo=[txlo]                     | Sets transmitter center frequency in Hz.                                               |
 +-------------------------------------+----------------------------------------------------------------------------------------+
-| \-\-txpath=[antenna name]           | Transmitter antenna path.                                                              |
+| \-\-txpath=[antenna name]           | Transmitter antenna path, or auto to select the best one for the center frequency.     |
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-txlpf=[Hz]                      | Sets transmitter low pass filter bandwidth in Hz.                                      |
 +-------------------------------------+----------------------------------------------------------------------------------------+

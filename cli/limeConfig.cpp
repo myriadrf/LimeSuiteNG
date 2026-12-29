@@ -57,7 +57,7 @@ int main(int argc, char** argv)
     args::Group                     rxGroup(parser, "Receiver"); // NOLINT(cppcoreguidelines-slicing)
     args::ValueFlag<bool>           rxenFlag(parser, "rx enable", "Enable receiver [0, 1]", {"rxen"});
     args::ValueFlag<double>         rxloFlag(parser, "rxlo", "Receiver center frequency in Hz", {"rxlo"});
-    args::ValueFlag<std::string>    rxpathFlag(parser, "antenna name", "Receiver antenna path", {"rxpath"}, "");
+    args::ValueFlag<std::string>    rxpathFlag(parser, "antenna name", "Receiver antenna path, auto - the best one for the center frequency", {"rxpath"}, "");
     args::ValueFlag<double>         rxlpfFlag(parser, "Hz", "Receiver low pass filter bandwidth in Hz", {"rxlpf"});
     args::ValueFlag<double>         rxgfirFlag(parser, "Hz", "Receiver digital GFIR low pass filter bandwidth in Hz", {"rxgfir"});
     args::ValueFlag<uint32_t>       rxoversampleFlag(parser, "", "Receiver decimation 1,2,4,8...", {"rxoversample"});
@@ -69,7 +69,7 @@ int main(int argc, char** argv)
     args::Group                     txGroup(parser, "Transmitter"); // NOLINT(cppcoreguidelines-slicing)
     args::ValueFlag<bool>           txenFlag(parser, "tx enable", "Enable transmitter", {"txen"});
     args::ValueFlag<double>         txloFlag(parser, "txlo", "Transmitter center frequency in Hz", {"txlo"});
-    args::ValueFlag<std::string>    txpathFlag(parser, "antenna name", "Transmitter antenna path", {"txpath"}, "");
+    args::ValueFlag<std::string>    txpathFlag(parser, "antenna name", "Transmitter antenna path, auto - the best one for the center frequency", {"txpath"}, "");
     args::ValueFlag<double>         txlpfFlag(parser, "Hz", "Transmitter low pass filter bandwidth in Hz", {"txlpf"});
     args::ValueFlag<double>         txgfirFlag(parser, "Hz", "Transmitter digital GFIR low pass filter bandwidth in Hz", {"txgfir"});
     args::ValueFlag<uint32_t>       txoversampleFlag(parser, "", "Transmitter interpolation 1,2,4,8...", {"txoversample"});
@@ -408,15 +408,34 @@ int main(int argc, char** argv)
 
             const auto& chipDescriptor = device->GetDescriptor().rfSOC[moduleId];
 
+            // the center frequency that will be in use after the configuration
+            auto autoSelectPath = [&](TRXDir dir) {
+                auto& loFlag = dir == TRXDir::Rx ? rxloFlag : txloFlag;
+                const char* dirName = dir == TRXDir::Rx ? "Rx" : "Tx";
+                if (!loFlag && initializeBoard)
+                    throw std::runtime_error("automatic "s + dirName + " antenna selection needs the center frequency"s);
+                const double frequency = loFlag ? args::get(loFlag) : device->GetFrequency(moduleId, dir, channelMask & 1 ? 0 : 1);
+                const int path = chipDescriptor.SelectAntenna(dir, frequency);
+                if (path < 0)
+                    throw std::runtime_error("the frequencies of the "s + dirName + " antennas are not known"s);
+                cout << dirName << " antenna selected for "sv << frequency / 1e6 << " MHz: "sv
+                     << chipDescriptor.pathNames.at(dir).at(path) << endl;
+                return path;
+            };
+
             int rxPathIndex = -1;
             int txPathIndex = -1;
-            if (!rxAntennaName.empty())
+            if (rxAntennaName == "auto"sv)
+                rxPathIndex = autoSelectPath(TRXDir::Rx);
+            else if (!rxAntennaName.empty())
             {
                 rxPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Rx), rxAntennaName);
                 if (rxPathIndex < 0)
                     throw std::runtime_error("invalid Rx antenna name"s);
             }
-            if (!txAntennaName.empty())
+            if (txAntennaName == "auto"sv)
+                txPathIndex = autoSelectPath(TRXDir::Tx);
+            else if (!txAntennaName.empty())
             {
                 txPathIndex = AntennaNameToIndex(chipDescriptor.pathNames.at(TRXDir::Tx), txAntennaName);
                 if (txPathIndex < 0)
