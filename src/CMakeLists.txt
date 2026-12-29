@@ -44,7 +44,6 @@ endif()
 # components
 # runtime: just the shared library object
 # dev: objects, headers, and other development files
-# legacyapi: LMS_API wrapper of liblimesuiteng
 
 set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
@@ -144,9 +143,6 @@ add_subdirectory(boards)
 add_subdirectory(chips)
 add_subdirectory(DSP)
 add_subdirectory(streaming)
-
-add_subdirectory(legacyapi)
-
 add_subdirectory(examples)
 
 add_feature_info("INSTALL_DEVELOPMENT" INSTALL_DEVELOPMENT "Install limesuiteng headers & development files")
