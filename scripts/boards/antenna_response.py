@@ -7,6 +7,7 @@ network for its own frequency range, and the ranges overlap.
   measure  sweeps the frequency, measures every path at each step and fits a response curve to each path
   fit      fits the curves again to the points of an earlier measurement
   compare  shows which path is the best one over the measured range, and ranks the paths at given frequencies
+  export   prints the curves as C++ code for the board's descriptor (RFSOCDescriptor::antennaResponse)
   select   prints only the name of the best path at a frequency, for use in other scripts
 
 See README.md here and ../equipment/README.md.
@@ -477,6 +478,38 @@ def command_select(args):
     return 0
 
 
+def command_export(args):
+    """The points of several boards of the same type are averaged before the fit."""
+    files = [load_file(name) for name in args.files]
+    for port in [args.port] if args.port else files[0]["ports"]:
+        if any(port not in data["ports"] for data in files):
+            raise ValueError("%s was not measured in all the files" % port)
+        boards = [data["ports"][port]["points"] for data in files]
+        frequencies = [p["frequency_hz"] for p in next(iter(boards[0].values()))]
+        merged = {}
+        for path in boards[0]:
+            points = [board.get(path, []) for board in boards]
+            if any([p["frequency_hz"] for p in board] != frequencies for board in points):
+                raise ValueError("%s %s was not measured at the same frequencies in all the files" % (port, path))
+            merged[path] = [{"frequency_hz": f, "level_db": float(np.mean([p["level_db"] for p in same])),
+                             "valid": all(p["valid"] for p in same)} for f, same in zip(frequencies, zip(*points))]
+        response = fit_port(merged, args.order)["gain"]
+        curves = {path: curve for path, curve in response.curves.items() if curve}
+        if any(data["relative"] for data in files):
+            # the level that is common to the paths means nothing, leave it out
+            size = max(len(c.coefficients) for c in curves.values())
+            common = np.mean([np.pad(c.coefficients, (0, size - len(c.coefficients))) for c in curves.values()], axis=0)
+        else:
+            common = np.zeros(1)
+        print("%s:" % port, file=sys.stderr)
+        print_ranges(port, response, sys.stderr)
+        for path, curve in curves.items():
+            values = np.pad(curve.coefficients, (0, max(0, len(common) - len(curve.coefficients)))) - common
+            print('soc.antennaResponse[TRXDir::%s]["%s"s] = { { %ge6, %ge6 }, { %ge6, %ge6 }, { %s } };' % (
+                port[:2].title(), path, *(f / 1e6 for f in curve.domain + curve.coverage), ", ".join("%.3f" % v for v in values)))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -516,7 +549,11 @@ def main():
     fit = commands.add_parser("fit", help="fit the curves again to the points in the file")
     fit.set_defaults(run=command_fit)
     fit.add_argument("file", help="JSON file written by measure, it is updated")
-    for command in (p, fit):
+    export = commands.add_parser("export", help="print the curves as C++ code for the board's descriptor")
+    export.set_defaults(run=command_export)
+    export.add_argument("files", nargs="+", help="JSON files written by measure, of boards of the same type")
+    export.add_argument("--port", type=str.upper, help="only this port, e.g. RX_A (default: all)")
+    for command in (p, fit, export):
         command.add_argument("--order", type=int, choices=range(1, 21), metavar="1-20",
                              help="polynomial order of the curves (default: chosen by cross-validation)")
 

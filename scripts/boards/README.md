@@ -92,3 +92,18 @@ the same order. The curves fitted without each block (`jackknife`) also give the
 the difference of two paths at a frequency. `compare` marks a difference of less than two standard
 errors as too close to call. The first and the last 150 MHz of a curve are less reliable than that
 error says, so start the sweep below and end it above the range of interest if possible. `fit` fits a saved measurement again, e.g. with another `--order`.
+
+### Use in the library
+
+`export` prints the curves as C++ code for the board's descriptor, `RFSOCDescriptor::antennaResponse`.
+Several files of boards of the same type are averaged:
+
+```sh
+scripts/boards/antenna_response.py export micro-1.json micro-2.json --order 8
+```
+
+`RFSOCDescriptor::SelectAntenna()` picks the path with the strongest response at a frequency. Where
+no path was measured it uses the recommended ranges (`antennaRange`). `limeConfig --rxpath=auto`, the
+GNU Radio blocks and the Amarisoft plugin use it when no antenna is given. Check the best path ranges
+that `export` prints: if a high order switches the paths in a narrow range where `compare` says that
+they are too close to call, use a lower `--order`.
