@@ -211,9 +211,12 @@ class LMS7002M_QEC : public IQuadratureErrorCorrector
 
 /// @brief RxTSP/TxTSP test signal generator of one LMS7002M channel.
 ///
-/// The hardware supports a limited set of tones:
-/// - frequency (relative to the TSP sample rate): 0 (DC), +-1/8 or +-1/4. Negative frequencies swap I and Q.
-/// - amplitude: full scale or -6 dB for tones (the nearest is used), any value in [-1; 1] for DC.
+/// The frequency is relative to the stream's sample rate, in the range [-0.5; 0.5]:
+/// - 0 is DC, with the amplitude on both I and Q.
+/// - exactly +-1/8 and +-1/4 come from the generator itself. Its amplitude is full scale or -6 dB, the nearest is used.
+/// - other frequencies are the generator's DC, shifted by the TSP's NCO, with any amplitude. The tone takes the last NCO
+///   and the mixer until it is disabled, so it can't be enabled while the mixer is used for a frequency offset.
+/// The settings are written to the chip only while the generator is enabled.
 class LMS7002M_ToneGenerator : public IToneGenerator
 {
   public:
@@ -225,6 +228,11 @@ class LMS7002M_ToneGenerator : public IToneGenerator
 
   private:
     OpStatus Apply();
+    OpStatus ApplyIfEnabled();
+    OpStatus EnableMixer();
+    OpStatus ReleaseMixer();
+    bool IsMixerInUse();
+    bool IsMixerUsedByTone();
 
     LMS7002M* mChip;
     TRXDir mDir;

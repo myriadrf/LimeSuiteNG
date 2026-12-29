@@ -4,12 +4,15 @@
 
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/LMS7002MCSR.h"
+#include "limesuiteng/Logger.h"
+#include "limesuiteng/ToString.h"
 #include "utilities/OversampleRatio.h"
 
 #include <algorithm>
 #include <cassert>
 #include <iterator>
 #include <cmath>
+#include <utility>
 
 #ifndef M_PI
     #define M_PI 3.14159265358979323846
@@ -626,6 +629,9 @@ LMS7002M_ToneGenerator::LMS7002M_ToneGenerator(LMS7002M* chip, TRXDir dir, uint8
     assert(chip);
 }
 
+/// The NCO that shifts the generator's DC. The last one, frequency offsets usually use the first.
+static constexpr uint8_t toneNCOIndex = 15;
+
 OpStatus LMS7002M_ToneGenerator::Enabled(bool enabled)
 {
     LMS7002M::ChannelScope scope(mChip, mChannel);
@@ -636,7 +642,10 @@ OpStatus LMS7002M_ToneGenerator::Enabled(bool enabled)
             return status;
     }
     // INSEL: 0 - LML samples, 1 - test signal generator
-    return mChip->Modify_SPI_Reg_bits(mDir == TRXDir::Tx ? LMS7002MCSR::INSEL_TXTSP : LMS7002MCSR::INSEL_RXTSP, enabled);
+    OpStatus status = mChip->Modify_SPI_Reg_bits(mDir == TRXDir::Tx ? LMS7002MCSR::INSEL_TXTSP : LMS7002MCSR::INSEL_RXTSP, enabled);
+    if (status != OpStatus::Success || enabled)
+        return status;
+    return ReleaseMixer();
 }
 
 OpStatus LMS7002M_ToneGenerator::SetAmplitude(double amplitude)
@@ -644,24 +653,97 @@ OpStatus LMS7002M_ToneGenerator::SetAmplitude(double amplitude)
     if (amplitude < -1.0 || amplitude > 1.0)
         return OpStatus::OutOfRange;
     mAmplitude = amplitude;
-    LMS7002M::ChannelScope scope(mChip, mChannel);
-    return Apply();
+    return ApplyIfEnabled();
 }
 
 OpStatus LMS7002M_ToneGenerator::SetFrequency(double freq_weight)
 {
-    const double magnitude = std::abs(freq_weight);
-    if (magnitude != 0 && magnitude != 1.0 / 8 && magnitude != 1.0 / 4)
-        return OpStatus::InvalidValue;
+    if (!(std::abs(freq_weight) <= 0.5))
+        return OpStatus::OutOfRange;
     mFrequencyWeight = freq_weight;
+    return ApplyIfEnabled();
+}
+
+OpStatus LMS7002M_ToneGenerator::ApplyIfEnabled()
+{
     LMS7002M::ChannelScope scope(mChip, mChannel);
+    if (mChip->Get_SPI_Reg_bits(mDir == TRXDir::Tx ? LMS7002MCSR::INSEL_TXTSP : LMS7002MCSR::INSEL_RXTSP) == 0)
+        return OpStatus::Success;
     return Apply();
+}
+
+bool LMS7002M_ToneGenerator::IsMixerInUse()
+{
+    return mChip->Get_SPI_Reg_bits(mDir == TRXDir::Tx ? LMS7002MCSR::CMIX_BYP_TXTSP : LMS7002MCSR::CMIX_BYP_RXTSP) == 0;
+}
+
+/// Asks the chip, because the tone can be left running by another process.
+bool LMS7002M_ToneGenerator::IsMixerUsedByTone()
+{
+    const bool isTx = mDir == TRXDir::Tx;
+    return IsMixerInUse() && mChip->Get_SPI_Reg_bits(isTx ? LMS7002MCSR::TSGMODE_TXTSP : LMS7002MCSR::TSGMODE_RXTSP) == 1 &&
+           mChip->Get_SPI_Reg_bits(isTx ? LMS7002MCSR::MODE_TX : LMS7002MCSR::MODE_RX) == 0 &&
+           mChip->Get_SPI_Reg_bits(isTx ? LMS7002MCSR::SEL_TX : LMS7002MCSR::SEL_RX) == toneNCOIndex;
+}
+
+OpStatus LMS7002M_ToneGenerator::ReleaseMixer()
+{
+    if (!IsMixerUsedByTone())
+        return OpStatus::Success;
+    const bool isTx = mDir == TRXDir::Tx;
+    OpStatus status = mChip->Modify_SPI_Reg_bits(isTx ? LMS7002MCSR::CMIX_BYP_TXTSP : LMS7002MCSR::CMIX_BYP_RXTSP, 1);
+    if (status != OpStatus::Success)
+        return status;
+    status = mChip->Modify_SPI_Reg_bits(isTx ? LMS7002MCSR::CMIX_GAIN_TXTSP : LMS7002MCSR::CMIX_GAIN_RXTSP, 0);
+    if (status != OpStatus::Success)
+        return status;
+    return mChip->Modify_SPI_Reg_bits(isTx ? LMS7002MCSR::SEL_TX : LMS7002MCSR::SEL_RX, 0);
+}
+
+OpStatus LMS7002M_ToneGenerator::EnableMixer()
+{
+    const bool isTx = mDir == TRXDir::Tx;
+    const double frequency =
+        mFrequencyWeight * mChip->GetSampleRate(mDir, mChannel == 0 ? LMS7002M::Channel::ChA : LMS7002M::Channel::ChB);
+    OpStatus status = mChip->SetNCOFrequency(mDir, toneNCOIndex, std::abs(frequency));
+    if (status != OpStatus::Success)
+        return status;
+
+    bool down = frequency < 0;
+    if (!isTx && mChip->Get_SPI_Reg_bits(LMS7002MCSR::MASK) == 0) // the first chip revision has it inverted
+        down = !down;
+
+    const std::pair<LMS7002MCSR, uint16_t> registers[] = {
+        { isTx ? LMS7002MCSR::MODE_TX : LMS7002MCSR::MODE_RX, 0 },
+        { isTx ? LMS7002MCSR::SEL_TX : LMS7002MCSR::SEL_RX, toneNCOIndex },
+        { isTx ? LMS7002MCSR::CMIX_SC_TXTSP : LMS7002MCSR::CMIX_SC_RXTSP, uint16_t{ down } },
+        { isTx ? LMS7002MCSR::CMIX_GAIN_TXTSP : LMS7002MCSR::CMIX_GAIN_RXTSP, 1 }, // +6 dB, the mixer loses as much
+        { isTx ? LMS7002MCSR::CMIX_BYP_TXTSP : LMS7002MCSR::CMIX_BYP_RXTSP, 0 },
+    };
+    for (const auto& reg : registers)
+    {
+        status = mChip->Modify_SPI_Reg_bits(reg.first, reg.second);
+        if (status != OpStatus::Success)
+            return status;
+    }
+    return OpStatus::Success;
 }
 
 OpStatus LMS7002M_ToneGenerator::Apply()
 {
     const bool isTx = mDir == TRXDir::Tx;
-    const bool dcMode = mFrequencyWeight == 0;
+    const double magnitude = std::abs(mFrequencyWeight);
+    const bool useMixer = magnitude != 0 && magnitude != 1.0 / 8 && magnitude != 1.0 / 4;
+    const bool dcMode = magnitude == 0 || useMixer;
+
+    if (!useMixer)
+    {
+        OpStatus status = ReleaseMixer();
+        if (status != OpStatus::Success)
+            return status;
+    }
+    else if (IsMixerInUse() && !IsMixerUsedByTone())
+        return ReportError(OpStatus::Busy, "%s tone needs the NCO, which is used for a frequency offset", ToString(mDir).c_str());
 
     // TSGMODE: 0 - NCO, 1 - DC source
     OpStatus status = mChip->Modify_SPI_Reg_bits(isTx ? LMS7002MCSR::TSGMODE_TXTSP : LMS7002MCSR::TSGMODE_RXTSP, dcMode);
@@ -671,7 +753,10 @@ OpStatus LMS7002M_ToneGenerator::Apply()
     if (dcMode)
     {
         const int16_t value = std::lrint(mAmplitude * 32767);
-        return mChip->LoadDC_REG_IQ(mDir, value, value);
+        status = mChip->LoadDC_REG_IQ(mDir, value, useMixer ? 0 : value);
+        if (status != OpStatus::Success || !useMixer)
+            return status;
+        return EnableMixer();
     }
 
     // TSGFCW: 1 - TSP clk/8, 2 - TSP clk/4
