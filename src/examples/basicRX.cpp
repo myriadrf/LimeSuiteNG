@@ -11,6 +11,7 @@
 #include <cmath>
 #include <csignal>
 #include "args.hxx"
+#include "DSP/FFT/FFT.h"
 #include "../../cli/common.h"
 #ifdef USE_GNU_PLOT
     #include "gnuPlotPipe.h"
@@ -42,6 +43,7 @@ int main(int argc, char** argv)
 {
     // clang-format off
     args::ArgumentParser            parser("basicRX - minimal RX example", "");
+    args::HelpFlag                  helpFlag(parser, "help", "This help", {'h', "help"});
     args::ValueFlag<std::string>    deviceFlag(parser, "device", "Specifies which device to use", {'d', "device"}, "");
 
     args::Group                     rxGroup(parser, "Receiver"); // NOLINT(cppcoreguidelines-slicing)
@@ -160,10 +162,9 @@ int main(int argc, char** argv)
 
     uint64_t totalSamplesReceived = 0;
 
+    lime::FFT fft(1, fftSize);
     std::vector<float> fftBins(fftSize);
-    // kiss_fft_cfg m_fftCalcPlan = kiss_fft_alloc(fftSize, 0, nullptr, nullptr);
-    // kiss_fft_cpx m_fftCalcIn[fftSize];
-    // kiss_fft_cpx m_fftCalcOut[fftSize];
+    std::vector<complex32f_t> samples(fftSize);
 
     StreamRxMeta rxMeta{};
     while (std::chrono::high_resolution_clock::now() - startTime < std::chrono::seconds(10) && !stopProgram)
@@ -174,25 +175,22 @@ int main(int argc, char** argv)
 
         // process samples
         totalSamplesReceived += samplesRead;
-        // for (unsigned i = 0; i < fftSize; ++i)
-        // {
-        //     m_fftCalcIn[i].r = rxSamples[0][i].real();
-        //     m_fftCalcIn[i].i = rxSamples[0][i].imag();
-        // }
-        // kiss_fft(m_fftCalcPlan, reinterpret_cast<kiss_fft_cpx*>(&m_fftCalcIn), reinterpret_cast<kiss_fft_cpx*>(&m_fftCalcOut));
-        // for (unsigned int i = 1; i < fftSize; ++i)
-        // {
-        //     float output =
-        //         10 * log10(((m_fftCalcOut[i].r * m_fftCalcOut[i].r + m_fftCalcOut[i].i * m_fftCalcOut[i].i) / (fftSize * fftSize)));
-        //     fftBins[i] = output;
-        //     if (output > peakAmplitude)
-        //     {
-        //         peakAmplitude = output;
-        //         peakFrequency = i * sampleRate / fftSize;
-        //     }
-        // }
-        // if (peakFrequency > sampleRate / 2)
-        //     peakFrequency = peakFrequency - sampleRate;
+        for (unsigned i = 0; i < fftSize; ++i)
+        {
+            samples[i] = complex32f_t(rxSamples[0][i].real() / 32768.0, rxSamples[0][i].imag() / 32768.0);
+        }
+        fftBins = lime::FFT::Calc(samples);
+        lime::FFT::ConvertToDBFS(fftBins);
+        for (unsigned int i = 1; i < fftSize; ++i)
+        {
+            if (fftBins[i] > peakAmplitude)
+            {
+                peakAmplitude = fftBins[i];
+                peakFrequency = i * sampleRate / fftSize;
+            }
+        }
+        if (peakFrequency > sampleRate / 2)
+            peakFrequency = peakFrequency - sampleRate;
         t2 = std::chrono::high_resolution_clock::now();
         if (t2 - t1 > std::chrono::seconds(1))
         {
