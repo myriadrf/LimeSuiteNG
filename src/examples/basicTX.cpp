@@ -39,6 +39,7 @@ int main(int argc, char** argv)
 {
     // clang-format off
     args::ArgumentParser            parser("basicTX - minimal TX example", "");
+    args::HelpFlag                  helpFlag(parser, "help", "This help", {'h', "help"});
     args::ValueFlag<std::string>    deviceFlag(parser, "device", "Specifies which device to use", {'d', "device"}, "");
 
     args::Group                     txGroup(parser, "Transmitter"); // NOLINT(cppcoreguidelines-slicing)
