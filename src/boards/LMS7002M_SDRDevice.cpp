@@ -1144,21 +1144,11 @@ OpStatus LMS7002M_SDRDevice::LMS7002M_SetSampleRate(double f_Hz, uint8_t rxDecim
         1 + hbd_ovr,
         1 + hbi_ovr);
     auto& mLMSChip = mLMSChips.at(0);
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::EN_ADCCLKH_CLKGN, 0);
-    if (rxDecimation != 0)
-        mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::CLKH_OV_CLKL_CGEN, 2 - std::log2(txInterpolation / rxDecimation));
-    else
-        mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::CLKH_OV_CLKL_CGEN, 2);
-
     LMS7002M::ChannelScope scope(mLMSChip.get());
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::MAC, 2);
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, hbd_ovr);
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::HBI_OVR_TXTSP, hbi_ovr);
     mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::MAC, 1);
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, hbd_ovr);
-    mLMSChip->Modify_SPI_Reg_bits(LMS7002MCSR::HBI_OVR_TXTSP, hbi_ovr);
 
-    return mLMSChip->SetInterfaceFrequency(cgenFreq, hbi_ovr, hbd_ovr);
+    const uint8_t clkhOverClkl = rxDecimation != 0 ? 2 - std::log2(txInterpolation / rxDecimation) : 2;
+    return mLMSChip->SetInterfaceFrequency(cgenFreq, hbi_ovr, hbd_ovr, clkhOverClkl);
 }
 
 OpStatus LMS7002M_SDRDevice::LMS7002LOConfigure(LMS7002M& chip, const SDRConfig& cfg)
@@ -1239,7 +1229,6 @@ OpStatus LMS7002M_SDRDevice::LMS7002ChannelConfigure(LMS7002M& chip, const Chann
     chip.EnableChannel(TRXDir::Tx, channelIndex, ch.tx.enabled);
     chip.SetBandTRF(ch.tx.path);
 
-    // Rx LPF configuration modifies Rx PGA
     status = chip.SetRxLPF(ch.rx.lpf);
     if (status != OpStatus::Success)
         return status;

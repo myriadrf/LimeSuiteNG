@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <string_view>
 #include <unordered_set>
 #include <thread>
@@ -495,6 +496,7 @@ OpStatus LMS7002M::ResetChip()
     status = Modify_SPI_Reg_bits(LMS7002MCSR::MIMO_SISO, 0); //enable B channel after reset
     customConfigFileIsLoaded = false;
     mTxGainScales = {};
+    mGFIRDesigns = {};
     return status;
 }
 
@@ -697,6 +699,7 @@ OpStatus LMS7002M::LoadConfig(const std::string& filename, bool tuneDynamicValue
         return ReportError(OpStatus::FileNotFound, "LoadConfig(%s) - file not found", filename.c_str());
     }
     f.close();
+    mGFIRDesigns = {}; // the file has its own coefficients
 
     uint16_t addr = 0;
     uint16_t value = 0;
@@ -1043,12 +1046,10 @@ OpStatus LMS7002M::SetGenericRxGain_dB(const float_type gvalue, const Channel ch
         if (lms7002m_set_rfe_tia_gain(mC_impl, 1) != lime_Result_Success)
             return OpStatus::IOFailure;
     }
-    int rcc_ctl_pga_rbb = (430 * (pow(0.65, pga / 10.0)) - 110.35) / 20.4516 + 16; // From data sheet
 
     // TODO: optimize into single write batch
     if ((Modify_SPI_Reg_bits(LMS7002MCSR::G_LNA_RFE, lna) != OpStatus::Success) ||
-        (Modify_SPI_Reg_bits(LMS7002MCSR::G_PGA_RBB, pga) != OpStatus::Success) ||
-        (Modify_SPI_Reg_bits(LMS7002MCSR::RCC_CTL_PGA_RBB, rcc_ctl_pga_rbb) != OpStatus::Success))
+        (SetRBBPGA_dB(static_cast<int>(pga) - 12, channel) != OpStatus::Success)) // also sets the PGA compensation
     {
         return OpStatus::IOFailure;
     }
@@ -1202,8 +1203,11 @@ float_type LMS7002M::GetReferenceClk_TSP(TRXDir dir)
 
 OpStatus LMS7002M::SetFrequencyCGEN(const float_type freq_Hz)
 {
-    lime_Result result = lms7002m_set_frequency_cgen_q20(mC_impl, HzToQ20(freq_Hz));
-    return ResultToStatus(result);
+    const TSPClockState previous = SaveTSPClockState();
+    const lime_Result result = lms7002m_set_frequency_cgen_q20(mC_impl, HzToQ20(freq_Hz));
+    if (result != lime_Result_Success)
+        return ResultToStatus(result);
+    return UpdateTSPClockDependencies(previous);
 }
 
 bool LMS7002M::GetCGENLocked()
@@ -1411,6 +1415,12 @@ std::vector<float_type> LMS7002M::GetNCOPhases(TRXDir dir, float_type* frequency
 
 OpStatus LMS7002M::SetGFIRCoefficients(TRXDir dir, uint8_t gfirIndex, const float_type* coef, uint8_t coefCount)
 {
+    const int activeChannels = lms7002m_get_active_channel(mC_impl);
+    for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel)
+    {
+        if (activeChannels & (1 << channel))
+            mGFIRDesigns[dir == TRXDir::Tx][channel] = {}; // custom coefficients, can't be designed again
+    }
     std::vector<int16_t> integers(coefCount);
     for (uint8_t i = 0; i < coefCount; ++i)
     {
@@ -1993,8 +2003,189 @@ OpStatus LMS7002M::DownloadAll()
 
 OpStatus LMS7002M::SetInterfaceFrequency(float_type cgen_freq_Hz, const uint8_t hbi, const uint8_t hbd)
 {
-    lime_Result result = lms7002m_set_interface_frequency_q20(mC_impl, HzToQ20(cgen_freq_Hz), hbi, hbd);
-    return ResultToStatus(result);
+    return SetInterfaceFrequency(cgen_freq_Hz, hbi, hbd, std::nullopt);
+}
+
+OpStatus LMS7002M::SetInterfaceFrequency(
+    float_type cgen_freq_Hz, const uint8_t hbi, const uint8_t hbd, std::optional<uint8_t> clkhOverClkl)
+{
+    const TSPClockState previous = SaveTSPClockState();
+
+    if (clkhOverClkl)
+    {
+        Modify_SPI_Reg_bits(LMS7002MCSR::EN_ADCCLKH_CLKGN, 0);
+        Modify_SPI_Reg_bits(LMS7002MCSR::CLKH_OV_CLKL_CGEN, *clkhOverClkl);
+
+        // lms7002m_set_interface_frequency_q20() sets these only for the active channel
+        for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            ChannelScope scope(this, channel);
+            Modify_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP, hbd);
+            Modify_SPI_Reg_bits(LMS7002MCSR::HBI_OVR_TXTSP, hbi);
+        }
+    }
+
+    const lime_Result result = lms7002m_set_interface_frequency_q20(mC_impl, HzToQ20(cgen_freq_Hz), hbi, hbd);
+    if (result != lime_Result_Success)
+        return ResultToStatus(result);
+    return UpdateTSPClockDependencies(previous);
+}
+
+static std::array<uint16_t, 32> NCOWordAddresses(TRXDir dir)
+{
+    std::array<uint16_t, 32> addresses;
+    std::iota(addresses.begin(), addresses.end(), dir == TRXDir::Tx ? 0x0242 : 0x0442);
+    return addresses;
+}
+
+/// @return Bypass bits of the three GFIRs of the active channel, 0x7 when all are bypassed.
+static int ReadGFIRBypass(LMS7002M& chip, TRXDir dir)
+{
+    const bool isTx = dir == TRXDir::Tx;
+    return chip.Get_SPI_Reg_bits(isTx ? LMS7002MCSR::GFIR1_BYP_TXTSP : LMS7002MCSR::GFIR1_BYP_RXTSP) |
+           chip.Get_SPI_Reg_bits(isTx ? LMS7002MCSR::GFIR2_BYP_TXTSP : LMS7002MCSR::GFIR2_BYP_RXTSP) << 1 |
+           chip.Get_SPI_Reg_bits(isTx ? LMS7002MCSR::GFIR3_BYP_TXTSP : LMS7002MCSR::GFIR3_BYP_RXTSP) << 2;
+}
+
+static OpStatus WriteGFIRBypass(LMS7002M& chip, TRXDir dir, int bypass)
+{
+    const bool isTx = dir == TRXDir::Tx;
+    const std::array<LMS7002MCSR, 3> registers{ isTx ? LMS7002MCSR::GFIR1_BYP_TXTSP : LMS7002MCSR::GFIR1_BYP_RXTSP,
+        isTx ? LMS7002MCSR::GFIR2_BYP_TXTSP : LMS7002MCSR::GFIR2_BYP_RXTSP,
+        isTx ? LMS7002MCSR::GFIR3_BYP_TXTSP : LMS7002MCSR::GFIR3_BYP_RXTSP };
+    for (std::size_t i = 0; i < registers.size(); ++i)
+    {
+        const OpStatus status = chip.Modify_SPI_Reg_bits(registers[i], (bypass >> i) & 1);
+        if (status != OpStatus::Success)
+            return status;
+    }
+    return OpStatus::Success;
+}
+
+LMS7002M::TSPClockState LMS7002M::SaveTSPClockState()
+{
+    TSPClockState state;
+    for (const TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+    {
+        const int d = dir == TRXDir::Tx;
+        state.clock_Hz[d] = GetReferenceClk_TSP(dir);
+        for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            ChannelScope scope(this, channel);
+            state.ratio[d][channel] = Get_SPI_Reg_bits(dir == TRXDir::Tx ? LMS7002MCSR::HBI_OVR_TXTSP : LMS7002MCSR::HBD_OVR_RXTSP);
+            const auto addresses = NCOWordAddresses(dir);
+            if (SPI_read_batch(addresses.data(), state.ncoWords[d][channel].data(), addresses.size()) != OpStatus::Success)
+                state.clock_Hz[d] = 0; // unknown, the NCOs will be left as they are
+        }
+    }
+    return state;
+}
+
+OpStatus LMS7002M::UpdateTSPClockDependencies(const TSPClockState& previous)
+{
+    for (const TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
+    {
+        const int d = dir == TRXDir::Tx;
+        const double clock_Hz = GetReferenceClk_TSP(dir);
+        const bool clockChanged = clock_Hz != previous.clock_Hz[d];
+        for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            if (clockChanged && previous.clock_Hz[d] > 0 && clock_Hz > 0)
+            {
+                const OpStatus status = RescaleNCOs(dir, channel, previous.ncoWords[d][channel], previous.clock_Hz[d] / clock_Hz);
+                if (status != OpStatus::Success)
+                    return status;
+            }
+
+            int ratio;
+            {
+                ChannelScope scope(this, channel);
+                ratio = Get_SPI_Reg_bits(dir == TRXDir::Tx ? LMS7002MCSR::HBI_OVR_TXTSP : LMS7002MCSR::HBD_OVR_RXTSP);
+            }
+            if (clockChanged || ratio != previous.ratio[d][channel])
+            {
+                const OpStatus status = RedesignGFIR(dir, channel);
+                if (status != OpStatus::Success)
+                    return status;
+            }
+        }
+    }
+    return OpStatus::Success;
+}
+
+OpStatus LMS7002M::RescaleNCOs(TRXDir dir, uint8_t channel, const std::array<uint16_t, 32>& words, double scale)
+{
+    ChannelScope scope(this, channel);
+    const bool isTx = dir == TRXDir::Tx;
+    // In the phase mode only the first NCO has a frequency, the other registers hold the phase offsets
+    const bool phaseMode = Get_SPI_Reg_bits(isTx ? LMS7002MCSR::MODE_TX : LMS7002MCSR::MODE_RX) != 0;
+    const bool isInUse = Get_SPI_Reg_bits(isTx ? LMS7002MCSR::CMIX_BYP_TXTSP : LMS7002MCSR::CMIX_BYP_RXTSP) == 0;
+    const auto addresses = NCOWordAddresses(dir);
+
+    std::vector<uint16_t> writeAddresses;
+    std::vector<uint16_t> writeValues;
+    for (std::size_t i = 0; i < (phaseMode ? 1 : 16); ++i)
+    {
+        const uint32_t word = static_cast<uint32_t>(words[2 * i]) << 16 | words[2 * i + 1];
+        if (word == 0)
+            continue;
+        // words above half of the range are negative frequencies
+        const double signedWord = word > 0x80000000u ? word - 4294967296.0 : word;
+        const double newWord = std::round(signedWord * scale);
+        if (std::fabs(newWord) > 0x80000000u)
+        {
+            if (isInUse)
+                lime::warning("%s NCO%zu frequency is not reachable at the new sample rate, it has to be set again",
+                    dir == TRXDir::Tx ? "Tx" : "Rx",
+                    i);
+            continue;
+        }
+        const uint32_t value = static_cast<uint32_t>(static_cast<int64_t>(newWord));
+        writeAddresses.insert(writeAddresses.end(), { addresses[2 * i], addresses[2 * i + 1] });
+        writeValues.insert(writeValues.end(), { static_cast<uint16_t>(value >> 16), static_cast<uint16_t>(value) });
+    }
+    if (writeAddresses.empty())
+        return OpStatus::Success;
+    return SPI_write_batch(writeAddresses.data(), writeValues.data(), writeAddresses.size(), true);
+}
+
+OpStatus LMS7002M::RedesignGFIR(TRXDir dir, uint8_t channel)
+{
+    GFIRDesign& design = mGFIRDesigns[dir == TRXDir::Tx][channel];
+    int bypass;
+    {
+        ChannelScope scope(this, channel);
+        bypass = ReadGFIRBypass(*this, dir);
+    }
+    if (bypass == 0x7 && !design.suspended)
+        return OpStatus::Success;
+    if (design.bandwidth_Hz <= 0)
+    {
+        lime::warning("%s ch%i GFIR coefficients were not designed for the new sample rate, they have to be set again",
+            dir == TRXDir::Tx ? "Tx" : "Rx",
+            channel);
+        return OpStatus::Success;
+    }
+
+    const Channel ch = channel == 0 ? Channel::ChA : Channel::ChB;
+    const double bandwidth_Hz = design.bandwidth_Hz;
+    const bool wasSuspended = design.suspended;
+    if (SetGFIRFilter(dir, ch, true, bandwidth_Hz) == OpStatus::Success)
+    {
+        if (wasSuspended || bypass == 0)
+            return OpStatus::Success;
+        // SetGFIRFilter() enables all three, bypass again the ones that were
+        ChannelScope scope(this, channel);
+        return WriteGFIRBypass(*this, dir, bypass);
+    }
+
+    lime::warning("%s ch%i GFIR bandwidth %.3f MHz is not possible at the new sample rate, bypassing it",
+        dir == TRXDir::Tx ? "Tx" : "Rx",
+        channel,
+        bandwidth_Hz / 1e6);
+    const OpStatus status = SetGFIRFilter(dir, ch, false, 0);
+    design = { bandwidth_Hz, true }; // use it again when the sample rate allows
+    return status;
 }
 
 OpStatus LMS7002M::EnableSXTDD(bool tdd)
@@ -2298,6 +2489,11 @@ OpStatus LMS7002M::SetGFIRFilter(TRXDir dir, Channel ch, bool enabled, double ba
 {
     lime_Result result =
         lms7002m_set_gfir_filter(mC_impl, dir == TRXDir::Tx, static_cast<lms7002m_channel>(ch), enabled, bandwidth);
+    for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel)
+    {
+        if (static_cast<uint8_t>(ch) & (1 << channel))
+            mGFIRDesigns[dir == TRXDir::Tx][channel] = { enabled && result == lime_Result_Success ? bandwidth : 0, false };
+    }
     return ResultToStatus(result);
 }
 

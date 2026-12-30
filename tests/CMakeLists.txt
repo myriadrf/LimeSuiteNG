@@ -73,6 +73,7 @@ target_sources(
         chips/LMS8001/LMS8001_tests.cpp
         boards/LMS7002M_MIMOPhaseDifference_tests.cpp
         chips/LMS7002M/LMS7002M_LPF_tests.cpp
+        chips/LMS7002M/LMS7002M_Dependencies_tests.cpp
         chips/LMS7002M/TxIAMPGain_tests.cpp
         embedded/gfir_tests.cpp)
 

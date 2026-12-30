@@ -30,6 +30,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -719,6 +720,12 @@ class LIME_API LMS7002M : public IRFSOC
      */
     OpStatus SetInterfaceFrequency(float_type cgen_freq_Hz, const uint8_t interpolation, const uint8_t decimation);
 
+    /// @copydoc SetInterfaceFrequency(float_type, const uint8_t, const uint8_t)
+    /// @param clkhOverClkl If given, F_CLKH clocks the ADCs, F_CLKL = F_CLKH / 2^clkhOverClkl clocks the DACs, and the
+    /// interpolation and decimation are set for both channels.
+    OpStatus SetInterfaceFrequency(
+        float_type cgen_freq_Hz, const uint8_t interpolation, const uint8_t decimation, std::optional<uint8_t> clkhOverClkl);
+
     /*!
      * @brief Gets the current sample rate of the specified channel.
      * @param dir The direction for which to get the sample rate.
@@ -974,6 +981,25 @@ class LIME_API LMS7002M : public IRFSOC
     std::shared_ptr<ISPI> controlPort;
     std::array<int, 2> opt_gain_tbb{};
     OpStatus LoadConfigLegacyFile(const std::string& filename);
+
+    /// What depends on the TSP clocks and the resampling ratios. Indexed by [direction][channel], Rx = 0, Tx = 1
+    struct TSPClockState {
+        std::array<double, 2> clock_Hz{};
+        std::array<std::array<int, 2>, 2> ratio{}; ///< HBD_OVR_RXTSP, HBI_OVR_TXTSP
+        std::array<std::array<std::array<uint16_t, 32>, 2>, 2> ncoWords{}; ///< frequency control words, MSB first
+    };
+    TSPClockState SaveTSPClockState();
+    /// @brief Keeps the NCO frequencies and the GFIR bandwidths after the TSP clocks have changed.
+    OpStatus UpdateTSPClockDependencies(const TSPClockState& previous);
+    OpStatus RescaleNCOs(TRXDir dir, uint8_t channel, const std::array<uint16_t, 32>& words, double scale);
+    OpStatus RedesignGFIR(TRXDir dir, uint8_t channel);
+
+    struct GFIRDesign {
+        double bandwidth_Hz{}; ///< Set by SetGFIRFilter(), 0 if the coefficients are not known
+        bool suspended{}; ///< Bypassed, because the bandwidth is not possible at the current sample rate
+    };
+    /// Indexed by [direction][channel], Rx = 0, Tx = 1
+    std::array<std::array<GFIRDesign, 2>, 2> mGFIRDesigns{};
 
     int16_t ReadAnalogDC(const uint16_t addr);
     uint16_t GetRSSIDelayCounter();

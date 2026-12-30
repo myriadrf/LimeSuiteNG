@@ -497,36 +497,41 @@ static inline bool decibel_ge(struct lms7002m_decibel a, struct lms7002m_decibel
     return a.data >= b.data;
 }
 
-lime_Result lms7002m_set_rbbpga_db(lms7002m_context* self, const struct lms7002m_decibel value, const enum lms7002m_channel channel)
+/// @brief Sets the PGA gain together with the compensation settings that depend on it.
+static lime_Result lms7002m_set_pga_gain_code(lms7002m_context* self, uint8_t g_pga_rbb)
 {
+    // Stability compensation, (430 * 0.65^(g_pga_rbb / 10) - 110.35) / 20.4516 + 16
     // clang-format off
-    const uint16_t rcc_ctl_pga_rbb_lookup_table[32] = {
+    static const uint8_t rcc_ctl_pga_rbb_lookup_table[32] = {
         31, 30, 29, 29, 28, 27, 26, 26,
         25, 24, 24, 23, 23, 22, 22, 21,
         21, 20, 20, 19, 19, 19, 18, 18,
         18, 17, 17, 17, 16, 16, 16, 16,
     };
     // clang-format on
-    enum lms7002m_channel savedChannel = lms7002m_set_active_channel_readback(self, channel);
-
-    uint16_t g_pga_rbb = clamp_int(decibel_int(value) + 12, 0, 31);
-    lime_Result ret = lms7002m_spi_modify_csr(self, LMS7002M_G_PGA_RBB, g_pga_rbb);
-
-    // This function was replaced with lookup table
-    // int rcc_ctl_pga_rbb = (430.0 * pow(0.65, (g_pga_rbb / 10.0)) - 110.35) / 20.4516 + 16;
-    uint16_t rcc_ctl_pga_rbb = rcc_ctl_pga_rbb_lookup_table[g_pga_rbb];
+    g_pga_rbb = g_pga_rbb > 31 ? 31 : g_pga_rbb;
 
     uint16_t c_ctl_pga_rbb = 0;
-    if (0 <= g_pga_rbb && g_pga_rbb < 8)
+    if (g_pga_rbb < 8)
         c_ctl_pga_rbb = 3;
-    else if (8 <= g_pga_rbb && g_pga_rbb < 13)
+    else if (g_pga_rbb < 13)
         c_ctl_pga_rbb = 2;
-    else if (13 <= g_pga_rbb && g_pga_rbb < 21)
+    else if (g_pga_rbb < 21)
         c_ctl_pga_rbb = 1;
 
-    ret = lms7002m_spi_modify_csr(self, LMS7002M_RCC_CTL_PGA_RBB, rcc_ctl_pga_rbb);
-    ret = lms7002m_spi_modify_csr(self, LMS7002M_C_CTL_PGA_RBB, c_ctl_pga_rbb);
+    lime_Result ret = lms7002m_spi_modify_csr(self, LMS7002M_G_PGA_RBB, g_pga_rbb);
+    if (ret != lime_Result_Success)
+        return ret;
+    ret = lms7002m_spi_modify_csr(self, LMS7002M_RCC_CTL_PGA_RBB, rcc_ctl_pga_rbb_lookup_table[g_pga_rbb]);
+    if (ret != lime_Result_Success)
+        return ret;
+    return lms7002m_spi_modify_csr(self, LMS7002M_C_CTL_PGA_RBB, c_ctl_pga_rbb);
+}
 
+lime_Result lms7002m_set_rbbpga_db(lms7002m_context* self, const struct lms7002m_decibel value, const enum lms7002m_channel channel)
+{
+    enum lms7002m_channel savedChannel = lms7002m_set_active_channel_readback(self, channel);
+    const lime_Result ret = lms7002m_set_pga_gain_code(self, clamp_int(decibel_int(value) + 12, 0, 31));
     lms7002m_set_active_channel(self, savedChannel);
     return ret;
 }
@@ -1734,7 +1739,7 @@ lime_Result lms7002m_set_interface_frequency_q20(
     }
 
     // [dependency] GFIR*_N clock dividers depend on HBI, HBD
-    // TODO: also affects GFIR*L, which affects coefficients ordering, see: lms7002m_set_gfir_coefficients
+    // GFIR*_L and the coefficients also depend on them, the caller has to set those again, see: lms7002m_set_gfir_coefficients
     enum lms7002m_channel savedChannel = lms7002m_set_active_channel_readback(self, LMS7002M_CHANNEL_A);
     for (int mac = 1; mac <= 2; ++mac)
     {
@@ -1969,15 +1974,8 @@ lime_Result lms7002m_set_rx_lpf(lms7002m_context* self, uint32_t rfBandwidth_Hz)
     lms7002m_spi_modify_csr(self, LMS7002M_ICT_PGA_OUT_RBB, 0x14);
     lms7002m_spi_modify_csr(self, LMS7002M_ICT_PGA_IN_RBB, 0x14);
 
-    const int pgaGain = lms7002m_spi_read_csr(self, LMS7002M_G_PGA_RBB);
-    if (pgaGain != 12)
-    {
-        LMS7002M_LOG(self, lime_LogLevel_Warning, "%s: modifying G_PGA_RBB %i -> 12", __func__, pgaGain);
-        lms7002m_spi_modify_csr(self, LMS7002M_G_PGA_RBB, 12);
-    }
-
-    lms7002m_spi_modify_csr(self, LMS7002M_RCC_CTL_PGA_RBB, 0x18);
-    lms7002m_spi_modify_csr(self, LMS7002M_C_CTL_PGA_RBB, 1);
+    // keep the PGA gain, only make sure that its compensation matches
+    lms7002m_set_pga_gain_code(self, lms7002m_spi_read_csr(self, LMS7002M_G_PGA_RBB));
 
     const uint32_t rxLpfMin = (tiaGain == 1) ? 4000000 : 1500000;
     const uint32_t rxLpfMax = 160000000;
