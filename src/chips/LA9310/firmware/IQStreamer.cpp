@@ -109,6 +109,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         rxPacked12 = info.rx_packed12;
         rxDCTrackingSupported = info.rx_dc_tracking;
         pipeConfigSupported = info.pipe_config;
+        txIdleZero = info.tx_idle_zero;
         txDDRMaxChannels = std::max<uint8_t>(1, info.tx_ddr_max_channels);
     }
 

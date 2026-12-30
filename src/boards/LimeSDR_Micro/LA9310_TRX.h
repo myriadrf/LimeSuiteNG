@@ -105,6 +105,7 @@ class LA9310_TRX : public RFStream
 
     TransferArgs mRxArgs;
     TransferArgs mTxArgs;
+    uint32_t mTxBurstEndZeros{ 0 }; ///< samples, see TxAppendBurstEnd()
 
     SDRDevice::LogCallbackType mCallback_logMessage;
     std::condition_variable streamActive;
@@ -239,6 +240,8 @@ class LA9310_TRX : public RFStream
     void TxDirectPoll();
     OpStatus TxDirectSubmitPending();
     void TxDirectFinalize(bool endOfBurst);
+    void TxClearBurstStart(DMA_Buffer& buffer) const;
+    uint32_t TxAppendBurstEnd(DMA_Buffer& buffer, uint32_t bytes) const;
     template<class T>
     uint32_t TxDirectTemplate(const T* const* samples, uint32_t count, const StreamTxMeta* meta, std::chrono::microseconds timeout);
 

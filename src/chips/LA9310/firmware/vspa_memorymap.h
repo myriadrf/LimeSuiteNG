@@ -141,7 +141,11 @@ static_assert(sizeof(vspa_host_config_t) == 16, "the layout is shared with the f
 // Firmware build configuration (VSPA_MMAP_FW_INFO), read only
 typedef struct fw_config {
     uint32_t rx_pipe_count : 4;
-    uint32_t tx_pipe_count : 4;
+    uint32_t tx_pipe_count : 3;
+    // The DAC outputs zeros between Tx bursts: the firmware clears a burst's first sample and transmits zeros after its
+    // last. The host has to clear the rest of the last 512-sample block of a burst, which is read whole. 0 in older
+    // firmware, where this was the top bit of tx_pipe_count.
+    uint32_t tx_idle_zero : 1;
     uint32_t max_decimation_exponent : 4;
     uint32_t max_interpolation_exponent : 4;
     uint32_t rx_channel_count : 4; // 0 in firmware older than per channel QEC

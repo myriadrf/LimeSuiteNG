@@ -96,6 +96,9 @@ class LIME_API LA9310_IQStreamer
     /// @return How many DMA channels the firmware can read Tx samples on (SetTxDDRChannels()). Only its high rate build
     /// (limesdr-micro-iqplayer-hr, no oversampling) has more than one.
     uint8_t GetTxDDRMaxChannels() const { return txDDRMaxChannels; }
+    /// @return Whether the firmware makes the DAC output zeros between Tx bursts (fw_config_t::tx_idle_zero). With older
+    /// firmware the host has to start and end the bursts with zeros.
+    bool IsTxIdleZero() const { return txIdleZero; }
     /// @return How many VSPA channels the firmware has in the direction (e_rx_channel/e_tx_channel values below it),
     /// 0 for firmware older than per channel configs and QEC.
     uint8_t GetChannelCount(TRXDir dir) const { return dir == TRXDir::Rx ? rxChannelCount : txChannelCount; }
@@ -233,6 +236,7 @@ class LIME_API LA9310_IQStreamer
     bool halfDuplexSupported; ///< from the firmware's fw_info
     bool rxPacked12 = false; ///< from the firmware's fw_info
     bool rxDCTrackingSupported = false; ///< from the firmware's fw_info
+    bool txIdleZero = false; ///< from the firmware's fw_info
     bool pipeConfigSupported = false; ///< host_config has the pipes' channel and sample format
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 

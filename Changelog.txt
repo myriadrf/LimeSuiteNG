@@ -6,6 +6,7 @@ Release 0.3.0 ()
 - limeConfig: --rxpath=auto and --txpath=auto
 - LimeSDR-Micro: automatic Rx DC offset correction, on hold during Tx bursts when Rx and Tx use the same frequency
 - LimeSDR-Micro: Rx DC calibration includes the leakage of the idle transmitter, stopping the Tx tone no longer leaves a carrier
+- LimeSDR-Micro: no carrier is transmitted between Tx bursts, and no stale samples after them
 - LimePlugin: automatic Rx DC offset correction is on by default, port%i_rx_dc_tracking/dev%i_rx_dc_tracking option
 
 Release 0.2.0 ()

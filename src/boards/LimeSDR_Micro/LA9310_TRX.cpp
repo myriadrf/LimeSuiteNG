@@ -1689,9 +1689,19 @@ OpStatus LA9310_TRX::TxSetup()
         const size_t maxPacketsPerBuffer = txiqflood_mem.size() / (8 * packetSize);
         packetsPerBuffer = std::max<size_t>(8, std::min<size_t>(mConfig.extraConfig.tx.packetsInBatch, maxPacketsPerBuffer));
     }
-    mTxArgs.buffers = SubdivideBuffer(txiqflood_mem, packetsPerBuffer * packetSize, 32);
+    // one more packet than the batches use, for TxAppendBurstEnd()
+    mTxArgs.buffers = SubdivideBuffer(txiqflood_mem, (packetsPerBuffer + 1) * packetSize, 32);
     assert(mTxArgs.buffers.size());
-    const auto dmaBufferSize = mTxArgs.buffers.front().size();
+    const auto dmaBufferSize = packetsPerBuffer * packetSize;
+
+    mTxBurstEndZeros = 0;
+    if (!iqstreamer->IsTxIdleZero())
+    {
+        const auto oversampler = iqstreamer->GetOversampler(TRXDir::Tx, 0);
+        const uint32_t oversample = std::max<uint32_t>(1, oversampler ? oversampler->GetOversample() : 1);
+        constexpr uint32_t dacFifoSamples = 128;
+        mTxBurstEndZeros = (dacFifoSamples + oversample - 1) / oversample;
+    }
 
     {
         const char* useThread = std::getenv("LIME_TX_THREAD");
@@ -2081,8 +2091,11 @@ void LA9310_TRX::TransmitPacketsLoop()
         }
 
         // submit
+        if (startOfBurst)
+            TxClearBurstStart(dmaBuffers.at(stagingBufferIndex));
+        const uint32_t batchSize = endOfBurst ? TxAppendBurstEnd(dmaBuffers.at(stagingBufferIndex), dmaFilled) : dmaFilled;
         pcie->DMA_SyncForDevice(dmaBuffers.at(stagingBufferIndex));
-        PendingWrite wrInfo{ stagingBufferIndex, dmaBuffers.at(stagingBufferIndex).va<uint8_t>(), dmaFilled };
+        PendingWrite wrInfo{ stagingBufferIndex, dmaBuffers.at(stagingBufferIndex).va<uint8_t>(), batchSize };
 
         uint32_t flags = 0;
         if (startOfBurst)
@@ -2342,12 +2355,41 @@ OpStatus LA9310_TRX::TxDirectSubmitPending()
     return OpStatus::Success;
 }
 
+/// @brief Clears the first sample of a burst. The DAC outputs it from the moment the firmware queues the burst, which can be
+/// long before the burst starts: any other value is a carrier at the Tx LO, in TDD received as a DC offset.
+/// Newer firmware does it by itself.
+void LA9310_TRX::TxClearBurstStart(DMA_Buffer& buffer) const
+{
+    if (!iqstreamer->IsTxIdleZero())
+        std::memset(buffer.va<uint8_t>(), 0, sizeof(complex16_t));
+}
+
+/// @brief Appends zeros to the last batch of a burst. When the DAC stops, it holds a sample that is still in its FIFO, up
+/// to the FIFO's length before the burst's end. That is a carrier at the Tx LO, in TDD received as a DC offset. After
+/// zeros for the whole FIFO it holds zero. Newer firmware appends them by itself (mTxBurstEndZeros is 0).
+/// The firmware reads whole blocks of samples and transmits up to 63 samples past the end of the data (more go into its
+/// interpolation filters), so the rest of the last block is cleared, with any firmware.
+/// @param bytes the batch's size
+/// @return the batch's size with the appended zeros
+uint32_t LA9310_TRX::TxAppendBurstEnd(DMA_Buffer& buffer, uint32_t bytes) const
+{
+    constexpr uint32_t blockBytes = 512 * sizeof(complex16_t);
+    const uint32_t total = bytes + mTxBurstEndZeros * sizeof(complex16_t);
+    const uint32_t blocksEnd = (total + blockBytes - 1) / blockBytes * blockBytes;
+    assert(blocksEnd <= buffer.size());
+    std::memset(buffer.va<uint8_t>() + bytes, 0, blocksEnd - bytes);
+    return total;
+}
+
 /// @brief Closes the batch being filled, it then waits in its DMA buffer to be submitted. Called with mTxDirect.mutex held.
 void LA9310_TRX::TxDirectFinalize(bool endOfBurst)
 {
     TxDirect& d = mTxDirect;
     assert(d.fillBytes > 0);
     const size_t index = d.finalized % d.batches.size();
+    if (d.startOfBurst)
+        TxClearBurstStart(mTxArgs.buffers[index]);
+    const uint32_t size = endOfBurst ? TxAppendBurstEnd(mTxArgs.buffers[index], d.fillBytes) : d.fillBytes;
     pcie->DMA_SyncForDevice(mTxArgs.buffers[index]);
 
     uint32_t flags = IQSTREAM_IRQ; // completions wake the Wait() in TxDirectTemplate()
@@ -2357,7 +2399,7 @@ void LA9310_TRX::TxDirectFinalize(bool endOfBurst)
         flags |= IQSTREAM_TRX_END;
     if (d.hasTimestamp)
         flags |= IQSTREAM_HAS_TIMESTAMP;
-    d.batches[index] = TxDirect::Batch{ d.fillBytes, d.timestamp, flags };
+    d.batches[index] = TxDirect::Batch{ size, d.timestamp, flags };
     ++d.finalized;
 
     StreamStats& stats = mTx.stats;
