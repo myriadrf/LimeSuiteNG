@@ -85,7 +85,9 @@ void NCOPanel::CreatePresetRows(uint8_t count)
 
     presetGrid->Add(new wxStaticText(box, wxID_ANY, wxT("#")), 0, wxALIGN_CENTER_VERTICAL, 0);
     presetGrid->Add(new wxStaticText(box, wxID_ANY, wxT("Frequency (MHz)")), 0, wxALIGN_CENTER_VERTICAL, 0);
-    presetGrid->Add(new wxStaticText(box, wxID_ANY, wxT("Phase (deg)")), 0, wxALIGN_CENTER_VERTICAL, 0);
+    wxStaticText* lblPhase = new wxStaticText(box, wxID_ANY, wxT("Phase (deg)"));
+    lblPhase->Show(showPhase);
+    presetGrid->Add(lblPhase, 0, wxALIGN_CENTER_VERTICAL, 0);
 
     for (uint8_t i = 0; i < count; ++i)
     {
@@ -103,6 +105,7 @@ void NCOPanel::CreatePresetRows(uint8_t count)
             box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, 0, 360, 0, 1);
         phase->SetDigits(3);
         phase->Bind(wxEVT_SPINCTRLDOUBLE, &NCOPanel::OnPhaseChanged, this);
+        phase->Show(showPhase);
         presetGrid->Add(phase, 0, wxEXPAND, 0);
         phases.push_back(phase);
     }
@@ -126,7 +129,7 @@ void NCOPanel::UpdateGUI()
     {
         // The frequency range depends on the sample rate, so it is refreshed on every read back.
         const Range<double> range = device->GetFrequencyRange();
-        lblRange->SetLabel(wxString::Format(wxT("Frequency range: %.6f - %.6f MHz"), range.min / 1e6, range.max / 1e6));
+        lblRange->SetLabel(wxString::Format(wxT("Frequency range: %.6f to %.6f MHz"), range.min / 1e6, range.max / 1e6));
 
         chkEnable->Set3StateValue(ToCheckBoxState(device->IsEnabled()));
         const uint8_t selected = device->GetSelectedPreset();
@@ -166,7 +169,10 @@ void NCOPanel::OnSelectPreset(wxCommandEvent& event)
     if (!device || cmbPreset->GetSelection() < 0)
         return;
     if (device->SelectPreset(cmbPreset->GetSelection()) != OpStatus::Success)
+    {
         wxMessageBox(wxT("NCO preset selection failed."), _("Error"));
+        UpdateGUI();
+    }
 }
 
 void NCOPanel::OnFrequencyChanged(wxSpinDoubleEvent& event)
@@ -175,7 +181,10 @@ void NCOPanel::OnFrequencyChanged(wxSpinDoubleEvent& event)
     if (!device || row < 0)
         return;
     if (device->SetFrequency(row, frequencies[row]->GetValue() * 1e6) != OpStatus::Success)
+    {
         wxMessageBox(wxString::Format(wxT("NCO[%i] set frequency failed."), row), _("Error"));
+        UpdateGUI();
+    }
 }
 
 void NCOPanel::OnPhaseChanged(wxSpinDoubleEvent& event)
@@ -184,7 +193,10 @@ void NCOPanel::OnPhaseChanged(wxSpinDoubleEvent& event)
     if (!device || row < 0)
         return;
     if (device->SetPhaseOffset(row, phases[row]->GetValue()) != OpStatus::Success)
+    {
         wxMessageBox(wxString::Format(wxT("NCO[%i] set phase failed."), row), _("Error"));
+        UpdateGUI();
+    }
 }
 
 void NCOPanel::OnRefresh(wxCommandEvent& event)

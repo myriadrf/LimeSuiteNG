@@ -31,6 +31,8 @@ class NCOPanel : public wxPanel
 
     /// @param dev Not owned, must outlive the panel or be replaced by another Initialize() call.
     void Initialize(lime::INCO* dev);
+    /// @brief Shows the phase offset column (the default). For NCOs without phase offsets, has to be called before Initialize().
+    void ShowPhase(bool show) { showPhase = show; }
     /// @brief Reads all the values back from the device.
     void UpdateGUI();
 
@@ -52,6 +54,7 @@ class NCOPanel : public wxPanel
     std::vector<wxSpinCtrlDouble*> frequencies;
     std::vector<wxSpinCtrlDouble*> phases;
     lime::INCO* device;
+    bool showPhase{ true };
 };
 
 #endif

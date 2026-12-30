@@ -367,6 +367,8 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     auto la9310Node = std::make_shared<DeviceTreeNode>(iqstreamer.get(), "LA9310"s);
     la9310Node->children.push_back(
         std::make_shared<DeviceTreeNode>(iqstreamer->GetTxRFTiming().get(), IRFTiming::DeviceTreeClass, "Tx RF timing"s));
+    // the GUI gets the NCOs from the RF SoC's channels, which are not created yet
+    la9310Node->children.push_back(std::make_shared<DeviceTreeNode>(static_cast<SDRDevice*>(this), "VSPA_NCO"s, "VSPA NCO"s));
     desc.socTree->children.push_back(la9310Node);
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mLMSChips.at(0).get(), "LMS7002M"s));
     // The ADF4002 locks the VCTCXO to an external reference, the M4 writes it on its own SPI chip select
