@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "limesuiteng/OpStatus.h"
@@ -158,6 +159,14 @@ class LIME_API LA9310_IQStreamer
     static uint32_t GetRxDCTrackingWindow(double adcRate);
     std::shared_ptr<IQuadratureErrorCorrector> GetRxQEC(uint32_t channel);
     std::shared_ptr<IQuadratureErrorCorrector> GetTxQEC(uint32_t channel);
+    /// @brief Shifts the spectrum of a channel's stream (vspa_host_config_t::rx_nco_freq, tx_nco_freq), can be changed while
+    /// streaming.
+    /// @param channel e_rx_channel for Rx, e_tx_channel for Tx
+    /// @param freqWord The shift as a fraction of the converter (ADC/DAC) sample rate * 2^32, positive is up, 0 is off
+    /// @return NotSupported for older firmware, unless freqWord is 0
+    OpStatus SetNCOFrequencyWord(TRXDir dir, uint32_t channel, int32_t freqWord);
+    /// @return The channel's frequency word, nullopt for older firmware
+    std::optional<int32_t> GetNCOFrequencyWord(TRXDir dir, uint32_t channel) const;
     std::shared_ptr<IToneGenerator> GetTxToneGenerator(uint32_t pipeline);
     std::shared_ptr<IRFTiming> GetTxRFTiming();
 
@@ -215,6 +224,8 @@ class LIME_API LA9310_IQStreamer
     volatile vspa_qec_params* GetQECParams(TRXDir dir, uint32_t channel) const;
     /// @return the pipe's config in VSPA memory, nullptr if the firmware does not have it or no such pipe
     volatile vspa_pipe_config* GetPipeConfig(TRXDir dir, uint32_t pipe) const;
+    /// @return the channel's NCO frequency word in VSPA memory, nullptr if the firmware does not have it or no such channel
+    volatile int32_t* GetNCOWord(TRXDir dir, uint32_t channel) const;
 
     volatile vspa_regs* vspa_ccsr; ///< set only if VSPA firmware is loaded
     std::shared_ptr<IRFTiming> txRFTiming;
@@ -238,6 +249,7 @@ class LIME_API LA9310_IQStreamer
     bool rxDCTrackingSupported = false; ///< from the firmware's fw_info
     bool txIdleZero = false; ///< from the firmware's fw_info
     bool pipeConfigSupported = false; ///< host_config has the pipes' channel and sample format
+    bool ncoSupported = false; ///< host_config has the channels' NCO frequencies
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 
     /// @brief Host side 64 bit stream time from the 32 bit PHY timer

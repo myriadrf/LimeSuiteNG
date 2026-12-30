@@ -109,6 +109,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         rxPacked12 = info.rx_packed12;
         rxDCTrackingSupported = info.rx_dc_tracking;
         pipeConfigSupported = info.pipe_config;
+        ncoSupported = info.nco;
         txIdleZero = info.tx_idle_zero;
         txDDRMaxChannels = std::max<uint8_t>(1, info.tx_ddr_max_channels);
     }
@@ -158,6 +159,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     // optional, older firmware is given its values through mailbox commands
     host_config = reinterpret_cast<volatile vspa_host_config_t*>(fw->GetVSPAHIF(VSPA_MMAP_HOST_CONFIG));
     pipeConfigSupported = pipeConfigSupported && host_config;
+    ncoSupported = ncoSupported && host_config;
 }
 
 OpStatus LA9310_IQStreamer::PipelineEnable(uint32_t rxmask, uint32_t txmask, bool enable)
@@ -817,6 +819,34 @@ std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetRxQEC(uint32_t 
 std::shared_ptr<IQuadratureErrorCorrector> LA9310_IQStreamer::GetTxQEC(uint32_t channel)
 {
     return std::make_shared<VSPA_QEC>(GetQECParams(TRXDir::Tx, channel), TRXDir::Tx);
+}
+
+volatile int32_t* LA9310_IQStreamer::GetNCOWord(TRXDir dir, uint32_t channel) const
+{
+    if (!ncoSupported)
+        return nullptr;
+    if (dir == TRXDir::Tx)
+        return channel < std::min<uint32_t>(txChannelCount, VSPA_HOST_CONFIG_TX_CHANNELS) ? &host_config->tx_nco_freq[channel]
+                                                                                          : nullptr;
+    return channel < std::min<uint32_t>(rxChannelCount, VSPA_HOST_CONFIG_RX_CHANNELS) ? &host_config->rx_nco_freq[channel]
+                                                                                      : nullptr;
+}
+
+OpStatus LA9310_IQStreamer::SetNCOFrequencyWord(TRXDir dir, uint32_t channel, int32_t freqWord)
+{
+    volatile int32_t* const word = GetNCOWord(dir, channel);
+    if (!word)
+        return freqWord == 0 ? OpStatus::Success : OpStatus::NotSupported;
+    *word = freqWord;
+    return OpStatus::Success;
+}
+
+std::optional<int32_t> LA9310_IQStreamer::GetNCOFrequencyWord(TRXDir dir, uint32_t channel) const
+{
+    const volatile int32_t* const word = GetNCOWord(dir, channel);
+    if (!word)
+        return std::nullopt;
+    return *word;
 }
 
 class VSPA_Tone : public IToneGenerator

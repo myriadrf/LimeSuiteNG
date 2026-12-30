@@ -19,6 +19,7 @@
 #include "limesuiteng/ToString.h"
 
 #include "boards/LimeSDR_Micro/LimeSDR_Micro.h"
+#include "boards/LimeSDR_Micro/LimeSDR_Micro_NCO.h"
 #include "chips/LA9310/firmware/LA9310_FW_Impl.h"
 #include "chips/LA9310/firmware/m4_commands.h"
 #include "limesuiteng/embedded/lms7002m/lms7002m.h"
@@ -649,6 +650,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
         const bool skipTune = true;
         InitLMS7002M(*rfsoc, skipTune);
         ResetVSPACorrectors(iqstreamer.get());
+        ResetNCOs();
         mRxDCCalibrated.fill(false);
     }
 
@@ -673,7 +675,17 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
     double sampleRate = CalculateCommonSampleRate(cfg);
     if (sampleRate > 0)
     {
-        status = SetLA9310SamplingRate(fw, iqstreamer, sampleRate, cfg.channel[0].rx.oversample);
+        status = SetConverterSampleRate(sampleRate, cfg.channel[0].rx.oversample);
+        if (status != OpStatus::Success)
+            return status;
+    }
+    for (int c = 0; c < 2; ++c)
+    {
+        // only the enabled channels: both Tx channels have the same NCO
+        if (cfg.channel[c].rx.enabled)
+            status = SetNCOFrequency(0, TRXDir::Rx, c, 0, cfg.channel[c].rx.NCOoffset, 0);
+        if (status == OpStatus::Success && cfg.channel[c].tx.enabled)
+            status = SetNCOFrequency(0, TRXDir::Tx, c, 0, cfg.channel[c].tx.NCOoffset, 0);
         if (status != OpStatus::Success)
             return status;
     }
@@ -707,6 +719,7 @@ OpStatus LimeSDR_Micro::Init()
     const bool skipTune = true;
     OpStatus status = InitLMS7002M(*mLMSChips.at(0), skipTune);
     ResetVSPACorrectors(iqstreamer.get());
+    ResetNCOs();
     mRxDCCalibrated.fill(false);
     return status;
 }
@@ -716,37 +729,137 @@ OpStatus LimeSDR_Micro::Reset()
     return OpStatus::NotImplemented;
 }
 
+LimeSDR_Micro_NCO* LimeSDR_Micro::GetNCO(TRXDir trx, uint8_t channel)
+{
+    if (mRxNCOs.empty())
+    {
+        const auto makeNCO = [this](TRXDir dir, uint8_t apiChannel, uint32_t vspaChannel) {
+            LimeSDR_Micro_NCO::Access access;
+            access.read = [this, dir, vspaChannel]() -> std::optional<int32_t> {
+                return iqstreamer ? iqstreamer->GetNCOFrequencyWord(dir, vspaChannel) : std::nullopt;
+            };
+            access.write = [this, dir, vspaChannel](int32_t word) {
+                return iqstreamer ? iqstreamer->SetNCOFrequencyWord(dir, vspaChannel, word) : OpStatus::NotSupported;
+            };
+            access.converterRate = [this, dir, apiChannel, vspaChannel]() {
+                auto oversampler = iqstreamer ? iqstreamer->GetOversampler(dir, vspaChannel) : nullptr;
+                return GetSampleRate(0, dir, apiChannel) * (oversampler ? oversampler->GetOversample() : 1);
+            };
+            return std::make_unique<LimeSDR_Micro_NCO>(dir, std::move(access));
+        };
+        mTxNCOs.push_back(makeNCO(TRXDir::Tx, 0, VSPA_TX0));
+        mRxNCOs.resize(VSPA_RX1 + 1);
+        for (uint8_t ch = 0; ch < mRxNCOs.size(); ++ch)
+        {
+            const e_rx_channel vspaChannel = ApiToVSPARxChannel(ch);
+            mRxNCOs.at(vspaChannel) = makeNCO(TRXDir::Rx, ch, vspaChannel);
+        }
+    }
+    try
+    {
+        return trx == TRXDir::Tx ? mTxNCOs.at(ApiToVSPATxChannel(channel)).get() : mRxNCOs.at(ApiToVSPARxChannel(channel)).get();
+    } catch (const std::out_of_range&)
+    {
+        return nullptr;
+    }
+}
+
+void LimeSDR_Micro::ResetNCOs()
+{
+    GetNCO(TRXDir::Rx, 0); // creates them
+    for (auto& nco : mRxNCOs)
+        nco->Reset();
+    for (auto& nco : mTxNCOs)
+        nco->Reset();
+}
+
+OpStatus LimeSDR_Micro::SetConverterSampleRate(double sampleRate, uint32_t oversample)
+{
+    GetNCO(TRXDir::Rx, 0); // creates them
+    for (auto& nco : mRxNCOs)
+        nco->Load();
+    for (auto& nco : mTxNCOs)
+        nco->Load();
+    OpStatus status = SetLA9310SamplingRate(fw, iqstreamer, sampleRate, oversample);
+    if (status != OpStatus::Success)
+        return status;
+    for (auto& nco : mRxNCOs)
+        if (OpStatus ncoStatus = nco->OnConverterRateChanged(); ncoStatus != OpStatus::Success)
+            status = ncoStatus;
+    for (auto& nco : mTxNCOs)
+        if (OpStatus ncoStatus = nco->OnConverterRateChanged(); ncoStatus != OpStatus::Success)
+            status = ncoStatus;
+    return status;
+}
+
+// The LMS7002M digital NCOs are not in the data path, the VSPA has its own
 double LimeSDR_Micro::GetNCOFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t index, double& phaseOffset)
 {
-    // LMS7002M digital NCO is not usable
-    // TODO: implement NCO in VSPA
-    return 0;
+    phaseOffset = 0;
+    LimeSDR_Micro_NCO* nco = GetNCO(trx, channel);
+    return nco ? nco->GetFrequency(index) : 0;
 }
 
 OpStatus LimeSDR_Micro::SetNCOFrequency(
     uint8_t moduleIndex, TRXDir trx, uint8_t channel, uint8_t index, double frequency, double phaseOffset)
 {
-    return OpStatus::NotSupported;
+    LimeSDR_Micro_NCO* nco = GetNCO(trx, channel);
+    if (!nco)
+        return OpStatus::InvalidValue;
+    if (index >= nco->GetPresetCount())
+        return ReportError(OpStatus::OutOfRange, "%s NCO%i index invalid", ToString(trx).c_str(), index);
+    if (phaseOffset != -1.0 && phaseOffset != 0) // -1: leave as it is
+        return ReportError(OpStatus::NotSupported, "%s NCO phase offset is not supported", ToString(trx).c_str());
+
+    // As on the LMS7002M boards: a frequency is used right away, 0 turns the NCO off
+    OpStatus status = frequency == 0 ? nco->Enable(false) : OpStatus::Success;
+    if (status == OpStatus::Success)
+        status = nco->SetFrequency(index, frequency);
+    if (status == OpStatus::Success && frequency != 0)
+        status = nco->SelectPreset(index);
+    if (status == OpStatus::Success && frequency != 0)
+        status = nco->Enable(true);
+    if (status != OpStatus::Success)
+        return ReportError(status, "Failed to set %s NCO%i frequency %g Hz", ToString(trx).c_str(), index, frequency);
+    return OpStatus::Success;
 }
 
 int LimeSDR_Micro::GetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel)
 {
-    return 0;
+    LimeSDR_Micro_NCO* nco = GetNCO(trx, channel);
+    return nco ? nco->GetSelectedPreset() : 0;
 }
 
 OpStatus LimeSDR_Micro::SetNCOIndex(uint8_t moduleIndex, TRXDir trx, uint8_t channel, int16_t index, bool downconv)
 {
-    return OpStatus::NotSupported;
+    LimeSDR_Micro_NCO* nco = GetNCO(trx, channel);
+    if (!nco)
+        return OpStatus::InvalidValue;
+    if (index < 0)
+        return nco->Enable(false);
+    if (index >= nco->GetPresetCount())
+        return OpStatus::OutOfRange;
+
+    // downconv chooses the direction, whatever the sign of the frequency
+    const double magnitude = std::abs(nco->GetFrequency(index));
+    OpStatus status = nco->SetFrequency(index, downconv ? -magnitude : magnitude);
+    if (status == OpStatus::Success)
+        status = nco->SelectPreset(index);
+    if (status == OpStatus::Success)
+        status = nco->Enable(true);
+    return status;
 }
 
 double LimeSDR_Micro::GetNCOOffset(uint8_t moduleIndex, TRXDir trx, uint8_t channel)
 {
-    return 0;
+    LimeSDR_Micro_NCO* nco = GetNCO(trx, channel);
+    const double offset = nco && nco->IsEnabled() == TriState::Enabled ? nco->GetFrequency(nco->GetSelectedPreset()) : 0;
+    return GetFrequency(moduleIndex, trx, channel) - offset;
 }
 
 OpStatus LimeSDR_Micro::SetSampleRate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double sampleRate, uint8_t oversample)
 {
-    return SetLA9310SamplingRate(fw, iqstreamer, sampleRate, oversample);
+    return SetConverterSampleRate(sampleRate, oversample);
 }
 
 double LimeSDR_Micro::GetClockFreq(uint8_t clk_id, uint8_t channel)
@@ -933,7 +1046,7 @@ static constexpr LMS7002M_LPF::GroupDelayModel lpfDelayModel{
     .txHighBand = 230e-3,
 };
 
-/// @brief An LMS7002M channel, with the VSPA IQ imbalance corrector and oversampler instead of the LMS7002M ones, and
+/// @brief An LMS7002M channel, with the VSPA IQ imbalance corrector, oversampler and NCO instead of the LMS7002M ones, and
 /// the LMS7002M filter with the board's group delay model
 class LimeSDR_Micro_RFChannel : public IRFChannel
 {
@@ -941,11 +1054,13 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
     LimeSDR_Micro_RFChannel(LMS7002M* chip,
         IRFChannel* lms,
         LimeSDR_Micro_QEC::Resolver resolveQEC,
-        LimeSDR_Micro_Oversampler::Resolver resolveOversampler)
+        LimeSDR_Micro_Oversampler::Resolver resolveOversampler,
+        LimeSDR_Micro_NCO* nco)
         : lms(lms)
         , lpf(chip, lms->GetDirection(), lms->GetIndex(), lpfDelayModel)
         , qec(std::move(resolveQEC))
         , oversampler(std::move(resolveOversampler))
+        , nco(nco)
     {
     }
 
@@ -954,7 +1069,7 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
     TriState IsEnabled() override { return lms->IsEnabled(); }
     IRFPath* GetRFPath() override { return lms->GetRFPath(); }
     ILPF* GetLPF() override { return &lpf; }
-    INCO* GetNCO() override { return lms->GetNCO(); }
+    INCO* GetNCO() override { return nco && nco->IsAvailable() ? nco : nullptr; }
     uint8_t GetGFIRCount() const override { return lms->GetGFIRCount(); }
     IGFIR* GetGFIR(uint8_t index) override { return lms->GetGFIR(index); }
     uint8_t GetGainStageCount() const override { return lms->GetGainStageCount(); }
@@ -970,6 +1085,7 @@ class LimeSDR_Micro_RFChannel : public IRFChannel
     LMS7002M_LPF lpf;
     LimeSDR_Micro_QEC qec;
     LimeSDR_Micro_Oversampler oversampler;
+    LimeSDR_Micro_NCO* const nco;
 };
 
 /// @brief The LMS7002M as the board's RF SoC, see LimeSDR_Micro::GetRFSOC()
@@ -978,7 +1094,8 @@ class LimeSDR_Micro_RFSOC : public IRFSOC
   public:
     LimeSDR_Micro_RFSOC(LMS7002M* lms,
         std::function<LimeSDR_Micro_QEC::Resolver(TRXDir, uint8_t)> qecResolver,
-        std::function<LimeSDR_Micro_Oversampler::Resolver(TRXDir, uint8_t)> oversamplerResolver)
+        std::function<LimeSDR_Micro_Oversampler::Resolver(TRXDir, uint8_t)> oversamplerResolver,
+        std::function<LimeSDR_Micro_NCO*(TRXDir, uint8_t)> getNCO)
         : lms(lms)
     {
         for (TRXDir dir : { TRXDir::Rx, TRXDir::Tx })
@@ -986,7 +1103,7 @@ class LimeSDR_Micro_RFSOC : public IRFSOC
             auto& list = channels[dir == TRXDir::Tx ? 1 : 0];
             for (uint8_t ch = 0; ch < lms->GetChannelCount(dir); ++ch)
                 list.push_back(std::make_unique<LimeSDR_Micro_RFChannel>(
-                    lms, lms->GetChannel(dir, ch), qecResolver(dir, ch), oversamplerResolver(dir, ch)));
+                    lms, lms->GetChannel(dir, ch), qecResolver(dir, ch), oversamplerResolver(dir, ch), getNCO(dir, ch)));
         }
     }
 
@@ -1036,7 +1153,8 @@ IRFSOC* LimeSDR_Micro::GetRFSOC(uint8_t moduleIndex)
                         return nullptr;
                     }
                 };
-            });
+            },
+            [this](TRXDir dir, uint8_t channel) { return GetNCO(dir, channel); });
     }
     return mRFSOC.get();
 }

@@ -37,6 +37,7 @@ class LA9310_I2C;
 class LA9310_FW_Impl;
 class GPS;
 class PPSDO;
+class LimeSDR_Micro_NCO;
 class LimeSDR_Micro_RFSOC;
 
 class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
@@ -234,6 +235,13 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     std::shared_ptr<GPS> gps;
     std::shared_ptr<PPSDO> ppsdo;
     std::shared_ptr<ITrimDAC> mTrimDAC;
+    /// @return The VSPA NCO of an API channel, nullptr for an invalid channel. Both Tx channels share the only VSPA one.
+    LimeSDR_Micro_NCO* GetNCO(TRXDir trx, uint8_t channel);
+    void ResetNCOs();
+    /// @brief SetLA9310SamplingRate() that keeps the NCO frequencies
+    OpStatus SetConverterSampleRate(double sampleRate, uint32_t oversample);
+    std::vector<std::unique_ptr<LimeSDR_Micro_NCO>> mRxNCOs; ///< by e_rx_channel
+    std::vector<std::unique_ptr<LimeSDR_Micro_NCO>> mTxNCOs; ///< by e_tx_channel
     std::unique_ptr<LimeSDR_Micro_RFSOC> mRFSOC; ///< created on first GetRFSOC()
 
     bool mConfigInProgress;

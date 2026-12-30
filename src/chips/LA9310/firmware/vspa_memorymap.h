@@ -126,6 +126,8 @@ typedef struct vspa_pipe_config {
 
 // Written by the host, VSPA_MMAP_HOST_CONFIG
 #define VSPA_HOST_CONFIG_RX_PIPES 2 // the most any build has
+#define VSPA_HOST_CONFIG_RX_CHANNELS 4
+#define VSPA_HOST_CONFIG_TX_CHANNELS 1
 typedef struct vspa_host_config {
     // LA9310 address of the host's proxy_data_t buffer, where the firmware posts its counters. 0 (default) = none, nothing
     // is posted.
@@ -133,15 +135,28 @@ typedef struct vspa_host_config {
     // The rest requires fw_config_t::pipe_config
     vspa_pipe_config_t tx_pipe;
     vspa_pipe_config_t rx_pipe[VSPA_HOST_CONFIG_RX_PIPES]; // by default pipe N streams VSPA_RX0 + N
+    // The rest requires fw_config_t::nco
+    // Frequency shift of a channel's samples (indexed by e_rx_channel for Rx, Tx channel for Tx), done by the VSPA at the
+    // converter rate: Rx before the decimation, Tx after the interpolation. Fraction of the ADC/DAC sample rate * 2^32,
+    // positive shifts the spectrum up, 0 (default) turns the NCO off. Applied to stream data only, not to the Rx DFT and the
+    // Tx tone. May be written while streaming, takes effect on the next converter buffer.
+    // The mixer's phase is the frequency times the sample's time since the stream origin, so it is continuous over gaps and
+    // restarts, and returns to the same value when a frequency is set again, but jumps when the frequency changes.
+    int32_t rx_nco_freq[VSPA_HOST_CONFIG_RX_CHANNELS];
+    int32_t tx_nco_freq[VSPA_HOST_CONFIG_TX_CHANNELS];
 } vspa_host_config_t;
 #ifdef __cplusplus
-static_assert(sizeof(vspa_host_config_t) == 16, "the layout is shared with the firmware");
+static_assert(sizeof(vspa_host_config_t) == 36, "the layout is shared with the firmware");
 #endif
 
 // Firmware build configuration (VSPA_MMAP_FW_INFO), read only
 typedef struct fw_config {
     uint32_t rx_pipe_count : 4;
-    uint32_t tx_pipe_count : 3;
+    uint32_t tx_pipe_count : 2;
+    // vspa_host_config_t has the channels' NCO frequencies. 0 in older firmware, where this was the top bit of
+    // tx_pipe_count. An older host then reads more Tx pipes, which is harmless: it uses only the first. (Not taken from
+    // tx_channel_count: it writes the QEC parameters of as many channels.)
+    uint32_t nco : 1;
     // The DAC outputs zeros between Tx bursts: the firmware clears a burst's first sample and transmits zeros after its
     // last. The host has to clear the rest of the last 512-sample block of a burst, which is read whole. 0 in older
     // firmware, where this was the top bit of tx_pipe_count.
