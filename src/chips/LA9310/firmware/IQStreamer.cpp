@@ -839,14 +839,16 @@ class VSPA_Tone : public IToneGenerator
 
     virtual OpStatus Enabled(bool enabled)
     {
-        uint64_t value = 0;
+        if (enabled || !state)
+            return SendEnable(enabled);
 
-        uint32_t hiword = MBOX_OPC_SINGLE_TONE_TX << 24;
-        uint32_t loword = 0;
-        loword |= enabled ? (1 << 16) : 0;
-
-        value = (uint64_t(hiword) << 32) | loword;
-        OpStatus status = mailbox->Message(vspa_cpu_id, vspa_mbox_id, value);
+        // The DAC keeps outputting its last sample when it stops. Stopped in the middle of the tone that is a strong
+        // carrier at the Tx LO, so let the buffers already generated play out and stop after samples of zero.
+        const float amplitude = state->amplitude;
+        state->amplitude = 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const OpStatus status = SendEnable(false);
+        state->amplitude = amplitude;
         return status;
     }
 
@@ -872,6 +874,13 @@ class VSPA_Tone : public IToneGenerator
     }
 
   private:
+    OpStatus SendEnable(bool enabled)
+    {
+        const uint32_t hiword = MBOX_OPC_SINGLE_TONE_TX << 24;
+        const uint32_t loword = enabled ? (1 << 16) : 0;
+        return mailbox->Message(vspa_cpu_id, vspa_mbox_id, (uint64_t(hiword) << 32) | loword);
+    }
+
     std::shared_ptr<VSPA_mailbox> mailbox;
     volatile tone_state_t* state;
     const lime::TRXDir dir;

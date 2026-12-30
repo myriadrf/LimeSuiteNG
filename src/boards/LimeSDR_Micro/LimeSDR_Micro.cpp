@@ -649,6 +649,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
         const bool skipTune = true;
         InitLMS7002M(*rfsoc, skipTune);
         ResetVSPACorrectors(iqstreamer.get());
+        mRxDCCalibrated.fill(false);
     }
 
     status = LMS7002LOConfigure(*rfsoc, cfg);
@@ -677,18 +678,21 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
             return status;
     }
 
-    if ((cfg.channel[0].rx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].rx.enabled)
+    const bool rxCalibrated = (cfg.channel[0].rx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].rx.enabled;
+    const bool txCalibrated = (cfg.channel[0].tx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].tx.enabled;
+    if (rxCalibrated)
     {
         status = CalibrateRx(0);
         if (status != OpStatus::Success && status != OpStatus::NotImplemented)
             return status;
     }
-    if ((cfg.channel[0].tx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].tx.enabled)
+    if (txCalibrated)
     {
         status = CalibrateTx();
-        if (status != OpStatus::Success)
-            return status;
     }
+    // Also if the Tx calibration failed, the Rx has been calibrated
+    if (rxCalibrated || (txCalibrated && mRxDCCalibrated[0]))
+        CalibrateRxDCWithTx(0);
     return status;
 }
 
@@ -703,6 +707,7 @@ OpStatus LimeSDR_Micro::Init()
     const bool skipTune = true;
     OpStatus status = InitLMS7002M(*mLMSChips.at(0), skipTune);
     ResetVSPACorrectors(iqstreamer.get());
+    mRxDCCalibrated.fill(false);
     return status;
 }
 
@@ -804,6 +809,8 @@ OpStatus LimeSDR_Micro::SetDCOffset(uint8_t moduleIndex, TRXDir trx, uint8_t cha
         complex16_t(static_cast<int16_t>(std::lround(offset.real())), static_cast<int16_t>(std::lround(offset.imag()))));
     if (status != OpStatus::Success)
         return status;
+    if (trx == TRXDir::Rx)
+        mRxDCCalibrated.at(channel) = false;
     return dc.Enabled(true);
 }
 
@@ -1069,7 +1076,11 @@ OpStatus LimeSDR_Micro::WriteRegister(uint8_t moduleIndex, unsigned int address,
 OpStatus LimeSDR_Micro::Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth)
 {
     mLMSChips.at(0)->SetActiveChannel(static_cast<LMS7002M::Channel>((channel % 2) + 1));
-    return trx == TRXDir::Rx ? CalibrateRx(channel) : CalibrateTx();
+    const OpStatus status = trx == TRXDir::Rx ? CalibrateRx(channel) : CalibrateTx();
+    // The Tx calibration changes the leakage that the Rx DC was calibrated with
+    if ((trx == TRXDir::Rx && status == OpStatus::Success) || (trx == TRXDir::Tx && mRxDCCalibrated.at(channel)))
+        CalibrateRxDCWithTx(channel);
+    return status;
 }
 
 OpStatus LimeSDR_Micro::ConfigureGFIR(

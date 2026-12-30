@@ -592,16 +592,17 @@ static bool dc_solve_zero(lms7002m_context* rfsoc,
 // Trims the DC that the analog corrector's step leaves with the VSPA's digital DC correction.
 static constexpr bool rxDigitalDCTrim = false;
 
-static void limesdrmicro_calibrate_rx_dc(CalibrationContext* ctx, uint8_t channel)
+/// @brief Solves the Rx analog DC corrector with the chip as it is configured: the LOs, the gains and the transmitter.
+static void limesdrmicro_solve_rx_dc(CalibrationContext* ctx, uint8_t channel)
 {
     lms7002m_context* rfsoc = ctx->rfsoc;
     LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, ">%s", __func__);
 
-    spi_batch_t batch;
-    spi_batch_init(&batch);
-    spi_batch_modify_csr(&batch, LMS7002M_EN_G_TRF, 0); // disable transmitter
-    spi_batch_modify_csr(&batch, LMS7002M_DCMODE, 1); // Rx DC correctors selection
-    lms7002m_spi_batch_flush(&batch, rfsoc);
+    lms7002m_spi_modify_csr(rfsoc, LMS7002M_DCMODE, 1); // Rx DC correctors selection
+
+    // The automatic correction would follow the DC while it is being measured
+    const uint32_t trackingWindow = ctx->vspa->GetRxDCTracking(ctx->vspa_rx);
+    ctx->vspa->SetRxDCTracking(ctx->vspa_rx, 0);
 
     // The digital correction is applied before the DFT measures: a previous calibration's trim would bias the analog one
     std::shared_ptr<IDCCorrector> digitalDC = ctx->vspa->GetRxDCCorrector(ctx->vspa_rx);
@@ -670,7 +671,16 @@ static void limesdrmicro_calibrate_rx_dc(CalibrationContext* ctx, uint8_t channe
         }
     }
 
-    lms7002m_spi_modify_csr(rfsoc, LMS7002M_EN_G_TRF, 1);
+    if (trackingWindow != 0)
+        ctx->vspa->SetRxDCTracking(ctx->vspa_rx, trackingWindow);
+}
+
+/// @brief Rx DC calibration for the other calibration steps, with the transmitter off.
+static void limesdrmicro_calibrate_rx_dc(CalibrationContext* ctx, uint8_t channel)
+{
+    lms7002m_spi_modify_csr(ctx->rfsoc, LMS7002M_EN_G_TRF, 0);
+    limesdrmicro_solve_rx_dc(ctx, channel);
+    lms7002m_spi_modify_csr(ctx->rfsoc, LMS7002M_EN_G_TRF, 1);
 }
 
 static OpStatus lms7002m_calibrate_rx_setup(CalibrationContext* ctx, uint32_t calibrationRF)
@@ -1151,6 +1161,33 @@ RxCalibrationEndStage: {
         lms7002m_spi_modify_csr(rfsoc, LMS7002M_PD_DCDAC_RXB, 0);
     LMS7002M_LOG(rfsoc, lime_LogLevel_Verbose, "%s", "Rx calibration finished");
     return ResultToStatus(lime_Result_Success);
+}
+
+void LimeSDR_Micro::CalibrateRxDCWithTx(uint8_t channel)
+{
+    CalibrationContext context{};
+    context.vspa = iqstreamer.get();
+    context.adc_rate = GetSampleRate(0, TRXDir::Rx, 0, nullptr);
+    context.dac_rate = context.adc_rate;
+    context.rfsoc = mLMSChips[0]->mC_impl;
+    context.vspa_rx = ApiToVSPARxChannel(channel);
+    context.vspa_tx = ApiToVSPATxChannel(channel);
+    lms7002m_context* rfsoc = context.rfsoc;
+
+    // An idle DAC holds the last sample it transmitted. Play zeros, so that only the leakage of the idle transmitter is
+    // measured. Stopping the generator also gives the restored LOs and gains time to settle.
+    if (auto tone_generator = context.vspa->GetTxToneGenerator(0))
+    {
+        tone_generator->SetAmplitude(0);
+        tone_generator->Enabled(true);
+        tone_generator->Enabled(false);
+    }
+
+    const uint16_t x0020val = lms7002m_spi_read(rfsoc, 0x0020);
+    lms7002m_spi_modify_csr(rfsoc, LMS7002M_MAC, channel == 0 ? 1 : 2);
+    limesdrmicro_solve_rx_dc(&context, channel);
+    lms7002m_spi_write(rfsoc, 0x0020, x0020val);
+    mRxDCCalibrated.at(channel) = true;
 }
 
 static OpStatus SetupInternalLoopbackForTx(lms7002m_context* rfsoc)
@@ -1636,6 +1673,9 @@ OpStatus LimeSDR_Micro::CalibrateTx()
         lms7002m_spi_read_csr(rfsoc, LMS7002M_CG_IAMP_TBB));
 
     lms7002m_save_chip_state(rfsoc, false);
+    // The chip state does not include the DC correctors' values, and the Rx one is recalibrated for the loopback
+    LMS7002M_DC rxDC(rfsoc, TRXDir::Rx, channel);
+    const complex16_t rxDCOffset = rxDC.GetDCOffset();
     OpStatus status = lms7002m_calibrate_tx_setup(&context, calibrationRF);
     if (status != OpStatus::Success)
         goto TxCalibrationEnd; //go to ending stage to restore registers
@@ -1651,9 +1691,12 @@ OpStatus LimeSDR_Micro::CalibrateTx()
     status = la9310_calibrate_iq_imbalance(&context, true, calibrationRF);
 TxCalibrationEnd: {
     lms7002m_save_chip_state(rfsoc, true);
+    rxDC.SetDCOffset(rxDCOffset);
     lms7002m_spi_write(rfsoc, 0x0020, x0020val);
     if (status != OpStatus::Success)
     {
+        if (auto tone_generator = context.vspa->GetTxToneGenerator(0))
+            tone_generator->Enabled(false); // the failed step may have left it running
         LMS7002M_LOG(rfsoc, lime_LogLevel_Debug, "%s", "Tx calibration failed");
         return status;
     }

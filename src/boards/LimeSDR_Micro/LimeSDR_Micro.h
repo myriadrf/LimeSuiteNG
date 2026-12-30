@@ -190,6 +190,11 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     OpStatus RFTest(OEMTestReporter& reporter, TestData& results);
     OpStatus CalibrateRx(uint8_t channel);
     OpStatus CalibrateTx();
+    /// @brief Calibrates the Rx analog DC with the LOs, gains and the transmitter as configured. With Rx and Tx on the same
+    /// frequency (TDD) the Tx LO leakage is received as DC, which CalibrateRx() does not see: it turns the transmitter off
+    /// and tunes its LO away. Has to follow both CalibrateRx() and CalibrateTx(), the Tx DC correction changes the leakage.
+    void CalibrateRxDCWithTx(uint8_t channel);
+    std::array<bool, 2> mRxDCCalibrated{}; ///< The Rx DC codes are from CalibrateRxDCWithTx()
     // SDRDescriptor mDeviceDescriptor;
     // LogCallbackType mCallback_logMessage;
 
