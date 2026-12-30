@@ -20,6 +20,8 @@
 struct vspa_regs;
 struct vspa_qec_params;
 struct vspa_channel_config;
+struct vspa_host_config;
+struct vspa_pipe_config;
 
 namespace lime {
 
@@ -80,6 +82,7 @@ class LIME_API LA9310_IQStreamer
     OpStatus PipelineEnable(uint32_t rxmask, uint32_t txmask, bool enable);
 
     /// @param channel VSPA channel, e_rx_channel for Rx, e_tx_channel for Tx. The pipe must not be streaming.
+    /// The channel and the sample format apply from the next PipelineEnable(true) of the pipe on.
     OpStatus SetPipelineChannel(TRXDir dir, uint32_t pipe, uint32_t channel);
     OpStatus SetPipelineSampleFormat(TRXDir dir, uint32_t pipe, DataFormat format);
 
@@ -207,6 +210,8 @@ class LIME_API LA9310_IQStreamer
   private:
     /// @return the channel's QEC parameters in VSPA memory, nullptr if the firmware does not have them or no such channel
     volatile vspa_qec_params* GetQECParams(TRXDir dir, uint32_t channel) const;
+    /// @return the pipe's config in VSPA memory, nullptr if the firmware does not have it or no such pipe
+    volatile vspa_pipe_config* GetPipeConfig(TRXDir dir, uint32_t pipe) const;
 
     volatile vspa_regs* vspa_ccsr; ///< set only if VSPA firmware is loaded
     std::shared_ptr<IRFTiming> txRFTiming;
@@ -217,7 +222,7 @@ class LIME_API LA9310_IQStreamer
     complex32f_t dftResult; ///< CalcFFT()'s result
     volatile vspa_channel_config* tx_channel_configs;
     const volatile uint32_t* stream_origin; ///< VSPA_MMAP_STREAM_ORIGIN, nullptr for older firmware
-    volatile uint32_t* proxy_address; ///< VSPA_MMAP_PROXY_ADDRESS, nullptr for older firmware
+    volatile vspa_host_config* host_config; ///< VSPA_MMAP_HOST_CONFIG, nullptr for older firmware
     uint8_t rxPipeCount; ///< from the firmware's fw_info
     uint8_t txPipeCount;
     uint8_t rxChannelCount; ///< from the firmware's fw_info
@@ -228,6 +233,7 @@ class LIME_API LA9310_IQStreamer
     bool halfDuplexSupported; ///< from the firmware's fw_info
     bool rxPacked12 = false; ///< from the firmware's fw_info
     bool rxDCTrackingSupported = false; ///< from the firmware's fw_info
+    bool pipeConfigSupported = false; ///< host_config has the pipes' channel and sample format
     uint8_t txDDRMaxChannels; ///< from the firmware's fw_info
 
     /// @brief Host side 64 bit stream time from the 32 bit PHY timer

@@ -37,7 +37,7 @@ typedef enum {
     VSPA_MMAP_PHYTIME_SCHED,
     VSPA_PIPE_RX_DMA_ARRAY,
     VSPA_PIPE_TX_DMA_ARRAY,
-    VSPA_PIPE_RX_AXIQ_CONFIG_ARRAY, // unused, VSPA configures the AXIQ on channel select
+    VSPA_PIPE_RX_AXIQ_CONFIG_ARRAY, // unused, VSPA configures the AXIQ of the pipe's channel
     VSPA_PIPE_TX_AXIQ_CONFIG_ARRAY, // unused
     VSPA_CHANNEL_TX_QEC_ARRAY,
     VSPA_CHANNEL_RX_QEC_ARRAY,
@@ -47,9 +47,8 @@ typedef enum {
     // uint32_t, read only: the PHY timer value at stream timestamp 0 of the current or last stream. Set by
     // MBOX_OPC_STREAM_START before it replies, the host reads it after the reply. Absent in older firmware.
     VSPA_MMAP_STREAM_ORIGIN,
-    // uint32_t, written by the host: LA9310 address of the host's proxy_data_t buffer, where the firmware posts its counters.
-    // 0 (default) = none, nothing is posted. Older firmware is given it with MBOX_OPC_PROXY_OFFSET.
-    VSPA_MMAP_PROXY_ADDRESS,
+    // vspa_host_config_t, written by the host. Older firmware is given its values with mailbox commands instead.
+    VSPA_MMAP_HOST_CONFIG,
 } e_vspa_feature;
 
 typedef struct {
@@ -118,6 +117,27 @@ typedef struct vspa_channel_config {
 static_assert(sizeof(vspa_channel_config_t) == 4, "host indexes the VSPA array with the same stride");
 #endif
 
+// What a pipe streams. Read when the pipe is primed (HTV_SIGNAL_RX/TXLANEn_PRIME), so changes apply from the next prime on,
+// and must be made while the pipe is stopped. The firmware does not check the values. The host writes it as a whole word.
+typedef struct vspa_pipe_config {
+    uint16_t channel; // e_rx_channel for Rx, Tx channel for Tx, below fw_config_t::rx/tx_channel_count
+    uint16_t sample_format; // iq_sample_format_e, of the host's samples
+} vspa_pipe_config_t;
+
+// Written by the host, VSPA_MMAP_HOST_CONFIG
+#define VSPA_HOST_CONFIG_RX_PIPES 2 // the most any build has
+typedef struct vspa_host_config {
+    // LA9310 address of the host's proxy_data_t buffer, where the firmware posts its counters. 0 (default) = none, nothing
+    // is posted.
+    uint32_t proxy_address;
+    // The rest requires fw_config_t::pipe_config
+    vspa_pipe_config_t tx_pipe;
+    vspa_pipe_config_t rx_pipe[VSPA_HOST_CONFIG_RX_PIPES]; // by default pipe N streams VSPA_RX0 + N
+} vspa_host_config_t;
+#ifdef __cplusplus
+static_assert(sizeof(vspa_host_config_t) == 16, "the layout is shared with the firmware");
+#endif
+
 // Firmware build configuration (VSPA_MMAP_FW_INFO), read only
 typedef struct fw_config {
     uint32_t rx_pipe_count : 4;
@@ -134,6 +154,8 @@ typedef struct fw_config {
     // 192 samples' 12 bits). Rx only, Tx streaming unsupported.
     uint32_t rx_packed12 : 1;
     uint32_t rx_dc_tracking : 1; // supports vspa_qec_params_t::dc_tracking_log2, 0 in older firmware
+    // vspa_host_config_t has the pipes' channel and sample format, 0 in older firmware, which has commands to set them
+    uint32_t pipe_config : 1;
 } fw_config_t;
 
 #endif

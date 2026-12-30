@@ -74,7 +74,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , rx_channel_configs(nullptr)
     , tx_channel_configs(nullptr)
     , stream_origin(nullptr)
-    , proxy_address(nullptr)
+    , host_config(nullptr)
     , rxPipeCount(0)
     , txPipeCount(0)
     , rxChannelCount(0)
@@ -108,6 +108,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
         halfDuplexSupported = info.half_duplex;
         rxPacked12 = info.rx_packed12;
         rxDCTrackingSupported = info.rx_dc_tracking;
+        pipeConfigSupported = info.pipe_config;
         txDDRMaxChannels = std::max<uint8_t>(1, info.tx_ddr_max_channels);
     }
 
@@ -153,8 +154,9 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     }
     // optional, older firmware does not expose its stream origin
     stream_origin = reinterpret_cast<const volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_STREAM_ORIGIN));
-    // optional, older firmware is given the address through a mailbox command
-    proxy_address = reinterpret_cast<volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_PROXY_ADDRESS));
+    // optional, older firmware is given its values through mailbox commands
+    host_config = reinterpret_cast<volatile vspa_host_config_t*>(fw->GetVSPAHIF(VSPA_MMAP_HOST_CONFIG));
+    pipeConfigSupported = pipeConfigSupported && host_config;
 }
 
 OpStatus LA9310_IQStreamer::PipelineEnable(uint32_t rxmask, uint32_t txmask, bool enable)
@@ -192,24 +194,54 @@ void LA9310_IQStreamer::HostToVCPU_Flag(uint32_t mask)
     vspa_ccsr->host_vcpu_flags0 = mask; // bit writes to flags get OR'ed, can be cleared only by VCPU
 }
 
-/// @brief Selects the VSPA channel streamed on the pipe. VSPA configures the channel's AXIQ FIFO and DMA by itself.
-/// The pipe must not be streaming.
-OpStatus LA9310_IQStreamer::SetPipelineChannel(lime::TRXDir dir, uint32_t pipe, uint32_t channel)
+volatile vspa_pipe_config_t* LA9310_IQStreamer::GetPipeConfig(TRXDir dir, uint32_t pipe) const
 {
-    const uint32_t loword = (pipe & 0xFF) | ((channel & 0xFF) << 8);
+    if (!pipeConfigSupported)
+        return nullptr;
     if (dir == TRXDir::Tx)
-    {
-        // older firmware without channel counts in fw_info streams VSPA_TX0 only, and has no Tx channel select
-        if (txChannelCount == 0)
-            return channel == VSPA_TX0 ? OpStatus::Success : OpStatus::NotSupported;
-        if (pipe >= txPipeCount || channel >= txChannelCount)
-            return OpStatus::InvalidValue;
-        return VSPACommand(vspa_mailbox.get(), MBOX_OPC_TX_CHAN_SELECT, loword);
-    }
-
-    return VSPACommand(vspa_mailbox.get(), MBOX_OPC_RX_CHAN_SELECT, loword);
+        return pipe < std::min<uint32_t>(txPipeCount, 1) ? &host_config->tx_pipe : nullptr;
+    return pipe < std::min<uint32_t>(rxPipeCount, VSPA_HOST_CONFIG_RX_PIPES) ? &host_config->rx_pipe[pipe] : nullptr;
 }
 
+// VSPA DMEM is accessed in 32-bit words, the config is read and written as a whole one
+template<class T> static void UpdatePipeConfig(volatile vspa_pipe_config_t* dest, T&& change)
+{
+    static_assert(sizeof(vspa_pipe_config_t) == sizeof(uint32_t));
+    volatile uint32_t* const ptr = reinterpret_cast<volatile uint32_t*>(dest);
+    uint32_t word = *ptr;
+    vspa_pipe_config_t value;
+    std::memcpy(&value, &word, sizeof(value));
+    change(value);
+    std::memcpy(&word, &value, sizeof(word));
+    *ptr = word;
+    (void)*ptr; // read back: the write has reached the VSPA before the pipe is primed through another register
+}
+
+/// @brief Selects the VSPA channel streamed on the pipe. VSPA configures the channel's AXIQ FIFO and DMA by itself.
+/// The pipe must not be streaming, and has to be primed (PipelineEnable()) after.
+OpStatus LA9310_IQStreamer::SetPipelineChannel(lime::TRXDir dir, uint32_t pipe, uint32_t channel)
+{
+    // older firmware without channel counts in fw_info streams VSPA_TX0 only, and has no Tx channel select
+    if (dir == TRXDir::Tx && txChannelCount == 0)
+        return channel == VSPA_TX0 ? OpStatus::Success : OpStatus::NotSupported;
+    if (dir == TRXDir::Tx && (pipe >= txPipeCount || channel >= txChannelCount))
+        return OpStatus::InvalidValue;
+
+    if (pipeConfigSupported)
+    {
+        // the firmware does not check the values
+        volatile vspa_pipe_config_t* config = GetPipeConfig(dir, pipe);
+        if (!config || channel >= (dir == TRXDir::Tx ? txChannelCount : rxChannelCount))
+            return OpStatus::InvalidValue;
+        UpdatePipeConfig(config, [channel](vspa_pipe_config_t& value) { value.channel = channel; });
+        return OpStatus::Success;
+    }
+
+    const uint32_t loword = (pipe & 0xFF) | ((channel & 0xFF) << 8);
+    return VSPACommand(vspa_mailbox.get(), dir == TRXDir::Tx ? MBOX_OPC_TX_CHAN_SELECT : MBOX_OPC_RX_CHAN_SELECT, loword);
+}
+
+/// @brief Sets the format of the pipe's samples in host memory. The pipe must not be streaming, and has to be primed after.
 OpStatus LA9310_IQStreamer::SetPipelineSampleFormat(lime::TRXDir dir, uint32_t pipe, DataFormat format)
 {
     iq_sample_format_e vspa_format;
@@ -223,6 +255,15 @@ OpStatus LA9310_IQStreamer::SetPipelineSampleFormat(lime::TRXDir dir, uint32_t p
         break;
     default:
         return OpStatus::NotSupported;
+    }
+
+    if (pipeConfigSupported)
+    {
+        volatile vspa_pipe_config_t* config = GetPipeConfig(dir, pipe);
+        if (!config)
+            return OpStatus::InvalidValue;
+        UpdatePipeConfig(config, [vspa_format](vspa_pipe_config_t& value) { value.sample_format = vspa_format; });
+        return OpStatus::Success;
     }
 
     uint32_t hiword = MBOX_OPC_SET_SAMPLE_FORMAT << 24;
@@ -1015,17 +1056,17 @@ const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
 
 void LA9310_IQStreamer::ClearProxyDataBuffer()
 {
-    if (!proxy_address)
+    if (!host_config)
         return;
-    *proxy_address = 0;
-    (void)*proxy_address; // read back: the write has reached the VSPA before the buffer is freed
+    host_config->proxy_address = 0;
+    (void)host_config->proxy_address; // read back: the write has reached the VSPA before the buffer is freed
 }
 
 OpStatus LA9310_IQStreamer::SetProxyDataBuffer(DMA_Buffer buffer)
 {
-    if (proxy_address)
+    if (host_config)
     {
-        *proxy_address = buffer.endpoint_pa();
+        host_config->proxy_address = buffer.endpoint_pa();
         return OpStatus::Success;
     }
 

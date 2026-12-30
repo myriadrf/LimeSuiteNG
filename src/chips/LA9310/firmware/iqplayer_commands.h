@@ -20,11 +20,11 @@ typedef enum {
     MBOX_OPC_EMPTY_2, // 0xA
     MBOX_OPC_TX_DCO_CORR, // 0xB
     MBOX_OPC_OVERLAY_BASE, // 0xC
-    MBOX_OPC_RX_CHAN_SELECT, // 0xD
+    MBOX_OPC_RX_CHAN_SELECT, // 0xD, older firmware only: replaced by VSPA_MMAP_HOST_CONFIG
     MBOX_OPC_RX_DCO_CORR, // 0xE
     MBOX_OPC_GET_STATS_COUNT, // 0xF
     MBOX_OPC_DONE_SWRESET, // 0x10
-    MBOX_OPC_PROXY_OFFSET, // 0x11, older firmware only: replaced by VSPA_MMAP_PROXY_ADDRESS
+    MBOX_OPC_PROXY_OFFSET, // 0x11, older firmware only: replaced by VSPA_MMAP_HOST_CONFIG
 
     MBOX_OPC_TX_AXIQ, // 0x12
     MBOX_OPC_TX_PTR_RST, // 0x13
@@ -48,13 +48,13 @@ typedef enum {
 
     MBOX_OPC_STREAM_START,
     MBOX_OPC_TRACE_RESET,
-    MBOX_OPC_SET_SAMPLE_FORMAT,
+    MBOX_OPC_SET_SAMPLE_FORMAT, // older firmware only: replaced by VSPA_MMAP_HOST_CONFIG
     MBOX_OPC_EMPTY_6, // was RX_GET_CONFIG
     MBOX_OPC_EMPTY_7, // was TX_GET_CONFIG
-    MBOX_OPC_TX_CHAN_SELECT,
+    MBOX_OPC_TX_CHAN_SELECT, // older firmware only: replaced by VSPA_MMAP_HOST_CONFIG
 } mbox_opc_e;
 
-// Samples format of the host DMA data stream, MBOX_OPC_SET_SAMPLE_FORMAT argument
+// Samples format of the host DMA data stream, vspa_pipe_config_t::sample_format
 typedef enum {
     IQ_SAMPLE_FORMAT_I16,
     IQ_SAMPLE_FORMAT_I12,
