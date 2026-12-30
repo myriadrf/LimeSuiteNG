@@ -494,6 +494,7 @@ OpStatus LMS7002M::ResetChip()
     status = SPI_write_batch(addrs.data(), values.data(), addrs.size(), true);
     status = Modify_SPI_Reg_bits(LMS7002MCSR::MIMO_SISO, 0); //enable B channel after reset
     customConfigFileIsLoaded = false;
+    mTxGainScales = {};
     return status;
 }
 
@@ -2328,6 +2329,8 @@ OpStatus LMS7002M::SetTxLPF(double rfBandwidth_Hz, bool adjust_bb_gain)
     if (!adjust_bb_gain)
         return status;
 
+    if (SetTxGainFromKnownScale())
+        return status;
     return CalibrateTxGain();
 }
 

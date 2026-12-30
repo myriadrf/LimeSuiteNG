@@ -953,6 +953,21 @@ class LIME_API LMS7002M : public IRFSOC
     uint32_t GetRSSI();
 
     OpStatus CalibrateTxGainSetup();
+    int GetTxGainISINCBypass();
+
+    /// @brief Sets CG_IAMP_TBB of the active channel for the current Tx filter, from a scale measured earlier.
+    /// @return False if the scale is not known, then it has to be measured with CalibrateTxGain().
+    bool SetTxGainFromKnownScale();
+
+    /// CG_IAMP_TBB calibration result of one Tx filter section, and the settings it was measured with
+    struct TxGainScale {
+        double scale{}; ///< RSSI * bandwidth (MHz) / CG_IAMP_TBB, 0 if not measured
+        double bandwidth_MHz{}; ///< The bandwidth it was measured at
+        int iselDAC{};
+        int isincBypass{};
+    };
+    /// Indexed by [channel][filter section: bypassed, ladder, high band]
+    std::array<std::array<TxGainScale, 3>, 2> mTxGainScales{};
 
     OpStatus RegistersTestInterval(uint16_t startAddr, uint16_t endAddr, uint16_t pattern, std::stringstream& ss);
 

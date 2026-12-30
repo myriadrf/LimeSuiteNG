@@ -1,8 +1,11 @@
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/Logger.h"
 #include "LMS7002MCSR_Data.h"
-#include <algorithm>
+#include "LMS7002M_Modules.h"
+#include "TxIAMPGain.h"
+#include <array>
 #include <cmath>
+#include <optional>
 
 using namespace lime;
 using namespace lime::LMS7002MCSR_Data;
@@ -31,6 +34,16 @@ static uint8_t CalibrateTxGainDecimation(double rxTSPClock_Hz)
     }
 }
 
+/// @brief The ISINC_BYP_TXTSP value to calibrate the Tx gain of the active channel with.
+///
+/// ISINC attenuates the test tone by ~2.5 dB. EnableChannel() bypasses it for a disabled channel and turns it on for an
+/// enabled one, so a disabled channel is calibrated as it will be when enabled.
+int LMS7002M::GetTxGainISINCBypass()
+{
+    const bool isChannelEnabled = Get_SPI_Reg_bits(LMS7002MCSR::EN_TXTSP) != 0;
+    return isChannelEnabled ? Get_SPI_Reg_bits(LMS7002MCSR::ISINC_BYP_TXTSP) : 0;
+}
+
 OpStatus LMS7002M::CalibrateTxGainSetup()
 {
     int mac = Get_SPI_Reg_bits(LMS7002MCSR::MAC);
@@ -56,6 +69,13 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, 1);
     Modify_SPI_Reg_bits(LMS7002MCSR::LOOPB_TBB, 3);
     // Modify_SPI_Reg_bits(LMS7002MCSR::TSTIN_TBB, 0);
+
+    // The gain is ~2.4% lower while the other channel's IAMP is powered. Power it always, so that the result does not
+    // depend on the other channel's state.
+    Modify_SPI_Reg_bits(LMS7002MCSR::MAC, mac == 2 ? 1 : 2);
+    Modify_SPI_Reg_bits(LMS7002MCSR::EN_G_TBB, 1);
+    Modify_SPI_Reg_bits(LMS7002MCSR::PD_LPFIAMP_TBB, 0);
+    Modify_SPI_Reg_bits(LMS7002MCSR::MAC, mac);
 
     //RFE
     // Modify_SPI_Reg_bits(LMS7002MCSR::EN_G_RFE, 0);
@@ -123,7 +143,7 @@ OpStatus LMS7002M::CalibrateTxGainSetup()
     Modify_SPI_Reg_bits(LMS7002MCSR::MAC, mac);
 
     //TxTSP
-    const int isinc = Get_SPI_Reg_bits(LMS7002MCSR::ISINC_BYP_TXTSP);
+    const int isinc = GetTxGainISINCBypass();
     const int txcmixGainLSB = Get_SPI_Reg_bits(LMS7002MCSR::CMIX_GAIN_TXTSP);
     const int txcmixGainMSB = Get_SPI_Reg_bits(LMS7002MCSR::CMIX_GAIN_TXTSP_R3);
     SetDefaults(MemorySection::TxTSP);
@@ -157,6 +177,45 @@ static float chip_rssi_to_dbfs(uint32_t rssi)
     return 20 * log10(float(rssi) / maxRSSI);
 }
 
+/// @brief Reads the Tx filter section in use by the active channel.
+/// @param[out] bandwidth_MHz The bandwidth that CG_IAMP_TBB scales with, 1 if the filter is bypassed.
+/// @return Index of the section in the TxGainScale array.
+static std::size_t ReadTxGainSection(LMS7002M& chip, double& bandwidth_MHz)
+{
+    LMS7002M_LPF filter(&chip, TRXDir::Tx, chip.GetActiveChannelIndex() % 2);
+    double bandwidth_Hz = 0;
+    const LMS7002M_LPF::Section section = filter.ReadSection(bandwidth_Hz);
+    bandwidth_MHz = bandwidth_Hz / 1e6;
+    switch (section)
+    {
+    case LMS7002M_LPF::Section::TxLowBand:
+        return 1;
+    case LMS7002M_LPF::Section::TxHighBand:
+        return 2;
+    default:
+        bandwidth_MHz = 1;
+        return 0;
+    }
+}
+
+bool LMS7002M::SetTxGainFromKnownScale()
+{
+    double bandwidth_MHz;
+    const std::size_t section = ReadTxGainSection(*this, bandwidth_MHz);
+    const int ind = GetActiveChannelIndex() % 2;
+    const TxGainScale& known = mTxGainScales[ind][section];
+    // Measured at a low code (narrow bandwidth), the scale is off by up to ~6%. That does not matter at narrower
+    // bandwidths, but it would be a whole code at much wider ones, so measure again for those.
+    if (known.scale <= 0 || bandwidth_MHz > 1.25 * known.bandwidth_MHz ||
+        known.iselDAC != Get_SPI_Reg_bits(LMS7002MCSR::ISEL_DAC_AFE) || known.isincBypass != GetTxGainISINCBypass())
+        return false;
+
+    const double idealCode = TxIAMPGain::targetRSSI * bandwidth_MHz / known.scale;
+    opt_gain_tbb[ind] = TxIAMPGain::SelectCode(idealCode, Get_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, true));
+    lime::debug("CG_IAMP_TBB: %i (ideal %.2f), calculated", opt_gain_tbb[ind], idealCode);
+    return Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, opt_gain_tbb[ind]) == OpStatus::Success;
+}
+
 OpStatus LMS7002M::CalibrateTxGain()
 {
     if (!controlPort)
@@ -164,10 +223,20 @@ OpStatus LMS7002M::CalibrateTxGain()
         lime::error("No device connected"s);
         return OpStatus::IOFailure;
     }
-    OpStatus status;
-    int cg_iamp = 1;
-    auto registersBackup = BackupRegisterMap();
-    status = CalibrateTxGainSetup();
+
+    const int ind = GetActiveChannelIndex() % 2;
+    auto registersBackup = BackupRegisterMap(); // also updates the register cache from the chip
+
+    double bandwidth_MHz;
+    const std::size_t section = ReadTxGainSection(*this, bandwidth_MHz);
+    const int currentCode = Get_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB);
+    TxGainScale result{ 0, bandwidth_MHz, Get_SPI_Reg_bits(LMS7002MCSR::ISEL_DAC_AFE), GetTxGainISINCBypass() };
+
+    constexpr std::array<double, 3> typicalScales{ 0, TxIAMPGain::typicalLadderScale, TxIAMPGain::typicalHighBandScale };
+    const double startCode = section == 0 ? currentCode : TxIAMPGain::targetRSSI * bandwidth_MHz / typicalScales[section];
+
+    std::optional<double> idealCode;
+    const OpStatus status = CalibrateTxGainSetup();
     if (status == OpStatus::Success)
     {
         lime::debug("Calibrating CG_IAMP_TBB: CGEN %.3f MHz, TxTSP %.3f MHz, RxTSP %.3f MHz, HBD_OVR_RXTSP %i",
@@ -175,32 +244,29 @@ OpStatus LMS7002M::CalibrateTxGain()
             GetReferenceClk_TSP(TRXDir::Tx) / 1e6,
             GetReferenceClk_TSP(TRXDir::Rx) / 1e6,
             Get_SPI_Reg_bits(LMS7002MCSR::HBD_OVR_RXTSP));
-        Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, cg_iamp);
-        uint32_t previousRSSI = GetRSSI();
-        lime::debug("CG_IAMP_TBB(%i) RSSI:0x%08X  approx. %+2.2f dBFS", cg_iamp, previousRSSI, chip_rssi_to_dbfs(previousRSSI));
-
-        while (GetRSSI() < 0xFD00)
-        {
-            ++cg_iamp;
-            if (cg_iamp > 63)
-                break;
-
-            Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, cg_iamp);
+        idealCode = TxIAMPGain::MeasureIdealCode(startCode, [this](int code) {
+            Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, code);
             const uint32_t rssi = GetRSSI();
-            lime::debug("CG_IAMP_TBB(%i) RSSI:0x%08X  approx. %+2.2f dBFS", cg_iamp, rssi, chip_rssi_to_dbfs(rssi));
-            if (rssi >= 0xB000) // ~ -3dBFS
-                break;
-            previousRSSI = rssi;
-        }
+            lime::debug("CG_IAMP_TBB(%i) RSSI:0x%08X  approx. %+2.2f dBFS", code, rssi, chip_rssi_to_dbfs(rssi));
+            return rssi;
+        });
     }
     RestoreRegisterMap(registersBackup);
 
-    int ind = GetActiveChannelIndex() % 2;
-
     if (status == OpStatus::Success)
     {
-        opt_gain_tbb[ind] = std::clamp(cg_iamp, 1, 63); // can't allow opt_gain_tbb to be 0, it's used in division
-        // the search can leave cg_iamp at 64, which the 6 bit CG_IAMP_TBB field would truncate to 0
+        if (idealCode)
+            result.scale = TxIAMPGain::targetRSSI * bandwidth_MHz / *idealCode;
+        else
+            lime::warning("CG_IAMP_TBB calibration: the RSSI does not respond, using the typical value"s);
+        mTxGainScales[ind][section] = result;
+
+        opt_gain_tbb[ind] = TxIAMPGain::SelectCode(idealCode.value_or(startCode), currentCode);
+        lime::debug("CG_IAMP_TBB: %i (ideal %.2f), bandwidth %.1f MHz, scale %.0f",
+            opt_gain_tbb[ind],
+            idealCode.value_or(startCode),
+            bandwidth_MHz,
+            result.scale);
         Modify_SPI_Reg_bits(LMS7002MCSR::CG_IAMP_TBB, opt_gain_tbb[ind]);
     }
     //logic reset
