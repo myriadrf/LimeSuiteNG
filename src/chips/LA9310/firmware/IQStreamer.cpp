@@ -74,6 +74,7 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     , rx_channel_configs(nullptr)
     , tx_channel_configs(nullptr)
     , stream_origin(nullptr)
+    , proxy_address(nullptr)
     , rxPipeCount(0)
     , txPipeCount(0)
     , rxChannelCount(0)
@@ -152,6 +153,8 @@ LA9310_IQStreamer::LA9310_IQStreamer(std::shared_ptr<LA9310_FW_Impl> fw)
     }
     // optional, older firmware does not expose its stream origin
     stream_origin = reinterpret_cast<const volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_STREAM_ORIGIN));
+    // optional, older firmware is given the address through a mailbox command
+    proxy_address = reinterpret_cast<volatile uint32_t*>(fw->GetVSPAHIF(VSPA_MMAP_PROXY_ADDRESS));
 }
 
 OpStatus LA9310_IQStreamer::PipelineEnable(uint32_t rxmask, uint32_t txmask, bool enable)
@@ -1010,8 +1013,22 @@ const complex32f_t* LA9310_IQStreamer::CalcFFT(uint32_t channel, uint32_t fcw)
     return &dftResult;
 }
 
+void LA9310_IQStreamer::ClearProxyDataBuffer()
+{
+    if (!proxy_address)
+        return;
+    *proxy_address = 0;
+    (void)*proxy_address; // read back: the write has reached the VSPA before the buffer is freed
+}
+
 OpStatus LA9310_IQStreamer::SetProxyDataBuffer(DMA_Buffer buffer)
 {
+    if (proxy_address)
+    {
+        *proxy_address = buffer.endpoint_pa();
+        return OpStatus::Success;
+    }
+
     uint64_t value = 0;
     uint32_t hiword = MBOX_OPC_PROXY_OFFSET << 24;
     value = (uint64_t(hiword) << 32) | buffer.endpoint_pa();

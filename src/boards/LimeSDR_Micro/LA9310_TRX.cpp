@@ -228,7 +228,8 @@ LA9310_TRX::~LA9310_TRX()
 {
     Stop();
     Teardown();
-    // The firmware has no command to forget the proxy address, but it posts there only while streaming
+    if (proxy_mem.size() != 0)
+        iqstreamer->ClearProxyDataBuffer();
     pcie->FreeDMABuffer(proxy_mem);
     for (DMA_Buffer& laneMem : rx_lane_dma_mem)
         pcie->FreeDMABuffer(laneMem);

@@ -525,6 +525,8 @@ int main(int argc, char* argv[])
     if (!rxdma) // newer firmware publishes per pipe arrays instead
         rxdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_PIPE_RX_DMA_ARRAY));
     volatile vspa_dma_hif_t* txdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_MMAP_TXDMA_LANE0));
+    if (!txdma)
+        txdma = reinterpret_cast<volatile vspa_dma_hif_t*>(vspa_memorymap_find(pcie, VSPA_PIPE_TX_DMA_ARRAY));
 
     StatsOverTime<PipeStats> rx_stats = { reinterpret_cast<PipeStats*>(vspa_memorymap_find(pcie, VSPA_MMAP_STATS)),
         dump_pipeline_stats };

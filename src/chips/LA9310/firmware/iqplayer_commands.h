@@ -24,7 +24,7 @@ typedef enum {
     MBOX_OPC_RX_DCO_CORR, // 0xE
     MBOX_OPC_GET_STATS_COUNT, // 0xF
     MBOX_OPC_DONE_SWRESET, // 0x10
-    MBOX_OPC_PROXY_OFFSET, // 0x11
+    MBOX_OPC_PROXY_OFFSET, // 0x11, older firmware only: replaced by VSPA_MMAP_PROXY_ADDRESS
 
     MBOX_OPC_TX_AXIQ, // 0x12
     MBOX_OPC_TX_PTR_RST, // 0x13

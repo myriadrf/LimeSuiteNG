@@ -47,6 +47,9 @@ typedef enum {
     // uint32_t, read only: the PHY timer value at stream timestamp 0 of the current or last stream. Set by
     // MBOX_OPC_STREAM_START before it replies, the host reads it after the reply. Absent in older firmware.
     VSPA_MMAP_STREAM_ORIGIN,
+    // uint32_t, written by the host: LA9310 address of the host's proxy_data_t buffer, where the firmware posts its counters.
+    // 0 (default) = none, nothing is posted. Older firmware is given it with MBOX_OPC_PROXY_OFFSET.
+    VSPA_MMAP_PROXY_ADDRESS,
 } e_vspa_feature;
 
 typedef struct {

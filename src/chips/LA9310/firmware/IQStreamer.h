@@ -199,7 +199,10 @@ class LIME_API LA9310_IQStreamer
 
     volatile tx_tdd_config_t* tdd_control;
 
+    /// @brief Gives the firmware the host buffer that it posts its counters (proxy_data_t) to.
     OpStatus SetProxyDataBuffer(lime::DMA_Buffer buffer);
+    /// @brief The firmware stops posting its counters. Older firmware can't be told to, it posts only while streaming.
+    void ClearProxyDataBuffer();
 
   private:
     /// @return the channel's QEC parameters in VSPA memory, nullptr if the firmware does not have them or no such channel
@@ -214,6 +217,7 @@ class LIME_API LA9310_IQStreamer
     complex32f_t dftResult; ///< CalcFFT()'s result
     volatile vspa_channel_config* tx_channel_configs;
     const volatile uint32_t* stream_origin; ///< VSPA_MMAP_STREAM_ORIGIN, nullptr for older firmware
+    volatile uint32_t* proxy_address; ///< VSPA_MMAP_PROXY_ADDRESS, nullptr for older firmware
     uint8_t rxPipeCount; ///< from the firmware's fw_info
     uint8_t txPipeCount;
     uint8_t rxChannelCount; ///< from the firmware's fw_info
