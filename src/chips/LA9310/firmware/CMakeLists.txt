@@ -6,4 +6,5 @@ target_sources(
         LA9310_FW_Impl.cpp
         LA9310_GPS.cpp
         memory_log.cpp
-        PPSDO_LA9310.cpp)
+        PPSDO_LA9310.cpp
+        RxAGC_LA9310.cpp)

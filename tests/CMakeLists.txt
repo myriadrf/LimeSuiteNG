@@ -84,6 +84,7 @@ if(UNIX)
             boards/LimeSDR_Micro_NCO_tests.cpp
             chips/LA9310/IQStreamer_delay_tests.cpp
             chips/LA9310/M4_loader_tests.cpp
+            chips/LA9310/RxAGC_tests.cpp
             chips/LA9310/vspa_loader_tests.cpp)
 endif()
 

@@ -37,6 +37,7 @@ class LA9310_I2C;
 class LA9310_FW_Impl;
 class GPS;
 class PPSDO;
+class RxAGC_LA9310;
 class LimeSDR_Micro_NCO;
 class LimeSDR_Micro_RFSOC;
 
@@ -95,6 +96,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     OpStatus WriteRegister(uint8_t moduleIndex, unsigned int address, unsigned int value, bool useFPGA = false) override;
 
     OpStatus Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth) override;
+    OpStatus AlignRxChannelsPhase(uint8_t moduleIndex) override;
     OpStatus ConfigureGFIR(
         uint8_t moduleIndex, TRXDir trx, uint8_t channel, ChannelConfig::Direction::GFIRFilter settings) override;
 
@@ -210,9 +212,11 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     /// oversampling, converter rate, LMS7002M filters) and writes them into its channel configs. Call it while not
     /// streaming. No-op for firmware that does not compensate delays.
     void UpdateTimestampDelays();
-    /// @brief Stops the Rx DC offset tracking (SetDCOffsetMode()) during Tx bursts when Rx and Tx are tuned to the same
-    /// frequency (TDD), where the leakage of the own transmitter would bias the offset. No-op for firmware without tracking.
-    void UpdateRxDCTrackingTxHold();
+    /// @brief Stops the Rx DC offset tracking (SetDCOffsetMode()) and the Rx AGC during Tx bursts when Rx and Tx are tuned to the same
+    /// frequency (TDD), where the leakage of the own transmitter would bias the offset and lower the gain. No-op for firmware without them.
+    void UpdateRxTxHold();
+    /// @return Whether Rx and Tx have the same LO frequency.
+    bool IsTDD();
     /// @brief Tells the M4 firmware and the host's model cache that the EEPROM region was written.
     void OnEEPROMWritten(uint32_t address, size_t length);
 
@@ -234,6 +238,7 @@ class LIME_API LimeSDR_Micro : public LMS7002M_SDRDevice
     std::shared_ptr<IToneGenerator> mTxToneGenerator;
     std::shared_ptr<GPS> gps;
     std::shared_ptr<PPSDO> ppsdo;
+    std::shared_ptr<RxAGC_LA9310> rxAGC;
     std::shared_ptr<ITrimDAC> mTrimDAC;
     /// @return The VSPA NCO of an API channel, nullptr for an invalid channel. Both Tx channels share the only VSPA one.
     LimeSDR_Micro_NCO* GetNCO(TRXDir trx, uint8_t channel);

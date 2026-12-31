@@ -21,6 +21,8 @@ struct uart_speed_status_payload;
 struct sx_frequency_status_payload;
 struct lms7002m_poll_payload;
 struct lms7002m_poll_status_payload;
+struct rx_agc_config_payload;
+struct rx_agc_status_payload;
 
 namespace lime {
 
@@ -89,6 +91,14 @@ class LIME_API LA9310_FW_Impl : public LA9310
     /// (LIME_M4_LMS7002M_POLL, m4_commands.h describes the payloads).
     /// @return OpStatus::NotSupported if the firmware does not implement the command, the firmware's result otherwise.
     OpStatus LMS7002MPoll(const lms7002m_poll_payload& request, lms7002m_poll_status_payload& status);
+
+    /// @brief Rx AGC of the M4 (LIME_M4_RX_AGC_CONFIG, m4_commands.h describes the payloads).
+    /// @return OpStatus::NotSupported, without an error report, if the firmware does not implement the command, the
+    /// firmware's result otherwise.
+    /// @{
+    OpStatus ConfigureRxAGC(const rx_agc_config_payload& config, rx_agc_status_payload& status);
+    OpStatus GetRxAGCStatus(rx_agc_status_payload& status);
+    /// @}
 
     // private:
     OpStatus WaitForResponse();

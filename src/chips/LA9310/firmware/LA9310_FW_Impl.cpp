@@ -21,6 +21,7 @@ namespace lime {
 
 static_assert(sizeof(gps_status_payload) <= sizeof(la9310_sw_cmd_desc::data));
 static_assert(sizeof(gps_send_payload) <= sizeof(la9310_sw_cmd_desc::data));
+static_assert(sizeof(rx_agc_status_payload) <= sizeof(la9310_sw_cmd_desc::data));
 
 // The command descriptor is device memory, access it in 32-bit words.
 template<class T> static void ReadCommandData(volatile la9310_sw_cmd_desc& desc, T& out)
@@ -516,8 +517,10 @@ OpStatus LA9310_FW_Impl::ReloadEEPROMData(uint32_t& vcoCswModels)
 }
 
 // Runs a command whose response starts with the lime_Result
+// @param optional Do not report an error if the firmware does not know the command
 template<class Request, class Response>
-static OpStatus RunResultCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char* name, const Request& request, Response& response)
+static OpStatus RunResultCommand(
+    LA9310_FW_Impl& fw, uint32_t cmd, const char* name, const Request& request, Response& response, bool optional = false)
 {
     // one command at a time, the descriptor is shared by every program that uses the device
     const LimePCIe::InterfaceClaim claim(*fw.pcie, PCIeInterface::Control);
@@ -535,7 +538,11 @@ static OpStatus RunResultCommand(LA9310_FW_Impl& fw, uint32_t cmd, const char* n
     // the firmware doesn't know the command
     OpStatus result = fw.WaitForResponse();
     if (result == OpStatus::Error && desc->status != LA9310_SW_CMD_STATUS_DONE)
+    {
+        if (optional)
+            return OpStatus::NotSupported;
         return ReportError(OpStatus::NotSupported, "LA9310 M4: firmware does not support the %s command", name);
+    }
     if (result != OpStatus::Success && result != OpStatus::Error)
         return result;
 
@@ -557,6 +564,16 @@ OpStatus LA9310_FW_Impl::SetI2CSpeed(const i2c_speed_payload& request, i2c_speed
 OpStatus LA9310_FW_Impl::SetUARTSpeed(const uart_speed_payload& request, uart_speed_status_payload& status)
 {
     return RunResultCommand(*this, LIME_M4_UART_SPEED, "UART speed", request, status);
+}
+
+OpStatus LA9310_FW_Impl::ConfigureRxAGC(const rx_agc_config_payload& config, rx_agc_status_payload& status)
+{
+    return RunResultCommand(*this, LIME_M4_RX_AGC_CONFIG, "Rx AGC", config, status, true);
+}
+
+OpStatus LA9310_FW_Impl::GetRxAGCStatus(rx_agc_status_payload& status)
+{
+    return RunResultCommand(*this, LIME_M4_RX_AGC_GET_STATUS, "Rx AGC status", uint32_t{ 0 }, status, true);
 }
 
 OpStatus LA9310_FW_Impl::SetFrequencySX(

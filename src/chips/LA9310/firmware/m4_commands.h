@@ -42,6 +42,8 @@ enum M4_Command {
     LIME_M4_PPSDO_GET_STATUS,
     LIME_M4_PPSDO_CONFIG,
     LIME_M4_OTP_GET_LOCK_STATUS, // probes the EEPROM identification page lock, takes a few hundred microseconds
+    LIME_M4_RX_AGC_CONFIG, // turns the Rx AGC on or off; rx_agc_config_payload
+    LIME_M4_RX_AGC_GET_STATUS, // rx_agc_status_payload
 };
 
 // EEPROM (M24512, 64 KiB) layout. The boot image starts at 0 and must end below the board data.
@@ -270,6 +272,53 @@ struct uart_speed_status_payload {
     uint32_t requested_baudrate; // rate the link detection tries first, 0 if none
     uint32_t input_hz; // UART module clock
     uint32_t link_state; // gps_link_state_t
+};
+
+// LIME_M4_RX_AGC_CONFIG and LIME_M4_RX_AGC_GET_STATUS: automatic Rx gain control, run by the M4.
+// The AXIQ measures the highest absolute I or Q value of the ADC samples in a window. After each window the M4 sets the
+// LMS7002M's LNA and PGA gains with one write of the alternative gain register 0x0126 (TRX_GAIN_SRC = 1):
+// - peak >= high_dbfs: the gain is lowered right away, to bring the peak to target_dbfs
+// - peak < low_dbfs in decay_windows windows in a row: the gain is raised towards target_dbfs
+// The TIA gain is not changed. Channels are measured only while they stream, and keep their gain otherwise.
+// While the AGC is on for any channel, the firmware copies the host's writes of the normal gain registers (Tx gains, TIA,
+// and the Rx gains of a channel without AGC) to the alternative ones, so they keep working. Rx gains that the host sets
+// for a channel with AGC take effect when its AGC is turned off.
+#define RX_AGC_CHANNEL_COUNT 2 // LMS7002M channels A and B, VSPA channels RX0 and RX1
+#define RX_AGC_GAIN_MIN_DB (-12) // LNA + PGA gain
+#define RX_AGC_GAIN_MAX_DB 49
+#define RX_AGC_PEAK_MIN_DBFS (-63) // lowest level that is told apart
+#define RX_AGC_WINDOW_MIN_US 10
+#define RX_AGC_WINDOW_MAX_US 20000
+#define RX_AGC_SETTLE_MAX_US 1000
+
+// LIME_M4_RX_AGC_CONFIG request, the response is rx_agc_status_payload. Nothing is changed if the result is not success.
+struct rx_agc_config_payload {
+    uint32_t channels; // bit per channel: 0 A, 1 B. 0 turns the AGC off, the other fields are not used then
+    int32_t target_dbfs; // low_dbfs < target_dbfs < high_dbfs
+    int32_t high_dbfs; // at most -1
+    int32_t low_dbfs; // at least RX_AGC_PEAK_MIN_DBFS
+    int32_t gain_min_db; // LNA + PGA gain, RX_AGC_GAIN_MIN_DB to RX_AGC_GAIN_MAX_DB
+    int32_t gain_max_db;
+    uint32_t window_us; // measurement window
+    uint32_t settle_us; // not measured after a gain change
+    uint32_t decay_windows; // at least 1
+    uint32_t tx_hold; // not 0: ignore windows during Tx bursts (TDD). Not for continuous Tx, which would stop the AGC
+};
+
+struct rx_agc_channel_status_payload {
+    int32_t gain_db; // LNA + PGA gain, valid while the AGC is on for the channel
+    uint32_t gain_reg; // LMS7002M 0x0126 value
+    uint32_t peak; // highest |I| or |Q| of the last window, 32768 is full scale
+    uint32_t gain_changes; // since the AGC was turned on
+    uint32_t overloads; // windows with a clipped peak
+};
+
+struct rx_agc_status_payload {
+    uint32_t result; // lime_Result
+    struct rx_agc_config_payload config; // the one in use
+    uint32_t windows; // measured since the AGC was turned on, for any channel
+    uint32_t spi_errors;
+    struct rx_agc_channel_status_payload channel[RX_AGC_CHANNEL_COUNT];
 };
 
 #endif

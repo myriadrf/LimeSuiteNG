@@ -4,6 +4,7 @@
 #include "limesuiteng/LMS7002M.h"
 #include "limesuiteng/IRFSOC.h"
 #include "limesuiteng/IToneGenerator.h"
+#include "limesuiteng/IRxAGC.h"
 #include "limesuiteng/ITrimDAC.h"
 #include "DeviceTreeNode.h"
 #include "limesuiteng/Logger.h"
@@ -23,18 +24,18 @@ using namespace lime::cli;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
-/// Finds the first trim DAC in the device tree.
-static ITrimDAC* FindTrimDAC(const std::shared_ptr<DeviceTreeNode>& node)
+/// Finds the first module of type T, e.g. ITrimDAC, in the device tree.
+template<class T> static T* FindModule(const std::shared_ptr<DeviceTreeNode>& node)
 {
     if (!node)
         return nullptr;
-    if (node->moduleClass == ITrimDAC::DeviceTreeClass)
-        return static_cast<ITrimDAC*>(node->module);
+    if (node->moduleClass == T::DeviceTreeClass)
+        return static_cast<T*>(node->module);
     for (const auto& child : node->children)
     {
-        ITrimDAC* dac = FindTrimDAC(child);
-        if (dac)
-            return dac;
+        T* module = FindModule<T>(child);
+        if (module)
+            return module;
     }
     return nullptr;
 }
@@ -63,6 +64,8 @@ int main(int argc, char** argv)
     args::ValueFlag<uint32_t>       rxoversampleFlag(parser, "", "Receiver decimation 1,2,4,8...", {"rxoversample"});
     args::ValueFlag<bool>           rxtestsignalFlag(parser, "", "Enables receiver test signal if available", {"rxtestsignal"});
     args::ValueFlag<double>         rxGainFlag(parser, "", "Rx gain", {"rxgain"});
+    args::ValueFlag<std::string>    rxAgcFlag(parser, "on|off|get", "Turns the automatic Rx gain control of the selected channels on or off, after all the other parameters are applied. It works while streaming and starts from the gain set with --rxgain. \"get\" prints its state", {"rxagc"});
+    args::ValueFlag<int>            rxAgcTargetFlag(parser, "dBFS", "Peak level that the Rx AGC sets, the gain changes when the peak is 3 dB above or 6 dB below it. Range [-57, -4], -6 until it is set, the device keeps it until its firmware is restarted", {"rxagctarget"});
     args::Flag                      rxCalibrateFlag(parser, "", "Calibrates Rx DC and IQ imbalance", {"rxcalibrate"});
     args::Flag                      rxAlignFlag(parser, "", "Aligns the phases of the chip's Rx channels for MIMO, after all the other parameters are applied. Uses internal loopbacks, the device must not be streaming", {"rxalign"});
 
@@ -164,6 +167,18 @@ int main(int argc, char** argv)
     if (txToneAmplitudeFlag && !txToneFlag)
     {
         cerr << "--txtoneamplitude requires --txtone"sv << endl;
+        return EXIT_FAILURE;
+    }
+
+    const std::string rxAgcMode = args::get(rxAgcFlag);
+    if (rxAgcFlag && rxAgcMode != "on"sv && rxAgcMode != "off"sv && rxAgcMode != "get"sv)
+    {
+        cerr << "Invalid Rx AGC mode: "sv << rxAgcMode << endl;
+        return EXIT_FAILURE;
+    }
+    if (rxAgcTargetFlag && rxAgcMode != "on"sv)
+    {
+        cerr << "--rxagctarget requires --rxagc=on"sv << endl;
         return EXIT_FAILURE;
     }
 
@@ -321,11 +336,48 @@ int main(int argc, char** argv)
             check(device->AlignRxChannelsPhase(moduleId), "align Rx channels phase"s);
     };
 
+    // The AGC starts from the configured gain
+    auto applyRxAgc = [&]() {
+        if (!rxAgcFlag)
+            return;
+        IRxAGC* agc = FindModule<IRxAGC>(device->GetDescriptor().socTree);
+        if (!agc)
+            throw std::runtime_error("the device does not have Rx AGC"s);
+
+        if (rxAgcTargetFlag)
+        {
+            IRxAGC::Config config;
+            config.targetLevel_dBFS = args::get(rxAgcTargetFlag);
+            config.highLevel_dBFS = config.targetLevel_dBFS + 3;
+            config.lowLevel_dBFS = config.targetLevel_dBFS - 6;
+            check(agc->Configure(config), "configure Rx AGC"s);
+        }
+        const int channelCount = device->GetDescriptor().rfSOC.at(0).channelCount;
+        for (int ch = 0; ch < channelCount; ++ch)
+        {
+            if (!(channelMask & (1u << ch)))
+                continue;
+            if (rxAgcMode != "get"sv)
+            {
+                check(agc->Enable(ch, rxAgcMode == "on"sv), "set Rx AGC"s, ch);
+                continue;
+            }
+            IRxAGC::Status status;
+            check(agc->GetStatus(ch, status), "read Rx AGC status"s, ch);
+            cout << "Rx AGC ch"sv << ch << ": "sv;
+            if (status.enabled)
+                cout << "on, gain "sv << status.gain_dB << " dB, peak "sv << std::fixed << std::setprecision(1) << status.peak_dBFS
+                     << " dBFS, "sv << status.gainChanges << " gain changes, "sv << status.overloads << " overloads"sv << endl;
+            else
+                cout << "off"sv << endl;
+        }
+    };
+
     // The trim DAC is set after the chips are configured, initializing the board can reload its default value
     auto applyTrimDac = [&]() {
         if (!trimDacFlag && !storeTrimDacFlag)
             return;
-        ITrimDAC* dac = FindTrimDAC(device->GetDescriptor().socTree);
+        ITrimDAC* dac = FindModule<ITrimDAC>(device->GetDescriptor().socTree);
         if (!dac)
             throw std::runtime_error("the device does not have a trim DAC"s);
 
@@ -540,6 +592,7 @@ int main(int argc, char** argv)
             applyRxAlign(moduleId);
             applyTone(moduleId, channels);
         }
+        applyRxAgc();
         applyTrimDac();
     } catch (std::runtime_error& e)
     {

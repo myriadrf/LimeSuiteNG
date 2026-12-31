@@ -1,6 +1,7 @@
 #include "LimeSDR_Micro.h"
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <array>
 #include "limesuiteng/IRFChannel.h"
 #include "limesuiteng/IRFSOC.h"
@@ -27,6 +28,7 @@
 #include "chips/LMS7002M/validation.h"
 #include "chips/LA9310/firmware/LA9310_GPS.h"
 #include "chips/LA9310/firmware/PPSDO_LA9310.h"
+#include "chips/LA9310/firmware/RxAGC_LA9310.h"
 #include "chips/LA9310/firmware/memory_log.h"
 #include "comms/PCIe/LimePCIe.h"
 #include "comms/IDMA.h"
@@ -292,6 +294,7 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
     iqstreamer = std::make_shared<LA9310_IQStreamer>(fw);
     gps = std::make_shared<LA9310_GPS>(fw);
     ppsdo = std::make_shared<PPSDO_LA9310>(fw);
+    rxAGC = std::make_shared<RxAGC_LA9310>(fw, [this]() { return IsTDD(); });
     if (status == OpStatus::Success)
     {
         LMS64CProtocol::FirmwareInfo fw{};
@@ -369,6 +372,8 @@ LimeSDR_Micro::LimeSDR_Micro(std::shared_ptr<ISPI> spiRFsoc,
         std::make_shared<DeviceTreeNode>(iqstreamer->GetTxRFTiming().get(), IRFTiming::DeviceTreeClass, "Tx RF timing"s));
     // the GUI gets the NCOs from the RF SoC's channels, which are not created yet
     la9310Node->children.push_back(std::make_shared<DeviceTreeNode>(static_cast<SDRDevice*>(this), "VSPA_NCO"s, "VSPA NCO"s));
+    la9310Node->children.push_back(
+        std::make_shared<DeviceTreeNode>(static_cast<IRxAGC*>(rxAGC.get()), IRxAGC::DeviceTreeClass, "Rx AGC"s));
     desc.socTree->children.push_back(la9310Node);
     desc.socTree->children.push_back(std::make_shared<DeviceTreeNode>(mLMSChips.at(0).get(), "LMS7002M"s));
     // The ADF4002 locks the VCTCXO to an external reference, the M4 writes it on its own SPI chip select
@@ -650,6 +655,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
     if (!cfg.skipDefaults)
     {
         const bool skipTune = true;
+        rxAGC->DisableAll();
         InitLMS7002M(*rfsoc, skipTune);
         ResetVSPACorrectors(iqstreamer.get());
         ResetNCOs();
@@ -659,7 +665,7 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
     status = LMS7002LOConfigure(*rfsoc, cfg);
     if (status != OpStatus::Success)
         return status;
-    UpdateRxDCTrackingTxHold();
+    UpdateRxTxHold();
 
     for (int i = 0; i < 2; ++i)
     {
@@ -694,6 +700,9 @@ OpStatus LimeSDR_Micro::Configure(const SDRConfig& cfg, uint8_t socIndex)
 
     const bool rxCalibrated = (cfg.channel[0].rx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].rx.enabled;
     const bool txCalibrated = (cfg.channel[0].tx.calibrate & CalibrationFlag::DCIQ) && cfg.channel[0].tx.enabled;
+    std::optional<RxAGC_LA9310::Pause> pauseAGC;
+    if (rxCalibrated || txCalibrated)
+        pauseAGC.emplace(*rxAGC);
     if (rxCalibrated)
     {
         status = CalibrateRx(0);
@@ -718,6 +727,7 @@ const SDRDescriptor& LimeSDR_Micro::GetDescriptor() const
 OpStatus LimeSDR_Micro::Init()
 {
     LoadVCOCSWModels();
+    rxAGC->DisableAll();
     const bool skipTune = true;
     OpStatus status = InitLMS7002M(*mLMSChips.at(0), skipTune);
     ResetVSPACorrectors(iqstreamer.get());
@@ -1195,12 +1205,19 @@ OpStatus LimeSDR_Micro::WriteRegister(uint8_t moduleIndex, unsigned int address,
 
 OpStatus LimeSDR_Micro::Calibrate(uint8_t moduleIndex, TRXDir trx, uint8_t channel, double bandwidth)
 {
+    const RxAGC_LA9310::Pause pauseAGC(*rxAGC);
     mLMSChips.at(0)->SetActiveChannel(static_cast<LMS7002M::Channel>((channel % 2) + 1));
     const OpStatus status = trx == TRXDir::Rx ? CalibrateRx(channel) : CalibrateTx();
     // The Tx calibration changes the leakage that the Rx DC was calibrated with
     if ((trx == TRXDir::Rx && status == OpStatus::Success) || (trx == TRXDir::Tx && mRxDCCalibrated.at(channel)))
         CalibrateRxDCWithTx(channel);
     return status;
+}
+
+OpStatus LimeSDR_Micro::AlignRxChannelsPhase(uint8_t moduleIndex)
+{
+    const RxAGC_LA9310::Pause pauseAGC(*rxAGC);
+    return LMS7002M_SDRDevice::AlignRxChannelsPhase(moduleIndex);
 }
 
 OpStatus LimeSDR_Micro::ConfigureGFIR(
@@ -1556,9 +1573,13 @@ OpStatus LimeSDR_Micro::SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t ch
                     m4.spi_frames,
                     m4.spi_cycles * 1e6 / m4.core_clock_hz,
                     m4.sleep_cycles * 1e6 / m4.core_clock_hz);
-            // same as UpdateRxDCTrackingTxHold(), without reading the frequencies back
-            if (status == OpStatus::Success && iqstreamer)
-                iqstreamer->SetRxDCTrackingTxHold(m4.tdd != 0);
+            // same as UpdateRxTxHold(), without reading the frequencies back
+            if (status == OpStatus::Success)
+            {
+                if (iqstreamer)
+                    iqstreamer->SetRxDCTrackingTxHold(m4.tdd != 0);
+                rxAGC->SetTxHold(m4.tdd != 0);
+            }
             return status;
         }
         // older firmware, tune from the host. It can still tune to whole Hz if it only rejected the fraction.
@@ -1568,7 +1589,7 @@ OpStatus LimeSDR_Micro::SetFrequency(uint8_t moduleIndex, TRXDir trx, uint8_t ch
     LoadVCOCSWModels();
     const OpStatus status = LMS7002M_SDRDevice::SetFrequency(moduleIndex, trx, channel, frequency);
     if (status == OpStatus::Success)
-        UpdateRxDCTrackingTxHold();
+        UpdateRxTxHold();
     return status;
 }
 
@@ -1652,14 +1673,19 @@ void LimeSDR_Micro::UpdateTimestampDelays()
     }
 }
 
-void LimeSDR_Micro::UpdateRxDCTrackingTxHold()
+bool LimeSDR_Micro::IsTDD()
 {
-    if (!iqstreamer)
-        return;
     // The frequencies read back might not be exactly the requested ones, same margin as LMS7002M_SDRDevice::SetFrequency()
     constexpr double tolerance = 20;
-    const bool isTDD = std::abs(GetFrequency(0, TRXDir::Rx, 0) - GetFrequency(0, TRXDir::Tx, 0)) <= tolerance;
-    iqstreamer->SetRxDCTrackingTxHold(isTDD);
+    return std::abs(GetFrequency(0, TRXDir::Rx, 0) - GetFrequency(0, TRXDir::Tx, 0)) <= tolerance;
+}
+
+void LimeSDR_Micro::UpdateRxTxHold()
+{
+    const bool isTDD = IsTDD();
+    if (iqstreamer)
+        iqstreamer->SetRxDCTrackingTxHold(isTDD);
+    rxAGC->SetTxHold(isTDD);
 }
 
 std::unique_ptr<lime::RFStream> LimeSDR_Micro::StreamCreate(const StreamConfig& config, uint8_t moduleIndex)
@@ -1682,11 +1708,11 @@ std::unique_ptr<lime::RFStream> LimeSDR_Micro::StreamCreate(const StreamConfig& 
 
     auto stream = std::make_unique<LA9310_TRX>(iqstreamer, mStreamingPort);
     UpdateTimestampDelays();
-    UpdateRxDCTrackingTxHold();
+    UpdateRxTxHold();
     // the LOs may have been changed through registers since
     stream->SetPrepareStartCallback([this]() {
         UpdateTimestampDelays();
-        UpdateRxDCTrackingTxHold();
+        UpdateRxTxHold();
     });
     StreamConfig config_mod = config;
     if (config.hintSampleRate <= 0)

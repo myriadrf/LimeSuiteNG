@@ -92,6 +92,14 @@ Full table of limeConfig utility configuration flags:
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxgain=[dB]                     | Sets generic device RX gain in dB. Gain range is auto clamped.                         |
 +-------------------------------------+----------------------------------------------------------------------------------------+
+| \-\-rxagc=[on|off|get]              | Automatic RX gain control of the selected channels, applied after the other parameters.|
+|                                     | It works while streaming and starts from the gain set with \-\-rxgain. While it is on, |
+|                                     | \-\-rxgain sets the gain that applies after it is turned off. get prints its state.    |
+|                                     | LimeSDR-Micro only.                                                                    |
++-------------------------------------+----------------------------------------------------------------------------------------+
+| \-\-rxagctarget=[dBFS]              | Peak level that the RX AGC sets. The gain changes when the peak is 3 dB above or 6 dB  |
+|                                     | below it. -6 dBFS until it is set, the device keeps it until its firmware restarts.    |
++-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxcalibrate                     | Calibrates RX DC and IQ imbalance.                                                     |
 +-------------------------------------+----------------------------------------------------------------------------------------+
 | \-\-rxalign                         | Aligns the phases of the chip's RX channels for MIMO, after all the other parameters   |
